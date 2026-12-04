@@ -284,6 +284,18 @@ class ExampleUnitTest {
             (taskZip as com.example.ai.ModelInspectionResult.Valid).format
         )
 
+        // 2b. MediaPipe .task.part temp file with FlatBuffer-first header (non-PK, non-TFL3)
+        val taskPartFlatBuffer = com.example.ai.ModelFileInspector.inspectHeader(
+            fileName = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv1280__1_.task.part",
+            sizeBytes = validSize,
+            headerBytes = byteArrayOf(0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
+        )
+        assertTrue(taskPartFlatBuffer is com.example.ai.ModelInspectionResult.Valid)
+        assertEquals(
+            com.example.ai.DetectedModelFormat.MEDIAPIPE_TASK,
+            (taskPartFlatBuffer as com.example.ai.ModelInspectionResult.Valid).format
+        )
+
         // 3. Rejects GGUF
         val gguf = com.example.ai.ModelFileInspector.inspectHeader(
             fileName = "qwen2.5-1.5b-q4_k_m.gguf",

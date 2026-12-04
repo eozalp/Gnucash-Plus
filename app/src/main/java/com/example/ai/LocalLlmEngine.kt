@@ -181,7 +181,7 @@ class LocalLlmEngine(context: Context) {
                 } ?: throw IllegalStateException("Cannot open selected model file.")
 
                 // Validate header & integrity before committing and deleting any previous working model
-                when (val check = ModelFileInspector.inspectFile(partFile)) {
+                when (val check = ModelFileInspector.inspectFile(partFile, expectedFileName = safeName)) {
                     is ModelInspectionResult.Invalid -> {
                         partFile.delete()
                         throw IllegalArgumentException(check.reason)
@@ -344,7 +344,7 @@ class LocalLlmEngine(context: Context) {
                     )
                 }
 
-                when (val check = ModelFileInspector.inspectFile(tempFile)) {
+                when (val check = ModelFileInspector.inspectFile(tempFile, expectedFileName = safeName)) {
                     is ModelInspectionResult.Invalid -> {
                         throw IllegalStateException(check.reason)
                     }
@@ -561,10 +561,11 @@ class LocalLlmEngine(context: Context) {
 
     private fun createAndInitLiteRtEngine(modelFile: File, backend: Backend): Engine {
         val cacheDir = File(appContext.cacheDir, "litertlm_cache").apply { mkdirs() }
+        val maxTokens = inferSafeMaxTokens(modelFile.name, defaultLimit = 2048)
         val config = EngineConfig(
             modelPath = modelFile.absolutePath,
             backend = backend,
-            maxNumTokens = 2048,
+            maxNumTokens = maxTokens,
             cacheDir = cacheDir.absolutePath
         )
         return Engine(config).apply {
@@ -574,6 +575,16 @@ class LocalLlmEngine(context: Context) {
                 runCatching { close() }
                 throw e
             }
+        }
+    }
+
+    private fun inferSafeMaxTokens(fileName: String, defaultLimit: Int): Int {
+        val ekvMatch = Regex("ekv(\\d+)", RegexOption.IGNORE_CASE).find(fileName)
+        val ekv = ekvMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+        return if (ekv != null && ekv in 256..8192) {
+            minOf(defaultLimit, ekv)
+        } else {
+            defaultLimit
         }
     }
 

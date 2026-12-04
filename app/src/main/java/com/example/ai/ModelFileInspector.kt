@@ -32,6 +32,7 @@ object ModelFileInspector {
 
     fun inspectFile(
         file: File,
+        expectedFileName: String = file.name,
         minSizeBytes: Long = DEFAULT_MIN_MODEL_BYTES
     ): ModelInspectionResult {
         if (!file.exists() || !file.isFile) {
@@ -57,13 +58,13 @@ object ModelFileInspector {
         }
 
         val result = inspectHeader(
-            fileName = file.name,
+            fileName = expectedFileName,
             sizeBytes = size,
             headerBytes = header,
             minSizeBytes = minSizeBytes
         )
 
-        // Additional ZIP end-of-central-directory check for .task archives to catch truncated downloads
+        // Additional ZIP end-of-central-directory check for ZIP-headed .task archives to catch truncated downloads
         if (result is ModelInspectionResult.Valid &&
             result.format == DetectedModelFormat.MEDIAPIPE_TASK &&
             isZipMagic(header) &&
@@ -86,7 +87,9 @@ object ModelFileInspector {
         headerBytes: ByteArray,
         minSizeBytes: Long = DEFAULT_MIN_MODEL_BYTES
     ): ModelInspectionResult {
-        val lowerName = fileName.lowercase()
+        // Strip temporary transfer suffixes (.part / .tmp / .download) before inspecting extension
+        val cleanName = stripTempSuffixes(fileName)
+        val lowerName = cleanName.lowercase()
         val asciiPrefix = String(headerBytes, Charsets.US_ASCII)
         val trimmedPrefix = asciiPrefix.trimStart()
 
@@ -126,7 +129,7 @@ object ModelFileInspector {
         // 3. Detect safetensors / PyTorch pickle / ONNX files
         if (lowerName.endsWith(".safetensors") || lowerName.endsWith(".pt") || lowerName.endsWith(".pth") || lowerName.endsWith(".onnx")) {
             return ModelInspectionResult.Invalid(
-                "Unsupported desktop model format ($fileName). Android requires a mobile-quantized .litertlm or .task model from litert-community."
+                "Unsupported desktop model format ($cleanName). Android requires a mobile-quantized .litertlm or .task model from litert-community."
             )
         }
 
@@ -145,23 +148,42 @@ object ModelFileInspector {
             )
         }
 
-        // 6. Identify MediaPipe .task (ZIP archive) or .bin / TFLite FlatBuffer ("TFL3" at offset 4)
+        // 6. Identify MediaPipe .task (ZIP or FlatBuffer-first bundle) or .bin / .tflite FlatBuffer
         val hasTfl3Magic = headerBytes.size >= 8 &&
             headerBytes[4] == 'T'.code.toByte() &&
             headerBytes[5] == 'F'.code.toByte() &&
             headerBytes[6] == 'L'.code.toByte() &&
             headerBytes[7] == '3'.code.toByte()
 
-        if (isZipMagic(headerBytes) || hasTfl3Magic || lowerName.endsWith(".task") || lowerName.endsWith(".bin") || lowerName.endsWith(".tflite")) {
+        if (isZipMagic(headerBytes) ||
+            hasTfl3Magic ||
+            lowerName.endsWith(".task") ||
+            lowerName.endsWith(".bin") ||
+            lowerName.endsWith(".tflite")
+        ) {
             return ModelInspectionResult.Valid(
                 format = DetectedModelFormat.MEDIAPIPE_TASK,
                 sizeBytes = sizeBytes
             )
         }
 
+        val hexPreview = headerBytes.take(8).joinToString(" ") { String.format("%02X", it) }
         return ModelInspectionResult.Invalid(
-            "Unrecognized model file format ($fileName). Supported formats are LiteRT-LM (.litertlm) and MediaPipe (.task / .bin)."
+            "Unrecognized model file format ($cleanName, header: $hexPreview). Supported formats are LiteRT-LM (.litertlm) and MediaPipe (.task / .bin)."
         )
+    }
+
+    private fun stripTempSuffixes(name: String): String {
+        var result = name
+        while (true) {
+            val lower = result.lowercase()
+            result = when {
+                lower.endsWith(".part") -> result.dropLast(5)
+                lower.endsWith(".tmp") -> result.dropLast(4)
+                lower.endsWith(".download") -> result.dropLast(9)
+                else -> return result
+            }
+        }
     }
 
     private fun isZipMagic(bytes: ByteArray): Boolean {
