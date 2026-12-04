@@ -153,6 +153,7 @@ class MainActivity : ComponentActivity() {
                         val importedModel by viewModel.importedModel.collectAsStateWithLifecycle()
                         val llmBackend by viewModel.llmBackend.collectAsStateWithLifecycle()
                         val savedHfToken by viewModel.savedHfToken.collectAsStateWithLifecycle()
+                        val fastBrainEnabled by viewModel.fastBrainEnabled.collectAsStateWithLifecycle()
                         val giantWakePolicy by viewModel.giantWakePolicy.collectAsStateWithLifecycle()
                         val autoRecordHighConfidence by viewModel.autoRecordHighConfidence.collectAsStateWithLifecycle()
                         val merchantRulesCount by viewModel.merchantRulesCount.collectAsStateWithLifecycle()
@@ -205,6 +206,8 @@ class MainActivity : ComponentActivity() {
                             )
                         } else if (currentScreen == AppScreen.AI_DIAGNOSTICS) {
                             AiAndDiagnosticsScreen(
+                                fastBrainEnabled = fastBrainEnabled,
+                                onSetFastBrainEnabled = { viewModel.setFastBrainEnabled(it) },
                                 giantWakePolicy = giantWakePolicy,
                                 onSetGiantWakePolicy = { viewModel.setGiantWakePolicy(it) },
                                 autoRecordHighConfidence = autoRecordHighConfidence,
@@ -348,6 +351,8 @@ class MainActivity : ComponentActivity() {
                                                 llmBackend = llmBackend,
                                                 savedHfToken = savedHfToken,
                                                 onSaveHfToken = { viewModel.saveHfToken(it) },
+                                                fastBrainEnabled = fastBrainEnabled,
+                                                onToggleFastBrain = { viewModel.setFastBrainEnabled(it) },
                                                 giantWakePolicy = giantWakePolicy,
                                                 merchantRulesCount = merchantRulesCount,
                                                 lastAutoRecordedBanner = lastAutoRecordedBanner,

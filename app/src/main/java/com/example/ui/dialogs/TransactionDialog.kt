@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Error
@@ -83,6 +85,8 @@ import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.ForestGreenPrimary
 import com.example.ui.theme.IncomeGreen
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.util.AccountSearchUtils
 import com.example.ui.util.CurrencyUtils
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -585,7 +589,6 @@ fun AccountDropdownPicker(
     accounts: List<Account>,
     onAccountSelected: (String) -> Unit
 ) {
-    val strings = LocalAppStrings.current
     var showPickerDialog by remember { mutableStateOf(false) }
     val selectedAcc = remember(accounts, selectedAccountId) {
         accounts.firstOrNull { it.id == selectedAccountId }
@@ -608,65 +611,194 @@ fun AccountDropdownPicker(
     }
 
     if (showPickerDialog) {
-        var searchQuery by remember { mutableStateOf("") }
-        val filtered = remember(accounts, searchQuery) {
-            if (searchQuery.isBlank()) accounts
-            else accounts.filter { acc ->
-                acc.name.contains(searchQuery, ignoreCase = true) ||
-                    acc.currency.contains(searchQuery, ignoreCase = true) ||
-                    acc.description.contains(searchQuery, ignoreCase = true) ||
-                    strings.accountTypeName(acc.type).contains(searchQuery, ignoreCase = true)
+        AccountSearchPickerDialog(
+            title = label,
+            selectedAccountId = selectedAccountId,
+            accounts = accounts,
+            onDismiss = { showPickerDialog = false },
+            onAccountSelected = { id ->
+                onAccountSelected(id)
+                showPickerDialog = false
             }
-        }
+        )
+    }
+}
 
-        Dialog(
-            onDismissRequest = { showPickerDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+/**
+ * Reusable Turkish-diacritic-insensitive instant-search account picker dialog
+ * with type filter chips, Clear button, parent breadcrumb, and live match count.
+ */
+@Composable
+fun AccountSearchPickerDialog(
+    title: String,
+    selectedAccountId: String?,
+    accounts: List<Account>,
+    onDismiss: () -> Unit,
+    onAccountSelected: (String) -> Unit,
+    allowClearSelection: Boolean = false,
+    clearSelectionLabel: String = "",
+    onClearSelection: (() -> Unit)? = null
+) {
+    val strings = LocalAppStrings.current
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedType by remember { mutableStateOf<AccountType?>(null) }
+
+    val parentNameMap = remember(accounts) { AccountSearchUtils.buildParentNameMap(accounts) }
+    val availableTypes = remember(accounts) {
+        AccountType.entries.filter { t -> accounts.any { it.type == t } }
+    }
+
+    val filtered = remember(accounts, searchQuery, selectedType, parentNameMap) {
+        accounts.filter { acc ->
+            val typeOk = selectedType == null || acc.type == selectedType
+            typeOk && AccountSearchUtils.matchesAccount(
+                account = acc,
+                rawQuery = searchQuery,
+                parentName = parentNameMap[acc.id].orEmpty(),
+                typeLabel = strings.accountTypeName(acc.type)
+            )
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .heightIn(max = 580.dp)
+                .clip(RoundedCornerShape(22.dp)),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp
         ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .heightIn(max = 560.dp)
-                    .clip(RoundedCornerShape(20.dp)),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            text = label,
+                            text = title,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
-                        IconButton(onClick = { showPickerDialog = false }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = strings.close)
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                        ) {
+                            Text(
+                                text = "${filtered.size}/${accounts.size}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = strings.close)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Default.Clear, contentDescription = strings.clearFiltersButton)
+                            }
+                        }
+                    },
+                    placeholder = { Text(strings.searchAccountsPlaceholder) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("account_picker_search_input")
+                )
+
+                if (availableTypes.size > 1) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        item {
+                            FilterChip(
+                                selected = selectedType == null,
+                                onClick = { selectedType = null },
+                                label = { Text(strings.filterAllTypes, fontSize = 11.sp) }
+                            )
+                        }
+                        items(availableTypes) { accType ->
+                            FilterChip(
+                                selected = selectedType == accType,
+                                onClick = { selectedType = if (selectedType == accType) null else accType },
+                                label = { Text(strings.accountTypeName(accType), fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (allowClearSelection && onClearSelection != null) {
+                        item(key = "__clear_selection__") {
+                            Surface(
+                                onClick = onClearSelection,
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selectedAccountId == null) ForestGreenPrimary.copy(alpha = 0.14f) else Color.Transparent,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = clearSelectionLabel.ifBlank { strings.filterAllTypes },
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = ForestGreenPrimary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp)
+                                )
+                            }
                         }
                     }
 
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        placeholder = { Text(strings.searchAccountsPlaceholder) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    LazyColumn(
-                        modifier = Modifier.weight(1f, fill = false),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                    if (filtered.isEmpty()) {
+                        item(key = "__empty_accounts__") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = strings.noMatchingAccounts,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                TextButton(
+                                    onClick = {
+                                        searchQuery = ""
+                                        selectedType = null
+                                    }
+                                ) {
+                                    Text(strings.clearFiltersButton)
+                                }
+                            }
+                        }
+                    } else {
                         items(filtered, key = { it.id }) { acc ->
                             val isSelected = acc.id == selectedAccountId
+                            val parentName = parentNameMap[acc.id]
                             Surface(
-                                onClick = {
-                                    onAccountSelected(acc.id)
-                                    showPickerDialog = false
-                                },
+                                onClick = { onAccountSelected(acc.id) },
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (isSelected) ForestGreenPrimary.copy(alpha = 0.14f)
                                 else Color.Transparent,
@@ -675,7 +807,7 @@ fun AccountDropdownPicker(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(
@@ -692,7 +824,15 @@ fun AccountDropdownPicker(
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = "${acc.currency} · ${strings.accountTypeName(acc.type)}",
+                                            text = buildString {
+                                                if (!parentName.isNullOrBlank()) {
+                                                    append(parentName)
+                                                    append(" › ")
+                                                }
+                                                append(acc.currency)
+                                                append(" · ")
+                                                append(strings.accountTypeName(acc.type))
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

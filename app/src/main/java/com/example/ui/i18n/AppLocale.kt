@@ -346,9 +346,17 @@ interface AppStrings {
     val exportScopeIncremental: String
     val exportNoNewTxnsHint: String
 
-    // Ledger Pagination
+    // Ledger Pagination & Account Search Filters
     val loadMoreTransactions: String
     val showingRecordsFormat: String
+    val fastBrainToggleTitle: String
+    val fastBrainToggleDesc: String
+    val fastBrainDisabledBadge: String
+    val filterAllTypes: String
+    val filterByAccountButton: String
+    val noMatchingAccounts: String
+    val clearFiltersButton: String
+    val filterCategoriesPlaceholder: String
 
     fun accountTypeName(type: AccountType): String = when (language) {
         AppLanguage.TURKISH -> when (type) {
@@ -693,6 +701,14 @@ object TurkishStrings : AppStrings {
 
     override val loadMoreTransactions = "Daha Fazla Göster"
     override val showingRecordsFormat = "%d / %d kayıt gösteriliyor"
+    override val fastBrainToggleTitle = "Hızlı Beyin (Kural Motoru)"
+    override val fastBrainToggleDesc = "Açıkken basit notları LLM uyanmadan anında işler. Kapatırsan tüm notlar doğrudan Yerel LLM'e gider."
+    override val fastBrainDisabledBadge = "Sadece Yerel LLM"
+    override val filterAllTypes = "Tümü"
+    override val filterByAccountButton = "Hesap Filtrele"
+    override val noMatchingAccounts = "Eşleşen hesap bulunamadı"
+    override val clearFiltersButton = "Filtreyi Temizle"
+    override val filterCategoriesPlaceholder = "Kategori veya hesap ara..."
 }
 
 @Immutable
@@ -1009,6 +1025,14 @@ object EnglishStrings : AppStrings {
 
     override val loadMoreTransactions = "Load More"
     override val showingRecordsFormat = "Showing %d of %d records"
+    override val fastBrainToggleTitle = "Fast Brain (Rule Engine)"
+    override val fastBrainToggleDesc = "When enabled, handles simple notes instantly without waking the LLM. Turn off to route every note directly to your Local LLM."
+    override val fastBrainDisabledBadge = "Local LLM Only"
+    override val filterAllTypes = "All"
+    override val filterByAccountButton = "Filter Account"
+    override val noMatchingAccounts = "No matching accounts"
+    override val clearFiltersButton = "Clear Filter"
+    override val filterCategoriesPlaceholder = "Search categories or accounts..."
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

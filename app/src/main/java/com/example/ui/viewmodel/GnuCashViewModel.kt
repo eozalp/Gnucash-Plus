@@ -191,6 +191,11 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     private val _reportInspectedAccountId = MutableStateFlow("")
 
     // Hybrid Router & UX Preferences
+    private val _fastBrainEnabled = MutableStateFlow(
+        sharedPrefs.getBoolean("fast_brain_enabled", true)
+    )
+    val fastBrainEnabled: StateFlow<Boolean> = _fastBrainEnabled.asStateFlow()
+
     private val _giantWakePolicy = MutableStateFlow(
         runCatching {
             GiantWakePolicy.valueOf(
@@ -608,6 +613,12 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setFastBrainEnabled(enabled: Boolean) {
+        _fastBrainEnabled.value = enabled
+        sharedPrefs.edit().putBoolean("fast_brain_enabled", enabled).apply()
+        AppDebugLog.i("HybridRouter", "Fast Brain toggled: enabled=$enabled")
+    }
+
     fun setGiantWakePolicy(policy: GiantWakePolicy) {
         _giantWakePolicy.value = policy
         sharedPrefs.edit().putString("giant_wake_policy", policy.name).apply()
@@ -899,6 +910,19 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val lang = _language.value
             val createdMemo = repository.addVoiceMemo(text, lang.code) ?: return@launch
+
+            if (!_fastBrainEnabled.value) {
+                AppDebugLog.i(
+                    "HybridRouter",
+                    "Fast Brain disabled — queued '${createdMemo.text.take(40)}' directly for Local LLM"
+                )
+                if (_giantWakePolicy.value == GiantWakePolicy.AUTO_WAKE_ON_COMPLEX && importedModel.value != null) {
+                    wakeAndProcessVoiceQueue()
+                }
+                GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
+                return@launch
+            }
+
             val accountsSnapshot = repository.getAllAccountsSnapshot()
             val merchantRules = repository.getAllMerchantRules()
             val usageCounts = repository.getAccountUsageCounts()

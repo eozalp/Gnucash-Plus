@@ -29,8 +29,10 @@ import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,7 +41,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -88,6 +92,7 @@ import com.example.ui.theme.ForestGreenPrimary
 import com.example.ui.theme.GoldShimmer
 import com.example.ui.theme.GoldenCoin
 import com.example.ui.theme.IncomeGreen
+import com.example.ui.util.AccountSearchUtils
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.util.CurrencyUtils
 import com.example.ui.viewmodel.ReportPeriod
@@ -734,12 +739,18 @@ private fun CategoryDonutCard(
                     Text(strings.noDataInPeriod, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
+                var categoryQuery by remember { mutableStateOf("") }
+                val visibleCategories = remember(items, categoryQuery) {
+                    if (categoryQuery.isBlank()) items
+                    else items.filter { AccountSearchUtils.matchesText(categoryQuery, it.accountName) }
+                }
+
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
                     InteractiveDonutChart(
-                        items = items,
+                        items = visibleCategories.ifEmpty { items },
                         selectedAccountId = selectedCategoryId,
                         totalLabel = strings.totalLabel,
                         formatAmount = { CurrencyUtils.formatCents(it, baseCurrency, locale) },
@@ -747,8 +758,36 @@ private fun CategoryDonutCard(
                     )
                 }
 
+                if (items.size > 3) {
+                    OutlinedTextField(
+                        value = categoryQuery,
+                        onValueChange = { categoryQuery = it },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = {
+                            if (categoryQuery.isNotEmpty()) {
+                                IconButton(onClick = { categoryQuery = "" }) {
+                                    Icon(Icons.Default.Clear, contentDescription = strings.clearFiltersButton, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        },
+                        placeholder = { Text(strings.filterCategoriesPlaceholder, fontSize = 13.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reports_category_search")
+                    )
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items.forEach { item ->
+                    if (visibleCategories.isEmpty()) {
+                        Text(
+                            text = strings.noMatchingAccounts,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    visibleCategories.forEach { item ->
                         val isSelected = item.accountId == selectedCategoryId
                         val color = parseColorSafe(item.colorHex)
                         Surface(
@@ -1154,6 +1193,19 @@ private fun AccountMoversCard(
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            var moverQuery by remember { mutableStateOf("") }
+            val filteredMovers = remember(movers, moverQuery) {
+                if (moverQuery.isBlank()) movers
+                else movers.filter {
+                    AccountSearchUtils.matchesText(
+                        moverQuery,
+                        it.accountName,
+                        it.currency,
+                        strings.accountTypeName(it.accountType)
+                    )
+                }
+            }
+
             Text(
                 text = strings.topAccountMoversHeader,
                 style = MaterialTheme.typography.labelSmall,
@@ -1162,7 +1214,36 @@ private fun AccountMoversCard(
                 letterSpacing = 0.8.sp
             )
 
-            movers.forEach { mover ->
+            if (movers.size > 3) {
+                OutlinedTextField(
+                    value = moverQuery,
+                    onValueChange = { moverQuery = it },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (moverQuery.isNotEmpty()) {
+                            IconButton(onClick = { moverQuery = "" }) {
+                                Icon(Icons.Default.Clear, contentDescription = strings.clearFiltersButton, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    },
+                    placeholder = { Text(strings.searchAccountsPlaceholder, fontSize = 13.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reports_movers_search")
+                )
+            }
+
+            if (filteredMovers.isEmpty()) {
+                Text(
+                    text = strings.noMatchingAccounts,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            filteredMovers.forEach { mover ->
                 val isSelected = mover.accountId == selectedAccountId
                 val isPos = mover.deltaNativeCents >= 0L
                 Surface(

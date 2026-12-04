@@ -211,92 +211,22 @@ fun AccountDialog(
                         }
 
                         if (showParentPicker) {
-                            var parentQuery by remember { mutableStateOf("") }
-                            val filteredParents = remember(potentialParents, parentQuery) {
-                                if (parentQuery.isBlank()) potentialParents
-                                else potentialParents.filter {
-                                    it.name.contains(parentQuery, ignoreCase = true) ||
-                                        it.currency.contains(parentQuery, ignoreCase = true)
+                            AccountSearchPickerDialog(
+                                title = strings.parentAccountLabel,
+                                selectedAccountId = parentId,
+                                accounts = potentialParents,
+                                onDismiss = { showParentPicker = false },
+                                onAccountSelected = { id ->
+                                    parentId = id
+                                    showParentPicker = false
+                                },
+                                allowClearSelection = true,
+                                clearSelectionLabel = strings.topLevelNoParent,
+                                onClearSelection = {
+                                    parentId = null
+                                    showParentPicker = false
                                 }
-                            }
-                            Dialog(
-                                onDismissRequest = { showParentPicker = false },
-                                properties = DialogProperties(usePlatformDefaultWidth = false)
-                            ) {
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.9f)
-                                        .heightIn(max = 520.dp)
-                                        .clip(RoundedCornerShape(20.dp)),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    tonalElevation = 6.dp
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(strings.parentAccountLabel, fontWeight = FontWeight.Bold)
-                                            IconButton(onClick = { showParentPicker = false }, modifier = Modifier.size(32.dp)) {
-                                                Icon(Icons.Default.Close, contentDescription = strings.close)
-                                            }
-                                        }
-                                        OutlinedTextField(
-                                            value = parentQuery,
-                                            onValueChange = { parentQuery = it },
-                                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                                            placeholder = { Text(strings.searchAccountsPlaceholder) },
-                                            singleLine = true,
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        LazyColumn(
-                                            modifier = Modifier.weight(1f, fill = false),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            item {
-                                                Surface(
-                                                    onClick = {
-                                                        parentId = null
-                                                        showParentPicker = false
-                                                    },
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    color = if (parentId == null) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                                                    else Color.Transparent,
-                                                    modifier = Modifier.fillMaxWidth()
-                                                ) {
-                                                    Text(
-                                                        text = strings.topLevelNoParent,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        modifier = Modifier.padding(12.dp)
-                                                    )
-                                                }
-                                            }
-                                            items(filteredParents, key = { it.id }) { parentAcc ->
-                                                Surface(
-                                                    onClick = {
-                                                        parentId = parentAcc.id
-                                                        showParentPicker = false
-                                                    },
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    color = if (parentId == parentAcc.id) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                                                    else Color.Transparent,
-                                                    modifier = Modifier.fillMaxWidth()
-                                                ) {
-                                                    Text(
-                                                        text = "${parentAcc.name} (${parentAcc.currency})",
-                                                        modifier = Modifier.padding(12.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            )
                         }
                     }
 

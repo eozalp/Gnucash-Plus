@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
@@ -63,6 +64,7 @@ import com.example.model.Split
 import com.example.model.SplitType
 import com.example.model.TransactionWithSplits
 import androidx.compose.foundation.BorderStroke
+import com.example.ui.dialogs.AccountSearchPickerDialog
 import com.example.ui.dialogs.TransactionDialog
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ExpenseRed
@@ -90,6 +92,7 @@ fun TransactionsScreen(
 ) {
     val strings = LocalAppStrings.current
     var showAddDialog by remember { mutableStateOf(false) }
+    var showAccountFilterPicker by remember { mutableStateOf(false) }
     var txnToDelete by remember { mutableStateOf<TransactionWithSplits?>(null) }
     val expandedTxns = remember { mutableStateMapOf<String, Boolean>() }
     var visibleCount by remember(searchQuery, filterAccountId) { mutableIntStateOf(100) }
@@ -97,6 +100,7 @@ fun TransactionsScreen(
         if (transactions.size <= visibleCount) transactions else transactions.take(visibleCount)
     }
 
+    val usableAccounts = remember(flatAccounts) { flatAccounts.filter { !it.isPlaceholder } }
     val accountMap = remember(flatAccounts) { flatAccounts.associateBy { it.id } }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -135,22 +139,31 @@ fun TransactionsScreen(
                 )
             }
 
-            if (filterAccountId != null) {
-                item {
-                    val acc = accountMap[filterAccountId]
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilterChip(
-                            selected = true,
+            item {
+                val activeFilterAcc = filterAccountId?.let { accountMap[it] }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = activeFilterAcc != null,
+                        onClick = { showAccountFilterPicker = true },
+                        leadingIcon = {
+                            Icon(Icons.Default.AccountBalance, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = { Text(activeFilterAcc?.name ?: strings.filterByAccountButton) },
+                        modifier = Modifier.testTag("transactions_account_filter_chip")
+                    )
+                    if (activeFilterAcc != null) {
+                        TextButton(
                             onClick = { onFilterAccountChange(null) },
-                            label = { Text(acc?.name ?: "Account") },
-                            trailingIcon = {
-                                Icon(Icons.Default.Clear, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
-                        )
+                            modifier = Modifier.testTag("transactions_clear_account_filter")
+                        ) {
+                            Icon(Icons.Default.Clear, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(strings.clearFiltersButton, fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -455,6 +468,25 @@ fun TransactionsScreen(
         ) {
             Icon(Icons.Default.Add, contentDescription = strings.newTransactionTitle)
         }
+    }
+
+    if (showAccountFilterPicker) {
+        AccountSearchPickerDialog(
+            title = strings.filterByAccountButton,
+            selectedAccountId = filterAccountId,
+            accounts = usableAccounts,
+            onDismiss = { showAccountFilterPicker = false },
+            onAccountSelected = { id ->
+                onFilterAccountChange(id)
+                showAccountFilterPicker = false
+            },
+            allowClearSelection = true,
+            clearSelectionLabel = strings.filterAllTypes,
+            onClearSelection = {
+                onFilterAccountChange(null)
+                showAccountFilterPicker = false
+            }
+        )
     }
 
     if (showAddDialog) {

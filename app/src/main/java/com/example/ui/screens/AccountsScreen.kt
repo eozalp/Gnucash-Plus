@@ -18,12 +18,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.filled.TrendingDown
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +45,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -77,6 +81,7 @@ import com.example.ui.theme.GoldenCoin
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
+import com.example.ui.util.AccountSearchUtils
 import com.example.ui.util.CurrencyUtils
 
 @Composable
@@ -97,22 +102,41 @@ fun AccountsScreen(
     val strings = LocalAppStrings.current
     var showNewAccountDialog by remember { mutableStateOf(false) }
     var accountToEdit by remember { mutableStateOf<Account?>(null) }
+    var selectedTypeFilter by remember { mutableStateOf<AccountType?>(null) }
     val expandedMap = remember { mutableStateMapOf<String, Boolean>() }
     val isLargeTree = flatAccounts.size > 35
     val defaultExpandDepth = if (isLargeTree) 0 else 2
+    val parentNameMap = remember(flatAccounts) { AccountSearchUtils.buildParentNameMap(flatAccounts) }
 
-    val visibleRows = remember(accountsTree, searchQuery, expandedMap.toMap(), defaultExpandDepth) {
+    val visibleRows = remember(
+        accountsTree,
+        searchQuery,
+        selectedTypeFilter,
+        expandedMap.toMap(),
+        defaultExpandDepth,
+        parentNameMap
+    ) {
         val out = mutableListOf<VisibleAccountRow>()
-        val isSearching = searchQuery.isNotBlank()
+        val isFiltering = searchQuery.isNotBlank() || selectedTypeFilter != null
 
         fun filterTree(acc: Account): Account? {
-            if (!isSearching) return acc
-            val selfMatches = acc.name.contains(searchQuery, ignoreCase = true) ||
-                acc.description.contains(searchQuery, ignoreCase = true) ||
-                acc.currency.contains(searchQuery, ignoreCase = true)
+            if (!isFiltering) return acc
+            val typeOk = selectedTypeFilter == null || acc.type == selectedTypeFilter
+            val queryOk = searchQuery.isBlank() || AccountSearchUtils.matchesAccount(
+                account = acc,
+                rawQuery = searchQuery,
+                parentName = parentNameMap[acc.id].orEmpty(),
+                typeLabel = strings.accountTypeName(acc.type)
+            )
+            val selfMatches = typeOk && queryOk
             val matchingChildren = acc.subAccounts.mapNotNull { filterTree(it) }
             return if (selfMatches || matchingChildren.isNotEmpty()) {
-                acc.copy(subAccounts = if (selfMatches) acc.subAccounts else matchingChildren)
+                val childrenToKeep = if (selfMatches && selectedTypeFilter == null && searchQuery.isNotBlank()) {
+                    acc.subAccounts
+                } else {
+                    matchingChildren
+                }
+                acc.copy(subAccounts = childrenToKeep)
             } else {
                 null
             }
@@ -120,7 +144,7 @@ fun AccountsScreen(
 
         fun flatten(acc: Account, depth: Int) {
             val hasChildren = acc.subAccounts.isNotEmpty()
-            val isExpanded = if (isSearching) true else (expandedMap[acc.id] ?: (depth < defaultExpandDepth))
+            val isExpanded = if (isFiltering) true else (expandedMap[acc.id] ?: (depth < defaultExpandDepth))
             out.add(
                 VisibleAccountRow(
                     account = acc,
@@ -315,59 +339,144 @@ fun AccountsScreen(
                 }
             }
 
-            // Soft Pill Search Bar
+            // Soft Pill Instant Search Bar + Type Filter Chips
             item {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    leadingIcon = {
-                        Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    },
-                    placeholder = { Text(strings.searchAccountsPlaceholder) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("accounts_search_field"),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    singleLine = true
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        leadingIcon = {
+                            Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { onSearchQueryChange("") },
+                                    modifier = Modifier.testTag("accounts_search_clear")
+                                ) {
+                                    Icon(Icons.Default.Clear, contentDescription = strings.clearFiltersButton)
+                                }
+                            }
+                        },
+                        placeholder = { Text(strings.searchAccountsPlaceholder) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("accounts_search_field"),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        singleLine = true
+                    )
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        item {
+                            FilterChip(
+                                selected = selectedTypeFilter == null,
+                                onClick = { selectedTypeFilter = null },
+                                label = { Text(strings.filterAllTypes, fontSize = 12.sp) }
+                            )
+                        }
+                        items(AccountType.entries) { accType ->
+                            FilterChip(
+                                selected = selectedTypeFilter == accType,
+                                onClick = {
+                                    selectedTypeFilter = if (selectedTypeFilter == accType) null else accType
+                                },
+                                label = { Text(strings.accountTypeName(accType), fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                }
             }
 
             item {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(top = 4.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .width(4.dp)
-                            .height(14.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(MaterialTheme.colorScheme.primary)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(4.dp)
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                        Text(
+                            text = strings.chartOfAccountsHeader,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                    }
                     Text(
-                        text = strings.chartOfAccountsHeader,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
+                        text = "${visibleRows.size} / ${flatAccounts.size}",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            items(visibleRows, key = { it.account.id }) { row ->
-                AccountRowItem(
-                    row = row,
-                    baseCurrency = baseCurrency,
-                    onToggleExpand = { expandedMap[row.account.id] = !row.isExpanded },
-                    onOpenRegister = onOpenAccountRegister,
-                    onEditAccount = { accountToEdit = it }
-                )
+            if (visibleRows.isEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Text(strings.noMatchingAccounts, fontWeight = FontWeight.SemiBold)
+                            if (searchQuery.isNotBlank() || selectedTypeFilter != null) {
+                                TextButton(
+                                    onClick = {
+                                        onSearchQueryChange("")
+                                        selectedTypeFilter = null
+                                    }
+                                ) {
+                                    Text(strings.clearFiltersButton)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(visibleRows, key = { it.account.id }) { row ->
+                    AccountRowItem(
+                        row = row,
+                        baseCurrency = baseCurrency,
+                        onToggleExpand = { expandedMap[row.account.id] = !row.isExpanded },
+                        onOpenRegister = onOpenAccountRegister,
+                        onEditAccount = { accountToEdit = it }
+                    )
+                }
             }
         }
 

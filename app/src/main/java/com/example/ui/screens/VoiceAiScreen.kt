@@ -116,6 +116,8 @@ fun VoiceAiScreen(
     llmBackend: LlmBackendChoice,
     savedHfToken: String = "",
     onSaveHfToken: (String) -> Unit = {},
+    fastBrainEnabled: Boolean = true,
+    onToggleFastBrain: (Boolean) -> Unit = {},
     giantWakePolicy: GiantWakePolicy = GiantWakePolicy.MANUAL_BATCH,
     merchantRulesCount: Int = 0,
     lastAutoRecordedBanner: AutoRecordedToast? = null,
@@ -222,13 +224,17 @@ fun VoiceAiScreen(
             contentPadding = PaddingValues(top = 6.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 0. Hybrid Brain Status Ribbon (Fast Brain ⚡ + Learned Memory + Giant Policy)
+            // 0. Hybrid Brain Status Ribbon (Fast Brain ON/OFF + Learned Memory + Giant Policy)
             item {
                 Surface(
                     onClick = onOpenAiSettings,
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    border = BorderStroke(
+                        1.dp,
+                        if (fastBrainEnabled) MaterialTheme.colorScheme.outlineVariant
+                        else ForestGreenPrimary.copy(alpha = 0.4f)
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("hybrid_brain_ribbon")
@@ -246,39 +252,45 @@ fun VoiceAiScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Bolt,
+                                imageVector = if (fastBrainEnabled) Icons.Default.Bolt else Icons.Default.Memory,
                                 contentDescription = null,
-                                tint = GoldenCoin,
+                                tint = if (fastBrainEnabled) GoldenCoin else ForestGreenPrimary,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "${strings.fastBrainBadge} · ${strings.learnedMemoryBadgePrefix} $merchantRulesCount",
+                                text = if (fastBrainEnabled) {
+                                    "${strings.fastBrainBadge} · ${strings.learnedMemoryBadgePrefix} $merchantRulesCount"
+                                } else {
+                                    strings.fastBrainDisabledBadge
+                                },
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = ForestGreenPrimary,
+                                color = if (fastBrainEnabled) ForestGreenPrimary else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Surface(
+                                onClick = { onToggleFastBrain(!fastBrainEnabled) },
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (giantWakePolicy == GiantWakePolicy.AUTO_WAKE_ON_COMPLEX) {
+                                color = if (fastBrainEnabled) {
                                     GoldenCoin.copy(alpha = 0.2f)
                                 } else {
                                     MaterialTheme.colorScheme.surfaceVariant
-                                }
+                                },
+                                modifier = Modifier.testTag("voice_ribbon_fast_brain_toggle")
                             ) {
                                 Text(
-                                    text = if (giantWakePolicy == GiantWakePolicy.AUTO_WAKE_ON_COMPLEX) "Auto-Giant" else "Manual Batch",
+                                    text = if (fastBrainEnabled) "⚡ ON" else "⚡ OFF",
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    color = if (fastBrainEnabled) ForestGreenPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                 )
                             }
                             Icon(

@@ -83,6 +83,8 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiAndDiagnosticsScreen(
+    fastBrainEnabled: Boolean,
+    onSetFastBrainEnabled: (Boolean) -> Unit,
     giantWakePolicy: GiantWakePolicy,
     onSetGiantWakePolicy: (GiantWakePolicy) -> Unit,
     autoRecordHighConfidence: Boolean,
@@ -176,39 +178,76 @@ fun AiAndDiagnosticsScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // How the Giant decides when to wake up
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = ForestGreenPrimary.copy(alpha = 0.08f),
-                            border = BorderStroke(1.dp, ForestGreenPrimary.copy(alpha = 0.2f)),
-                            modifier = Modifier.fillMaxWidth()
+                        // Master Switch: Enable / Disable Fast Brain
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Bolt,
-                                        contentDescription = null,
-                                        tint = GoldenCoin,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                Icon(
+                                    imageVector = Icons.Default.Bolt,
+                                    contentDescription = null,
+                                    tint = if (fastBrainEnabled) GoldenCoin else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(strings.fastBrainToggleTitle, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                     Text(
-                                        text = strings.giantWakeRulesTitle,
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = ForestGreenPrimary
+                                        text = strings.fastBrainToggleDesc,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Text(
-                                    text = strings.giantWakeRulesBody,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    lineHeight = 18.sp
-                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = fastBrainEnabled,
+                                onCheckedChange = onSetFastBrainEnabled,
+                                modifier = Modifier.testTag("fast_brain_enabled_switch")
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        // How the Giant decides when to wake up
+                        if (fastBrainEnabled) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = ForestGreenPrimary.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, ForestGreenPrimary.copy(alpha = 0.2f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Bolt,
+                                            contentDescription = null,
+                                            tint = GoldenCoin,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = strings.giantWakeRulesTitle,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = ForestGreenPrimary
+                                        )
+                                    }
+                                    Text(
+                                        text = strings.giantWakeRulesBody,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        lineHeight = 18.sp
+                                    )
+                                }
                             }
                         }
 
@@ -291,8 +330,9 @@ fun AiAndDiagnosticsScreen(
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Switch(
-                                checked = autoRecordHighConfidence,
+                                checked = autoRecordHighConfidence && fastBrainEnabled,
                                 onCheckedChange = onSetAutoRecordHighConfidence,
+                                enabled = fastBrainEnabled,
                                 modifier = Modifier.testTag("auto_record_switch")
                             )
                         }

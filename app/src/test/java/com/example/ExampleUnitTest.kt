@@ -828,4 +828,18 @@ class ExampleUnitTest {
         assertEquals("USD", price.currencyCode)
         assertEquals(38.5, price.rateToTry, 0.0001)
     }
+
+    @Test
+    fun accountSearchUtils_matchesTurkishDiacriticsAndMultiTokenQueries() {
+        val parent = Account(id = "p_exp", name = "Giderler", type = AccountType.EXPENSE, currency = "TRY", isPlaceholder = true)
+        val food = Account(id = "a_food", name = "Gıda ve Öğle Yemeği", type = AccountType.EXPENSE, parentId = "p_exp", currency = "TRY")
+        val walletUsd = Account(id = "a_usd", name = "Cüzdan Şahsi", type = AccountType.ASSET, currency = "USD")
+        val parentMap = com.example.ui.util.AccountSearchUtils.buildParentNameMap(listOf(parent, food, walletUsd))
+
+        // Turkish diacritics: gida -> Gıda, ogle -> Öğle, cuzdan sahsi -> Cüzdan Şahsi
+        assertTrue(com.example.ui.util.AccountSearchUtils.matchesAccount(food, "gida ogle", parentMap[food.id].orEmpty(), "Giderler"))
+        assertTrue(com.example.ui.util.AccountSearchUtils.matchesAccount(food, "giderler yemegi", parentMap[food.id].orEmpty(), "Giderler"))
+        assertTrue(com.example.ui.util.AccountSearchUtils.matchesAccount(walletUsd, "cuzdan usd", "", "Varlıklar"))
+        assertFalse(com.example.ui.util.AccountSearchUtils.matchesAccount(walletUsd, "cuzdan eur", "", "Varlıklar"))
+    }
 }
