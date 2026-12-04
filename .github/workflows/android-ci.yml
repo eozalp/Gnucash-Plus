@@ -1,6 +1,8 @@
 name: Android CI
 
 on:
+  push:
+  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -26,6 +28,12 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
@@ -50,7 +58,7 @@ jobs:
             fi
           fi
 
-      - name: Run unit and Robolectric tests
+      - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
       - name: Assemble debug APK
