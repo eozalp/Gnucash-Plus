@@ -6,16 +6,25 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import com.example.widget.GnuCashVoiceWidgetProvider
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -38,13 +47,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -62,6 +66,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,9 +82,12 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TransactionsScreen
 import com.example.ui.screens.VoiceAiScreen
 import com.example.ui.theme.ForestGreenPrimary
+import com.example.ui.theme.GoldenCoin
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.viewmodel.AppScreen
 import com.example.ui.viewmodel.GnuCashViewModel
+import com.example.widget.GnuCashVoiceWidgetProvider
 
 class MainActivity : ComponentActivity() {
 
@@ -143,6 +151,7 @@ class MainActivity : ComponentActivity() {
                         val llmState by viewModel.llmState.collectAsStateWithLifecycle()
                         val importedModel by viewModel.importedModel.collectAsStateWithLifecycle()
                         val llmBackend by viewModel.llmBackend.collectAsStateWithLifecycle()
+                        val savedHfToken by viewModel.savedHfToken.collectAsStateWithLifecycle()
                         val voiceMemos by viewModel.voiceMemos.collectAsStateWithLifecycle()
                         val pendingProposals by viewModel.pendingProposals.collectAsStateWithLifecycle()
                         val ledgerImportState by viewModel.ledgerImportState.collectAsStateWithLifecycle()
@@ -190,35 +199,43 @@ class MainActivity : ComponentActivity() {
 
                             Scaffold(
                                 modifier = Modifier.fillMaxSize(),
+                                containerColor = MaterialTheme.colorScheme.background,
                                 topBar = {
                                     TopAppBar(
                                         title = {
-                                            Text(
-                                                text = when (currentScreen) {
-                                                    AppScreen.VOICE_AI -> appStrings.titleVoiceAi
-                                                    AppScreen.ACCOUNTS -> appStrings.titleAccounts
-                                                    AppScreen.LEDGER -> appStrings.titleLedger
-                                                    AppScreen.REPORTS -> appStrings.titleReports
-                                                    AppScreen.SETTINGS -> appStrings.titleSettings
-                                                    AppScreen.ACCOUNT_REGISTER -> appStrings.titleAccounts
-                                                },
-                                                fontWeight = FontWeight.Bold,
-                                                style = MaterialTheme.typography.titleLarge
-                                            )
+                                            Column {
+                                                Text(
+                                                    text = when (currentScreen) {
+                                                        AppScreen.VOICE_AI -> appStrings.titleVoiceAi
+                                                        AppScreen.ACCOUNTS -> appStrings.titleAccounts
+                                                        AppScreen.LEDGER -> appStrings.titleLedger
+                                                        AppScreen.REPORTS -> appStrings.titleReports
+                                                        AppScreen.SETTINGS -> appStrings.titleSettings
+                                                        AppScreen.ACCOUNT_REGISTER -> appStrings.titleAccounts
+                                                    },
+                                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                                    color = MaterialTheme.colorScheme.onBackground,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         },
                                         navigationIcon = {
-                                            Box(modifier = Modifier.padding(start = 12.dp, end = 8.dp)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(start = 16.dp, end = 10.dp)
+                                                    .size(36.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .border(1.2.dp, GoldenCoin.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                            ) {
                                                 Image(
                                                     painter = painterResource(id = R.drawable.gnucash_icon),
                                                     contentDescription = appStrings.appTitle,
-                                                    modifier = Modifier
-                                                        .size(32.dp)
-                                                        .clip(CircleShape)
+                                                    modifier = Modifier.fillMaxSize()
                                                 )
                                             }
                                         },
                                         actions = {
-                                            // Quick Language Toggle Pill (TR / EN)
                                             Surface(
                                                 onClick = {
                                                     val next = if (currentLanguage == AppLanguage.TURKISH) {
@@ -228,21 +245,30 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                     viewModel.setLanguage(next)
                                                 },
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = ForestGreenPrimary.copy(alpha = 0.14f),
+                                                shape = RoundedCornerShape(20.dp),
+                                                color = MaterialTheme.colorScheme.surface,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                                 modifier = Modifier
-                                                    .padding(end = 8.dp)
+                                                    .padding(end = 10.dp)
                                                     .testTag("topbar_language_toggle")
                                             ) {
                                                 Row(
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                                 ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(7.dp)
+                                                            .clip(CircleShape)
+                                                            .background(GoldenCoin)
+                                                    )
                                                     Text(
                                                         text = "${currentLanguage.code.uppercase()} · $baseCurrency",
-                                                        fontSize = 12.sp,
+                                                        fontFamily = JetBrainsMonoFontFamily,
+                                                        fontSize = 11.sp,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = ForestGreenPrimary
+                                                        color = MaterialTheme.colorScheme.primary
                                                     )
                                                 }
                                             }
@@ -250,18 +276,20 @@ class MainActivity : ComponentActivity() {
                                             if (!currentPin.isNullOrBlank()) {
                                                 IconButton(
                                                     onClick = { viewModel.lockApp() },
-                                                    modifier = Modifier.testTag("lock_app_button")
+                                                    modifier = Modifier
+                                                        .padding(end = 4.dp)
+                                                        .testTag("lock_app_button")
                                                 ) {
                                                     Icon(
                                                         Icons.Default.Lock,
                                                         contentDescription = "Lock",
-                                                        tint = ForestGreenPrimary
+                                                        tint = MaterialTheme.colorScheme.primary
                                                     )
                                                 }
                                             }
                                         },
                                         colors = TopAppBarDefaults.topAppBarColors(
-                                            containerColor = MaterialTheme.colorScheme.surface
+                                            containerColor = MaterialTheme.colorScheme.background
                                         )
                                     )
                                 },
@@ -275,7 +303,7 @@ class MainActivity : ComponentActivity() {
                             ) { innerPadding ->
                                 AnimatedContent(
                                     targetState = currentScreen,
-                                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .padding(innerPadding),
@@ -287,6 +315,8 @@ class MainActivity : ComponentActivity() {
                                                 llmState = llmState,
                                                 importedModel = importedModel,
                                                 llmBackend = llmBackend,
+                                                savedHfToken = savedHfToken,
+                                                onSaveHfToken = { viewModel.saveHfToken(it) },
                                                 voiceMemos = voiceMemos,
                                                 pendingProposals = pendingProposals,
                                                 flatAccounts = flatAccounts,
@@ -333,18 +363,55 @@ class MainActivity : ComponentActivity() {
 
                                         AppScreen.LEDGER -> {
                                             Column(modifier = Modifier.fillMaxSize()) {
-                                                TabRow(selectedTabIndex = ledgerSubTab) {
-                                                    Tab(
-                                                        selected = ledgerSubTab == 0,
-                                                        onClick = { ledgerSubTab = 0 },
-                                                        text = { Text(appStrings.ledgerTabTransactions, fontWeight = FontWeight.SemiBold) }
-                                                    )
-                                                    Tab(
-                                                        selected = ledgerSubTab == 1,
-                                                        onClick = { ledgerSubTab = 1 },
-                                                        text = { Text(appStrings.ledgerTabScheduled, fontWeight = FontWeight.SemiBold) }
-                                                    )
+                                                // Refined Ergonomic Pill Segmented Control
+                                                Surface(
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(4.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        listOf(
+                                                            appStrings.ledgerTabTransactions,
+                                                            appStrings.ledgerTabScheduled
+                                                        ).forEachIndexed { idx, label ->
+                                                            val selected = ledgerSubTab == idx
+                                                            val bg by animateColorAsState(
+                                                                targetValue = if (selected) ForestGreenPrimary else Color.Transparent,
+                                                                label = "LedgerTabBg"
+                                                            )
+                                                            val fg by animateColorAsState(
+                                                                targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                label = "LedgerTabFg"
+                                                            )
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .height(42.dp)
+                                                                    .clip(RoundedCornerShape(12.dp))
+                                                                    .background(bg)
+                                                                    .clickable { ledgerSubTab = idx },
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Text(
+                                                                    text = label,
+                                                                    style = MaterialTheme.typography.labelLarge.copy(
+                                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                                                    ),
+                                                                    color = fg
+                                                                )
+                                                            }
+                                                        }
+                                                    }
                                                 }
+
                                                 if (ledgerSubTab == 0) {
                                                     TransactionsScreen(
                                                         transactions = filteredTransactions,
@@ -409,6 +476,8 @@ class MainActivity : ComponentActivity() {
                                                 onUpdateExchangeRates = { viewModel.updateExchangeRates(it) },
                                                 importedModel = importedModel,
                                                 llmBackend = llmBackend,
+                                                savedHfToken = savedHfToken,
+                                                onSaveHfToken = { viewModel.saveHfToken(it) },
                                                 onImportModelUri = { viewModel.importModelFromUri(it) },
                                                 onDownloadHfModel = { url, name, token -> viewModel.downloadHfModel(url, name, token) },
                                                 onRemoveModel = { viewModel.removeImportedModel() },
@@ -459,44 +528,84 @@ fun GnuCashBottomBar(
         NavItem(AppScreen.SETTINGS, strings.navSettings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings")
     )
 
-    NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 4.dp,
+        shadowElevation = 12.dp,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        items.forEach { item ->
-            val isSelected = currentScreen == item.screen
-            NavigationBarItem(
-                selected = isSelected,
-                onClick = { onScreenSelected(item.screen) },
-                icon = {
-                    if (item.badgeCount > 0) {
-                        BadgedBox(
-                            badge = {
-                                Badge(containerColor = ForestGreenPrimary, contentColor = Color.White) {
-                                    Text(item.badgeCount.toString())
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceAround,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEach { item ->
+                val isSelected = currentScreen == item.screen
+                val pillBg by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+                    label = "NavPillBg"
+                )
+                val contentColor by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    label = "NavContentColor"
+                )
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onScreenSelected(item.screen) }
+                        .padding(vertical = 4.dp)
+                        .testTag(item.testTag),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(pillBg)
+                            .padding(horizontal = 16.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (item.badgeCount > 0) {
+                            BadgedBox(
+                                badge = {
+                                    Badge(containerColor = GoldenCoin, contentColor = Color(0xFF1F1400)) {
+                                        Text(item.badgeCount.toString(), fontWeight = FontWeight.ExtraBold)
+                                    }
                                 }
+                            ) {
+                                Icon(
+                                    imageVector = if (isSelected) item.activeIcon else item.inactiveIcon,
+                                    contentDescription = item.title,
+                                    tint = contentColor,
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
-                        ) {
+                        } else {
                             Icon(
                                 imageVector = if (isSelected) item.activeIcon else item.inactiveIcon,
-                                contentDescription = item.title
+                                contentDescription = item.title,
+                                tint = contentColor,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
-                    } else {
-                        Icon(
-                            imageVector = if (isSelected) item.activeIcon else item.inactiveIcon,
-                            contentDescription = item.title
-                        )
                     }
-                },
-                label = { Text(item.title, maxLines = 1, fontSize = 11.sp) },
-                colors = NavigationBarItemDefaults.colors(
-                    indicatorColor = ForestGreenPrimary.copy(alpha = 0.2f),
-                    selectedIconColor = ForestGreenPrimary,
-                    selectedTextColor = ForestGreenPrimary
-                ),
-                modifier = Modifier.testTag(item.testTag)
-            )
+
+                    Text(
+                        text = item.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 11.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = contentColor
+                    )
+                }
+            }
         }
     }
 }

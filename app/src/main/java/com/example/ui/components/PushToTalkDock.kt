@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -10,6 +11,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +39,6 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,21 +69,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ai.VoiceCaptureState
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.DeepVaultBright
+import com.example.ui.theme.DeepVaultDark
+import com.example.ui.theme.DeepVaultMid
 import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.ForestGreenPrimary
-import com.example.ui.theme.ForestGreenSecondary
+import com.example.ui.theme.GoldShimmer
 import com.example.ui.theme.GoldenCoin
 import com.example.ui.theme.IncomeGreen
 import kotlinx.coroutines.delay
 
 /**
- * Thumb-ergonomic bottom Push-to-Talk dock:
- *   PUSH (hold) -> SPEAK -> RELEASE = DONE!
- * Also supports:
- * - Slide up while holding to cancel
- * - One-tap "Done" finish when launched hands-free from the Home Screen Widget
- * - Expandable compact keyboard note input
- * - One-thumb "Wake AI" shortcut button when memos are queued
+ * Reimagined Ergonomic Bottom Push-to-Talk Cockpit:
+ *   PUSH (hold) -> SPEAK (with live animated acoustic bars) -> RELEASE = DONE!
+ * Positioned directly in the natural one-handed thumb arc.
  */
 @Composable
 fun PushToTalkDock(
@@ -108,7 +108,6 @@ fun PushToTalkDock(
     var showKeyboardInput by remember { mutableStateOf(false) }
     var manualText by remember { mutableStateOf("") }
 
-    // Auto-dismiss the "Saved ✓" confirmation pill after 2.4s
     LaunchedEffect(voiceState.lastSavedText) {
         if (voiceState.lastSavedText != null) {
             delay(2400L)
@@ -119,21 +118,21 @@ fun PushToTalkDock(
     val pulseScale by animateFloatAsState(
         targetValue = when {
             isCancellingByDrag -> 0.94f
-            voiceState.isListening -> 1.02f + (voiceState.rmsDb.coerceIn(0f, 12f) / 160f)
-            isPressed -> 0.98f
+            voiceState.isListening -> 1.025f + (voiceState.rmsDb.coerceIn(0f, 12f) / 150f)
+            isPressed -> 0.97f
             else -> 1f
         },
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = 0.52f, stiffness = 420f),
         label = "PttScale"
     )
 
-    val pillBorderColor by animateColorAsState(
+    val ringColor by animateColorAsState(
         targetValue = when {
             isCancellingByDrag -> ExpenseRed
-            voiceState.isListening -> ExpenseRed
-            else -> ForestGreenPrimary.copy(alpha = 0.3f)
+            voiceState.isListening -> Color(0xFFFF6B6B)
+            else -> GoldShimmer.copy(alpha = 0.55f)
         },
-        label = "PttBorder"
+        label = "PttRingColor"
     )
 
     Surface(
@@ -141,18 +140,18 @@ fun PushToTalkDock(
             .fillMaxWidth()
             .testTag("push_to_talk_dock"),
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 8.dp,
-        shadowElevation = 10.dp,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        tonalElevation = 6.dp,
+        shadowElevation = 14.dp,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 1. Live Speech Bubble / Saving / Saved Confirmation (floats above thumb!)
+            // 1. Live Floating Speech Transcript / Saving / Saved Pill
             AnimatedVisibility(
                 visible = voiceState.isListening || voiceState.isFinalizing ||
                     voiceState.lastSavedText != null || voiceState.errorMessage != null,
@@ -160,19 +159,27 @@ fun PushToTalkDock(
                 exit = fadeOut() + slideOutVertically { it / 2 }
             ) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = when {
                         isCancellingByDrag -> ExpenseRed.copy(alpha = 0.14f)
                         voiceState.errorMessage != null -> MaterialTheme.colorScheme.errorContainer
                         voiceState.lastSavedText != null && !voiceState.isListening -> IncomeGreen.copy(alpha = 0.14f)
-                        else -> ForestGreenPrimary.copy(alpha = 0.10f)
+                        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
                     },
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            isCancellingByDrag -> ExpenseRed.copy(alpha = 0.4f)
+                            voiceState.lastSavedText != null && !voiceState.isListening -> IncomeGreen.copy(alpha = 0.35f)
+                            else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                        }
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -191,7 +198,7 @@ fun PushToTalkDock(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = ForestGreenPrimary
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
                                     text = if (voiceState.partialText.isNotBlank()) {
@@ -200,22 +207,14 @@ fun PushToTalkDock(
                                         strings.micSaving
                                     },
                                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = ForestGreenPrimary,
+                                    color = MaterialTheme.colorScheme.primary,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
                             voiceState.isListening -> {
-                                // Live sound-reactive indicator dot
-                                val barScale = 0.8f + (voiceState.rmsDb.coerceIn(0f, 12f) / 14f)
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .scale(barScale)
-                                        .clip(CircleShape)
-                                        .background(ExpenseRed)
-                                )
+                                LiveAcousticWaveform(rmsDb = voiceState.rmsDb)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = if (voiceState.partialText.isNotBlank()) {
@@ -253,7 +252,7 @@ fun PushToTalkDock(
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onCancelListening()
                                         },
-                                        modifier = Modifier.size(36.dp)
+                                        modifier = Modifier.size(40.dp)
                                     ) {
                                         Icon(Icons.Default.Close, contentDescription = strings.cancel, tint = ExpenseRed)
                                     }
@@ -283,7 +282,7 @@ fun PushToTalkDock(
                 }
             }
 
-            // 2. Expandable Quick Keyboard Entry (stays tucked away until tapped)
+            // 2. Expandable Quick Keyboard Entry
             AnimatedVisibility(visible = showKeyboardInput || !voiceState.isAvailable) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -297,7 +296,7 @@ fun PushToTalkDock(
                         modifier = Modifier
                             .weight(1f)
                             .testTag("voice_manual_input"),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         singleLine = true
                     )
                     FilledTonalButton(
@@ -310,8 +309,9 @@ fun PushToTalkDock(
                             }
                         },
                         enabled = manualText.isNotBlank(),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
-                            .height(52.dp)
+                            .height(54.dp)
                             .testTag("add_voice_memo_button")
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = strings.addNoteButton, modifier = Modifier.size(20.dp))
@@ -319,46 +319,51 @@ fun PushToTalkDock(
                 }
             }
 
-            // 3. Main Ergonomic Thumb Bar: [Keyboard]  [ PUSH · SPEAK · RELEASE ]  [Wake AI]
+            // 3. Ergonomic One-Thumb Bar: [Keyboard]  [ PUSH · SPEAK · RELEASE ]  [Wake AI]
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Left thumb button: toggle manual text input
-                FilledTonalIconButton(
+                Surface(
                     onClick = { showKeyboardInput = !showKeyboardInput },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
-                        .size(52.dp)
+                        .size(54.dp)
                         .testTag("toggle_keyboard_input_button")
                 ) {
-                    Icon(
-                        imageVector = if (showKeyboardInput) Icons.Default.Close else Icons.Default.Keyboard,
-                        contentDescription = strings.typeInsteadLabel,
-                        tint = ForestGreenPrimary
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (showKeyboardInput) Icons.Default.Close else Icons.Default.Keyboard,
+                            contentDescription = strings.typeInsteadLabel,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
 
-                // Center HERO: Push · Speak · Release = Done Pill
+                // Center Tactile Hero Pill
                 val pillBrush = when {
-                    isCancellingByDrag -> Brush.horizontalGradient(listOf(Color(0xFFB71C1C), ExpenseRed))
-                    voiceState.isListening -> Brush.horizontalGradient(listOf(ExpenseRed, Color(0xFFFF5252)))
-                    else -> Brush.horizontalGradient(listOf(ForestGreenPrimary, ForestGreenSecondary))
+                    isCancellingByDrag -> Brush.horizontalGradient(listOf(Color(0xFF9E1F1D), ExpenseRed))
+                    voiceState.isListening -> Brush.horizontalGradient(listOf(Color(0xFFC83E3B), Color(0xFFE85A4F)))
+                    else -> Brush.horizontalGradient(listOf(DeepVaultDark, DeepVaultMid, DeepVaultBright))
                 }
 
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(58.dp)
+                        .height(60.dp)
                         .scale(pulseScale)
-                        .clip(RoundedCornerShape(29.dp))
+                        .clip(RoundedCornerShape(30.dp))
                         .background(pillBrush)
+                        .border(1.4.dp, ringColor, RoundedCornerShape(30.dp))
                         .pointerInput(isHandsFreeSession, voiceState.isListening, strings.language.bcp47) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 val downY = down.position.y
 
-                                // If already listening from Widget auto-start, a quick tap finishes & saves!
                                 if (isHandsFreeSession && voiceState.isListening) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     do {
@@ -369,7 +374,6 @@ fun PushToTalkDock(
                                     return@awaitEachGesture
                                 }
 
-                                // Standard Push -> Speak -> Release = Done flow
                                 isPressed = true
                                 isCancellingByDrag = false
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -413,17 +417,28 @@ fun PushToTalkDock(
                         horizontalArrangement = Arrangement.Center,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     ) {
-                        Icon(
-                            imageVector = when {
-                                isCancellingByDrag -> Icons.Default.Close
-                                isHandsFreeSession && voiceState.isListening -> Icons.Default.Check
-                                else -> Icons.Default.Mic
-                            },
-                            contentDescription = strings.micHoldToSpeak,
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (voiceState.isListening) Color.White.copy(alpha = 0.22f)
+                                    else GoldShimmer.copy(alpha = 0.22f)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = when {
+                                    isCancellingByDrag -> Icons.Default.Close
+                                    isHandsFreeSession && voiceState.isListening -> Icons.Default.Check
+                                    else -> Icons.Default.Mic
+                                },
+                                contentDescription = strings.micHoldToSpeak,
+                                tint = if (voiceState.isListening) Color.White else GoldShimmer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = when {
                                 isCancellingByDrag -> strings.cancel
@@ -441,12 +456,12 @@ fun PushToTalkDock(
                     }
                 }
 
-                // Right thumb button: Quick Wake AI shortcut when memos are queued & model is ready
+                // Right Thumb Orb: Wake AI shortcut with glowing golden badge
                 if (canWakeAi && pendingMemosCount > 0) {
                     BadgedBox(
                         badge = {
-                            Badge(containerColor = GoldenCoin, contentColor = Color.Black) {
-                                Text(pendingMemosCount.toString(), fontWeight = FontWeight.Bold)
+                            Badge(containerColor = GoldenCoin, contentColor = Color(0xFF1F1400)) {
+                                Text(pendingMemosCount.toString(), fontWeight = FontWeight.ExtraBold)
                             }
                         }
                     ) {
@@ -456,10 +471,10 @@ fun PushToTalkDock(
                                 onWakeAndProcess()
                             },
                             shape = CircleShape,
-                            color = ForestGreenPrimary.copy(alpha = 0.14f),
-                            border = BorderStroke(1.5.dp, pillBorderColor),
+                            color = GoldenCoin.copy(alpha = 0.16f),
+                            border = BorderStroke(1.5.dp, GoldenCoin),
                             modifier = Modifier
-                                .size(52.dp)
+                                .size(54.dp)
                                 .testTag("quick_wake_ai_thumb_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -474,6 +489,32 @@ fun PushToTalkDock(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LiveAcousticWaveform(rmsDb: Float) {
+    val level = (rmsDb.coerceIn(0f, 12f) / 12f)
+    val multipliers = listOf(0.55f, 1.0f, 0.78f, 0.92f)
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.height(22.dp)
+    ) {
+        multipliers.forEachIndexed { idx, mult ->
+            val targetH by animateDpAsState(
+                targetValue = (6f + (16f * level * mult)).dp,
+                animationSpec = spring(dampingRatio = 0.5f, stiffness = 500f),
+                label = "WaveBar$idx"
+            )
+            Box(
+                modifier = Modifier
+                    .width(3.5.dp)
+                    .height(targetH)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(ExpenseRed)
+            )
         }
     }
 }

@@ -238,7 +238,15 @@ data class AppStrings(
     val hfLicenseHint: String,
     val hfTurkishQuality: String,
     val hfMinRamSuffix: String,
-    val hfCancelDownload: String
+    val hfCancelDownload: String,
+    val hfTokenSavedBadge: String,
+    val hfTokenSaveButton: String,
+    val hfTokenClearButton: String,
+    val hfTokenInfoBanner: String,
+    val hfCustomUrlToggle: String,
+    val hfCustomUrlLabel: String,
+    val hfCustomUrlPlaceholder: String,
+    val hfCustomUrlDownloadButton: String
 ) {
     fun accountTypeName(type: AccountType): String = when (language) {
         AppLanguage.TURKISH -> when (type) {
@@ -293,7 +301,7 @@ val TurkishStrings = AppStrings(
     llmImportButton = "Dosyadan LLM Modeli İçe Aktar",
     llmReplaceModelButton = "Modeli Değiştir",
     llmRemoveModelButton = "Modeli Sil",
-    llmNoModelHint = "Cihazınızdaki .task veya .bin uzantılı yerel LLM modelini (örn. Gemma 3 1B / Gemma 2B MediaPipe) bir kez içe aktarın. Gün boyu konuşun, gün sonunda AI uyansın ve onay kartları oluştursun.",
+    llmNoModelHint = "Cihazınızdaki .litertlm, .task veya .bin uzantılı yerel LLM modelini (örn. Qwen 2.5 1.5B veya Gemma 3 1B) bir kez içe aktarın. Gün boyu konuşun, gün sonunda AI uyansın ve onay kartları oluştursun.",
     llmWakeAndProcess = "AI'yı Uyandır ve İşle",
     llmPutToSleep = "AI'yı Uyut",
     llmSleepingSubtext = "Model diskte hazır. Çalıştırılana kadar RAM ve pil tüketmez.",
@@ -474,7 +482,7 @@ val TurkishStrings = AppStrings(
     importFailedTitle = "İçe Aktarma Hatası",
     hfModelsButton = "Hugging Face Modelleri (TR)",
     hfCatalogTitle = "Hugging Face Yerel LLM İndirmeleri",
-    hfCatalogSubtitle = "Türkçe anlama ve GnuCash JSON çıktısı için seçilmiş MediaPipe (.task) modelleri. İndirdikten sonra tamamen çevrimdışı çalışır.",
+    hfCatalogSubtitle = "Türkçe anlama ve GnuCash JSON çıktısı için seçilmiş LiteRT-LM (.litertlm) ve MediaPipe (.task) modelleri. İndirdikten sonra tamamen çevrimdışı çalışır.",
     hfDirectDownload = "Uygulamaya İndir",
     hfOpenBrowser = "Hugging Face'te Aç",
     hfTokenLabel = "HF Erişim Anahtarı (İsteğe Bağlı · Sadece Gemma için)",
@@ -482,7 +490,15 @@ val TurkishStrings = AppStrings(
     hfLicenseHint = "Lisanslı model: Önce Hugging Face'te lisansı onaylayın veya tarayıcıdan indirip dosyadan seçin.",
     hfTurkishQuality = "Türkçe",
     hfMinRamSuffix = "GB+ RAM",
-    hfCancelDownload = "İndirmeyi İptal Et"
+    hfCancelDownload = "İndirmeyi İptal Et",
+    hfTokenSavedBadge = "API Anahtarı Kayıtlı ✓",
+    hfTokenSaveButton = "Kaydet",
+    hfTokenClearButton = "Temizle",
+    hfTokenInfoBanner = "Hugging Face Read API Anahtarınız (hf_...) sadece bu cihazda saklanır; lisanslı (Gemma vb.) veya özel repo modellerini tek dokunuşla indirmenizi sağlar.",
+    hfCustomUrlToggle = "Özel URL + API Anahtarı ile Doğrudan İndir",
+    hfCustomUrlLabel = "Hugging Face Dosya URL veya repo/dosya",
+    hfCustomUrlPlaceholder = "https://huggingface.co/.../resolve/main/model.litertlm",
+    hfCustomUrlDownloadButton = "URL'den Doğrudan İndir"
 )
 
 val EnglishStrings = AppStrings(
@@ -509,7 +525,7 @@ val EnglishStrings = AppStrings(
     llmImportButton = "Import LLM Model from Filesystem",
     llmReplaceModelButton = "Replace Model",
     llmRemoveModelButton = "Remove Model",
-    llmNoModelHint = "Import a local MediaPipe LLM model file (.task or .bin, e.g. Gemma 3 1B / Gemma 2B) once from your device storage. Talk throughout the day, then wake the LLM to generate confirm widgets.",
+    llmNoModelHint = "Import a local LiteRT-LM (.litertlm) or MediaPipe (.task / .bin) model file once from your device storage. Talk throughout the day, then wake the LLM to generate confirm widgets.",
     llmWakeAndProcess = "Wake AI & Process Batch",
     llmPutToSleep = "Put AI to Sleep",
     llmSleepingSubtext = "Model stored on disk. Consumes 0 RAM & battery until woken up.",
@@ -690,7 +706,7 @@ val EnglishStrings = AppStrings(
     importFailedTitle = "Import Failed",
     hfModelsButton = "Hugging Face Models (TR)",
     hfCatalogTitle = "Hugging Face Local LLM Downloads",
-    hfCatalogSubtitle = "Curated MediaPipe (.task) on-device LLMs ranked for Turkish & English double-entry JSON accuracy. Runs 100% offline once downloaded.",
+    hfCatalogSubtitle = "Curated LiteRT-LM (.litertlm) & MediaPipe (.task) on-device LLMs ranked for Turkish & English double-entry JSON accuracy. Runs 100% offline once downloaded.",
     hfDirectDownload = "Download In-App",
     hfOpenBrowser = "Open on Hugging Face",
     hfTokenLabel = "HF Access Token (Optional · Gated Gemma only)",
@@ -698,7 +714,15 @@ val EnglishStrings = AppStrings(
     hfLicenseHint = "Gated model: Accept license on Hugging Face first, or download in browser and import from storage.",
     hfTurkishQuality = "Turkish",
     hfMinRamSuffix = "GB+ RAM",
-    hfCancelDownload = "Cancel Download"
+    hfCancelDownload = "Cancel Download",
+    hfTokenSavedBadge = "API Key Saved ✓",
+    hfTokenSaveButton = "Save",
+    hfTokenClearButton = "Clear",
+    hfTokenInfoBanner = "Your Hugging Face Read API Key (hf_...) is stored only on this device and unlocks direct downloads for gated (Gemma) or private models.",
+    hfCustomUrlToggle = "Direct Download Any URL + API Key",
+    hfCustomUrlLabel = "Hugging Face Model URL or org/repo/file",
+    hfCustomUrlPlaceholder = "https://huggingface.co/.../resolve/main/model.litertlm",
+    hfCustomUrlDownloadButton = "Direct Download from URL"
 )
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

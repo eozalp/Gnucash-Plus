@@ -1,11 +1,14 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,18 +51,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.model.Account
 import com.example.model.AccountType
 import com.example.ui.dialogs.AccountDialog
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.DeepVaultBright
+import com.example.ui.theme.DeepVaultDark
+import com.example.ui.theme.DeepVaultMid
+import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.ForestGreenPrimary
+import com.example.ui.theme.GoldShimmer
 import com.example.ui.theme.GoldenCoin
+import com.example.ui.theme.IncomeGreen
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.util.CurrencyUtils
 
 @Composable
@@ -102,10 +119,179 @@ fun AccountsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Luxury Vault Net Worth Hero Card
             item {
-                Spacer(modifier = Modifier.height(8.dp))
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("net_worth_card"),
+                    shape = RoundedCornerShape(26.dp),
+                    colors = CardDefaults.cardColors(containerColor = DeepVaultDark),
+                    border = BorderStroke(1.2.dp, GoldShimmer.copy(alpha = 0.45f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_vault_hero_bg_1796403067071),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .matchParentSize()
+                                .graphicsLayer {
+                                    scaleX = 1.26f
+                                    scaleY = 1.26f
+                                    alpha = 0.56f
+                                }
+                        )
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            DeepVaultDark.copy(alpha = 0.84f),
+                                            DeepVaultMid.copy(alpha = 0.55f),
+                                            DeepVaultBright.copy(alpha = 0.35f)
+                                        )
+                                    )
+                                )
+                        )
+
+                        Column(modifier = Modifier.padding(20.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = Color.White.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = "${strings.netWorthHeader} · $baseCurrency",
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 10.sp,
+                                        color = GoldShimmer,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.8.sp,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(GoldShimmer.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MonetizationOn,
+                                        contentDescription = null,
+                                        tint = GoldShimmer,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Text(
+                                text = CurrencyUtils.formatCents(netWorth, baseCurrency, strings.language.locale),
+                                fontFamily = SpaceGroteskFontFamily,
+                                fontSize = 34.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.8).sp,
+                                color = Color.White
+                            )
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color.White.copy(alpha = 0.11f),
+                                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF6EF0BD))
+                                            )
+                                            Text(
+                                                strings.totalAssets,
+                                                color = Color.White.copy(alpha = 0.78f),
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            CurrencyUtils.formatCents(totalAssets, baseCurrency, strings.language.locale),
+                                            fontFamily = SpaceGroteskFontFamily,
+                                            fontSize = 15.sp,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color.White.copy(alpha = 0.11f),
+                                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFFFF9E9E))
+                                            )
+                                            Text(
+                                                strings.totalLiabilities,
+                                                color = Color.White.copy(alpha = 0.78f),
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            CurrencyUtils.formatCents(totalLiabilities, baseCurrency, strings.language.locale),
+                                            fontFamily = SpaceGroteskFontFamily,
+                                            fontSize = 15.sp,
+                                            color = Color(0xFFFFD6D6),
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Soft Pill Search Bar
+            item {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = onSearchQueryChange,
@@ -116,89 +302,37 @@ fun AccountsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("accounts_search_field"),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
                     ),
                     singleLine = true
                 )
             }
 
             item {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("net_worth_card"),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = ForestGreenPrimary)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 4.dp)
                 ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${strings.netWorthHeader} ($baseCurrency)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
-                            )
-                            Icon(
-                                imageVector = Icons.Default.MonetizationOn,
-                                contentDescription = null,
-                                tint = GoldenCoin,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        Text(
-                            text = CurrencyUtils.formatCents(netWorth, baseCurrency, strings.language.locale),
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White
-                        )
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text(strings.totalAssets, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall)
-                                Text(
-                                    CurrencyUtils.formatCents(totalAssets, baseCurrency, strings.language.locale),
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(strings.totalLiabilities, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall)
-                                Text(
-                                    CurrencyUtils.formatCents(totalLiabilities, baseCurrency, strings.language.locale),
-                                    color = Color(0xFFFFCDD2),
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                    Text(
+                        text = strings.chartOfAccountsHeader,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
                 }
-            }
-
-            item {
-                Text(
-                    text = strings.chartOfAccountsHeader,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
             }
 
             items(filteredRoots, key = { it.id }) { rootAcc ->
@@ -211,16 +345,13 @@ fun AccountsScreen(
                     onEditAccount = { accountToEdit = it }
                 )
             }
-
-            item {
-                Spacer(modifier = Modifier.height(80.dp))
-            }
         }
 
         FloatingActionButton(
             onClick = { showNewAccountDialog = true },
             containerColor = ForestGreenPrimary,
             contentColor = Color.White,
+            shape = RoundedCornerShape(18.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(20.dp)
@@ -265,13 +396,14 @@ fun AccountTreeItem(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = (depth * 12).dp)
+            .padding(start = (depth * 10).dp)
             .testTag("account_item_${account.id}"),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(if (depth == 0) 20.dp else 15.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (depth == 0) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-            else MaterialTheme.colorScheme.surface
-        )
+            containerColor = if (depth == 0) MaterialTheme.colorScheme.surface
+            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+        ),
+        border = if (depth == 0) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
     ) {
         Column {
             Row(
@@ -284,14 +416,14 @@ fun AccountTreeItem(
                             onOpenRegister(account.id)
                         }
                     }
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(typeColor.copy(alpha = 0.15f)),
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(typeColor.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -302,29 +434,33 @@ fun AccountTreeItem(
                     )
                 }
 
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(12.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = account.name,
                             style = MaterialTheme.typography.bodyLarge.copy(
-                                fontWeight = if (account.isPlaceholder || depth == 0) FontWeight.Bold else FontWeight.Medium
+                                fontWeight = if (account.isPlaceholder || depth == 0) FontWeight.Bold else FontWeight.SemiBold
                             ),
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         if (!account.isPlaceholder && !account.currency.equals(baseCurrency, ignoreCase = true)) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = GoldenCoin.copy(alpha = 0.25f)
+                                shape = RoundedCornerShape(6.dp),
+                                color = GoldenCoin.copy(alpha = 0.2f)
                             ) {
                                 Text(
                                     text = account.currency,
+                                    fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }
@@ -335,10 +471,13 @@ fun AccountTreeItem(
                             text = account.description,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.width(8.dp))
 
                 Column(horizontalAlignment = Alignment.End) {
                     val displayCents = if (account.isPlaceholder) account.totalBalanceBaseCents else account.totalBalanceCents
@@ -346,12 +485,14 @@ fun AccountTreeItem(
 
                     Text(
                         text = CurrencyUtils.formatCents(displayCents, displayCurrency, strings.language.locale),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
                         color = when (account.type) {
-                            AccountType.ASSET -> if (displayCents >= 0) ForestGreenPrimary else MaterialTheme.colorScheme.error
-                            AccountType.LIABILITY -> if (displayCents > 0) MaterialTheme.colorScheme.error else ForestGreenPrimary
-                            AccountType.EXPENSE -> MaterialTheme.colorScheme.error
-                            AccountType.INCOME -> ForestGreenPrimary
+                            AccountType.ASSET -> if (displayCents >= 0) IncomeGreen else ExpenseRed
+                            AccountType.LIABILITY -> if (displayCents > 0) ExpenseRed else IncomeGreen
+                            AccountType.EXPENSE -> ExpenseRed
+                            AccountType.INCOME -> IncomeGreen
                             AccountType.EQUITY -> MaterialTheme.colorScheme.onSurface
                         }
                     )
@@ -359,7 +500,8 @@ fun AccountTreeItem(
                     if (!account.isPlaceholder && !account.currency.equals(baseCurrency, ignoreCase = true)) {
                         Text(
                             text = "≈ ${CurrencyUtils.formatCents(account.totalBalanceBaseCents, baseCurrency, strings.language.locale)}",
-                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -368,11 +510,12 @@ fun AccountTreeItem(
                 if (hasChildren) {
                     IconButton(
                         onClick = { expandedMap[account.id] = !isExpanded },
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(34.dp)
                     ) {
                         Icon(
                             imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = null
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -380,7 +523,7 @@ fun AccountTreeItem(
 
             AnimatedVisibility(visible = isExpanded && hasChildren) {
                 Column(
-                    modifier = Modifier.padding(bottom = 6.dp),
+                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     account.subAccounts.forEach { subAcc ->

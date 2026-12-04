@@ -8,6 +8,11 @@ import com.example.model.Account
 import com.example.model.PendingAiProposal
 import com.example.model.VoiceMemo
 import com.example.ui.i18n.AppLanguage
+import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession
 import kotlinx.coroutines.CancellationException
@@ -58,11 +63,15 @@ sealed class LlmEngineState {
 }
 
 /**
- * Real on-device Local LLM engine powered by MediaPipe Tasks GenAI (LlmInference).
- * - Imports a model file (.task / .bin / .litertlm) ONCE from the user's filesystem via SAF.
- * - Keeps the model completely unloaded (SLEEPING, 0 MB RAM) during normal app usage.
- * - Wakes up ONLY when batch processing voice memos, processes them one by one with isolated
- *   sessions, and immediately closes native resources (goes back to SLEEP) in a finally block.
+ * Dual-Engine on-device Local LLM runner supporting BOTH:
+ * - Google AI Edge LiteRT-LM (`com.google.ai.edge.litertlm.Engine`) for `.litertlm` models
+ * - MediaPipe Tasks GenAI (`LlmInference`) for legacy `.task` / `.bin` models
+ *
+ * Lifecycle guarantees:
+ * - Imports or downloads a model ONCE into app-private storage with pre-flight integrity checks.
+ * - Keeps both native runtimes completely closed (SLEEPING, 0 MB RAM) during normal app usage.
+ * - Wakes up ONLY during batch processing, processes each voice memo in an isolated session,
+ *   and ALWAYS closes native resources in a `finally` block so the LLM returns to sleep.
  */
 class LocalLlmEngine(context: Context) {
 
@@ -71,6 +80,7 @@ class LocalLlmEngine(context: Context) {
     private val modelsDir = File(appContext.filesDir, "llm_models").apply { mkdirs() }
     private val engineMutex = Mutex()
 
+    private var litertEngine: Engine? = null
     private var llmInference: LlmInference? = null
 
     private val _modelInfo = MutableStateFlow<ImportedModelInfo?>(null)
@@ -82,11 +92,24 @@ class LocalLlmEngine(context: Context) {
     private val _state = MutableStateFlow<LlmEngineState>(LlmEngineState.NoModel)
     val state: StateFlow<LlmEngineState> = _state.asStateFlow()
 
+    private val _savedHfToken = MutableStateFlow(prefs.getString(KEY_HF_TOKEN, "") ?: "")
+    val savedHfToken: StateFlow<String> = _savedHfToken.asStateFlow()
+
     init {
         val savedBackend = prefs.getString(KEY_BACKEND, LlmBackendChoice.CPU.name)
         _backend.value = runCatching { LlmBackendChoice.valueOf(savedBackend ?: "CPU") }
             .getOrDefault(LlmBackendChoice.CPU)
         refreshImportedModel()
+    }
+
+    fun saveHfToken(token: String) {
+        val cleaned = token.trim()
+        _savedHfToken.value = cleaned
+        if (cleaned.isEmpty()) {
+            prefs.edit().remove(KEY_HF_TOKEN).apply()
+        } else {
+            prefs.edit().putString(KEY_HF_TOKEN, cleaned).apply()
+        }
     }
 
     fun refreshImportedModel() {
@@ -113,31 +136,29 @@ class LocalLlmEngine(context: Context) {
     }
 
     /**
-     * Copies a user-selected LLM model file from SAF [uri] once into app-private storage.
+     * Copies a user-selected LLM model file (.litertlm / .task / .bin) from SAF [uri]
+     * once into app-private storage, validating file magic bytes and integrity before saving.
      */
     suspend fun importModelFromUri(uri: Uri): Result<ImportedModelInfo> = withContext(Dispatchers.IO) {
         engineMutex.withLock {
             sleepInternal()
+            var tempFile: File? = null
             try {
                 val (displayName, expectedSize) = queryUriMetadata(uri)
                 val safeName = displayName
                     .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-                    .ifBlank { "local_llm_model.task" }
+                    .ifBlank { "local_llm_model.litertlm" }
 
                 _state.value = LlmEngineState.Importing(safeName, 0f)
 
-                // Clean previous models so we don't waste gigabytes of device storage
-                modelsDir.listFiles()?.forEach { oldFile ->
-                    if (oldFile.name != safeName) oldFile.delete()
-                }
-
-                val targetFile = File(modelsDir, safeName)
-                val tempFile = File(modelsDir, "$safeName.part")
+                val partFile = File(modelsDir, "$safeName.part")
+                tempFile = partFile
 
                 appContext.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(tempFile).use { output ->
+                    FileOutputStream(partFile).use { output ->
                         val buffer = ByteArray(1024 * 256) // 256 KB chunks
                         var totalRead = 0L
+                        var lastEmittedPct = -1
                         var bytesRead = input.read(buffer)
                         while (bytesRead >= 0) {
                             coroutineContext.ensureActive()
@@ -148,17 +169,36 @@ class LocalLlmEngine(context: Context) {
                             } else {
                                 0.5f
                             }
-                            _state.value = LlmEngineState.Importing(safeName, progress)
+                            val pct = (progress * 100).toInt()
+                            if (pct != lastEmittedPct) {
+                                lastEmittedPct = pct
+                                _state.value = LlmEngineState.Importing(safeName, progress)
+                            }
                             bytesRead = input.read(buffer)
                         }
                         output.flush()
                     }
                 } ?: throw IllegalStateException("Cannot open selected model file.")
 
+                // Validate header & integrity before committing and deleting any previous working model
+                when (val check = ModelFileInspector.inspectFile(partFile)) {
+                    is ModelInspectionResult.Invalid -> {
+                        partFile.delete()
+                        throw IllegalArgumentException(check.reason)
+                    }
+                    is ModelInspectionResult.Valid -> Unit
+                }
+
+                // Clean previous models so we don't waste gigabytes of device storage
+                modelsDir.listFiles()?.forEach { oldFile ->
+                    if (oldFile.name != safeName && oldFile.name != partFile.name) oldFile.delete()
+                }
+
+                val targetFile = File(modelsDir, safeName)
                 if (targetFile.exists()) targetFile.delete()
-                if (!tempFile.renameTo(targetFile)) {
-                    tempFile.copyTo(targetFile, overwrite = true)
-                    tempFile.delete()
+                if (!partFile.renameTo(targetFile)) {
+                    partFile.copyTo(targetFile, overwrite = true)
+                    partFile.delete()
                 }
 
                 val info = ImportedModelInfo(
@@ -171,9 +211,11 @@ class LocalLlmEngine(context: Context) {
                 _state.value = LlmEngineState.Sleeping
                 Result.success(info)
             } catch (ce: CancellationException) {
+                runCatching { tempFile?.delete() }
                 refreshImportedModel()
                 throw ce
             } catch (e: Exception) {
+                runCatching { tempFile?.delete() }
                 Log.e(TAG, "Failed to import model", e)
                 _state.value = LlmEngineState.Error(e.localizedMessage ?: "Failed to import model file")
                 Result.failure(e)
@@ -182,8 +224,8 @@ class LocalLlmEngine(context: Context) {
     }
 
     /**
-     * Downloads a MediaPipe .task/.bin model directly from a Hugging Face resolve URL
-     * into app-private storage, properly following cross-host CDN redirects.
+     * Downloads a `.litertlm` or `.task` model directly from a Hugging Face resolve URL
+     * into app-private storage, validating content type, full byte length, and file magic header.
      */
     suspend fun downloadModelFromUrl(
         downloadUrl: String,
@@ -192,14 +234,23 @@ class LocalLlmEngine(context: Context) {
     ): Result<ImportedModelInfo> = withContext(Dispatchers.IO) {
         engineMutex.withLock {
             sleepInternal()
-            val safeName = targetFileName
+            val normalizedUrl = normalizeHuggingFaceUrl(downloadUrl)
+            val inferredName = targetFileName.ifBlank {
+                normalizedUrl.substringAfterLast('/').substringBefore('?').ifBlank { "hf_model.litertlm" }
+            }
+            val safeName = inferredName
                 .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-                .ifBlank { "hf_model.task" }
+                .ifBlank { "hf_model.litertlm" }
             val tempFile = File(modelsDir, "$safeName.part")
+            val effectiveToken = hfToken?.trim()?.takeIf { it.isNotBlank() }
+                ?: _savedHfToken.value.trim().takeIf { it.isNotBlank() }
+            if (!hfToken.isNullOrBlank()) {
+                saveHfToken(hfToken)
+            }
             try {
                 _state.value = LlmEngineState.Importing(safeName, 0f)
 
-                var currentUrl = downloadUrl.trim()
+                var currentUrl = normalizedUrl
                 var redirects = 0
                 var connection: java.net.HttpURLConnection? = null
                 val initialHost = java.net.URL(currentUrl).host
@@ -209,11 +260,11 @@ class LocalLlmEngine(context: Context) {
                     val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                         instanceFollowRedirects = false
                         connectTimeout = 20_000
-                        readTimeout = 60_000
+                        readTimeout = 90_000
                         requestMethod = "GET"
-                        setRequestProperty("User-Agent", "GnuCashPocket-Android/3.0")
-                        if (!hfToken.isNullOrBlank() && url.host.equals(initialHost, ignoreCase = true)) {
-                            setRequestProperty("Authorization", "Bearer ${hfToken.trim()}")
+                        setRequestProperty("User-Agent", "GnuCashPocket-Android/3.2")
+                        if (!effectiveToken.isNullOrBlank() && url.host.equals(initialHost, ignoreCase = true)) {
+                            setRequestProperty("Authorization", "Bearer $effectiveToken")
                         }
                     }
                     val code = conn.responseCode
@@ -232,6 +283,8 @@ class LocalLlmEngine(context: Context) {
                 }
 
                 val activeConn = connection ?: throw IllegalStateException("Too many redirects while downloading model.")
+                var expectedSize = -1L
+                var totalRead = 0L
                 try {
                     val code = activeConn.responseCode
                     if (code == 401 || code == 403) {
@@ -239,19 +292,27 @@ class LocalLlmEngine(context: Context) {
                             "HTTP $code: This Hugging Face model is gated. Accept its license on huggingface.co and provide your HF Access Token, or download via browser and import from storage."
                         )
                     }
+                    if (code == 404) {
+                        throw IllegalStateException(
+                            "HTTP 404: Model file not found at this Hugging Face URL. Open the repo in browser to pick the latest .litertlm or .task file."
+                        )
+                    }
                     if (code !in 200..299) {
                         throw IllegalStateException("Download failed with HTTP $code.")
                     }
 
-                    val expectedSize = activeConn.contentLengthLong
-                    modelsDir.listFiles()?.forEach { oldFile ->
-                        if (oldFile.name != safeName && oldFile.name != tempFile.name) oldFile.delete()
+                    val contentType = activeConn.contentType.orEmpty().lowercase()
+                    if (contentType.startsWith("text/html") || contentType.startsWith("application/json")) {
+                        throw IllegalStateException(
+                            "Hugging Face returned a web/error page ($contentType) instead of model weights. Check if the model requires license approval or an HF token."
+                        )
                     }
+
+                    expectedSize = activeConn.contentLengthLong
 
                     activeConn.inputStream.use { input ->
                         FileOutputStream(tempFile).use { output ->
                             val buffer = ByteArray(1024 * 256)
-                            var totalRead = 0L
                             var lastEmittedPct = -1
                             var bytesRead = input.read(buffer)
                             while (bytesRead >= 0) {
@@ -275,6 +336,23 @@ class LocalLlmEngine(context: Context) {
                     }
                 } finally {
                     activeConn.disconnect()
+                }
+
+                if (expectedSize > 0L && totalRead != expectedSize) {
+                    throw IllegalStateException(
+                        "Download interrupted before completion ($totalRead / $expectedSize bytes). Please retry on a stable Wi-Fi connection."
+                    )
+                }
+
+                when (val check = ModelFileInspector.inspectFile(tempFile)) {
+                    is ModelInspectionResult.Invalid -> {
+                        throw IllegalStateException(check.reason)
+                    }
+                    is ModelInspectionResult.Valid -> Unit
+                }
+
+                modelsDir.listFiles()?.forEach { oldFile ->
+                    if (oldFile.name != safeName && oldFile.name != tempFile.name) oldFile.delete()
                 }
 
                 val targetFile = File(modelsDir, safeName)
@@ -317,9 +395,9 @@ class LocalLlmEngine(context: Context) {
     }
 
     /**
-     * Wakes up the local LLM from disk, processes all [memos] one by one against the
-     * [accounts] Chart of Accounts, invokes [onMemoProcessed] for each memo's generated
-     * Confirm Widgets, and AUTOMATICALLY puts the LLM back to sleep when finished.
+     * Wakes up the local LLM from disk (automatically choosing LiteRT-LM for `.litertlm` or
+     * MediaPipe Tasks GenAI for `.task`/`.bin`, with GPU->CPU and cross-engine fallbacks),
+     * processes all [memos] one by one against [accounts], and AUTOMATICALLY sleeps when done.
      */
     suspend fun wakeProcessAndSleep(
         memos: List<VoiceMemo>,
@@ -331,7 +409,8 @@ class LocalLlmEngine(context: Context) {
     ) = withContext(Dispatchers.IO) {
         engineMutex.withLock {
             val info = _modelInfo.value
-            if (info == null || !File(info.absolutePath).exists()) {
+            val modelFile = info?.let { File(it.absolutePath) }
+            if (info == null || modelFile == null || !modelFile.exists()) {
                 _state.value = LlmEngineState.NoModel
                 return@withLock
             }
@@ -340,23 +419,21 @@ class LocalLlmEngine(context: Context) {
                 return@withLock
             }
 
-            try {
-                // 1. WAKE UP local LLM engine
-                _state.value = LlmEngineState.WakingUp
-                val preferredBackend = when (_backend.value) {
-                    LlmBackendChoice.GPU -> LlmInference.Backend.GPU
-                    LlmBackendChoice.CPU -> LlmInference.Backend.CPU
+            // 0. Pre-flight model validation before touching native C++ libraries
+            val detectedFormat = when (val inspection = ModelFileInspector.inspectFile(modelFile)) {
+                is ModelInspectionResult.Invalid -> {
+                    _state.value = LlmEngineState.Error(inspection.reason)
+                    return@withLock
                 }
-                val options = LlmInference.LlmInferenceOptions.builder()
-                    .setModelPath(info.absolutePath)
-                    .setMaxTokens(1024)
-                    .setPreferredBackend(preferredBackend)
-                    .build()
+                is ModelInspectionResult.Valid -> inspection.format
+            }
 
-                val engine = LlmInference.createFromOptions(appContext, options)
-                llmInference = engine
+            try {
+                // 1. WAKE UP appropriate native runtime
+                _state.value = LlmEngineState.WakingUp
+                val activeRunner = initializeRunner(modelFile, detectedFormat, _backend.value)
 
-                // 2. PROCESS ONE BY ONE with fresh session per voice memo
+                // 2. PROCESS ONE BY ONE with isolated session/conversation per voice memo
                 memos.forEachIndexed { index, memo ->
                     coroutineContext.ensureActive()
                     _state.value = LlmEngineState.Processing(
@@ -372,17 +449,8 @@ class LocalLlmEngine(context: Context) {
                         defaultCurrency = defaultCurrency
                     )
 
-                    var session: LlmInferenceSession? = null
                     try {
-                        val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
-                            .setTemperature(0.15f)
-                            .setTopK(20)
-                            .setTopP(0.9f)
-                            .build()
-                        session = LlmInferenceSession.createFromOptions(engine, sessionOptions)
-                        session.addQueryChunk(prompt)
-                        val rawResponse = session.generateResponse()
-
+                        val rawResponse = activeRunner.generate(prompt)
                         val proposals = LlmPromptAndParser.parseProposals(
                             rawLlmOutput = rawResponse,
                             sourceMemoId = memo.id,
@@ -400,25 +468,179 @@ class LocalLlmEngine(context: Context) {
                     } catch (itemError: Exception) {
                         Log.e(TAG, "Error processing memo ${memo.id}", itemError)
                         onMemoFailed(memo, itemError.localizedMessage ?: "Inference error")
-                    } finally {
-                        runCatching { session?.close() }
                     }
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to wake up local LLM", e)
-                _state.value = LlmEngineState.Error(
-                    e.localizedMessage ?: "Unable to load local LLM model. Verify it is a valid MediaPipe .task or .bin model."
-                )
+                _state.value = LlmEngineState.Error(formatFriendlyInitError(e, info.fileName, language))
                 return@withLock
             } finally {
-                // 3. ALWAYS GO BACK TO SLEEP when batch finishes or fails
+                // 3. ALWAYS GO BACK TO SLEEP when batch finishes or fails (0 MB RAM)
                 sleepInternal()
                 if (_state.value !is LlmEngineState.Error && _modelInfo.value != null) {
                     _state.value = LlmEngineState.Sleeping
                 }
             }
+        }
+    }
+
+    private fun interface ActivePromptRunner {
+        fun generate(prompt: String): String
+    }
+
+    private fun initializeRunner(
+        modelFile: File,
+        detectedFormat: DetectedModelFormat,
+        backendChoice: LlmBackendChoice
+    ): ActivePromptRunner {
+        return when (detectedFormat) {
+            DetectedModelFormat.LITERT_LM -> {
+                try {
+                    initLiteRtLmRunner(modelFile, backendChoice)
+                } catch (primaryErr: Exception) {
+                    Log.w(TAG, "LiteRT-LM init failed, trying MediaPipe fallback: ${primaryErr.message}")
+                    try {
+                        initMediaPipeRunner(modelFile, backendChoice)
+                    } catch (_: Exception) {
+                        throw primaryErr
+                    }
+                }
+            }
+            DetectedModelFormat.MEDIAPIPE_TASK -> {
+                try {
+                    initMediaPipeRunner(modelFile, backendChoice)
+                } catch (primaryErr: Exception) {
+                    // MediaPipe throws `model_data.cc:424 Error building tflite model` on newer
+                    // LiteRT-LM containers or renamed .litertlm files — automatically try LiteRT-LM!
+                    Log.w(TAG, "MediaPipe init failed (${primaryErr.message}), attempting LiteRT-LM runtime...")
+                    try {
+                        initLiteRtLmRunner(modelFile, backendChoice)
+                    } catch (_: Exception) {
+                        throw primaryErr
+                    }
+                }
+            }
+        }
+    }
+
+    private fun initLiteRtLmRunner(
+        modelFile: File,
+        backendChoice: LlmBackendChoice
+    ): ActivePromptRunner {
+        val preferredBackend: Backend = when (backendChoice) {
+            LlmBackendChoice.GPU -> Backend.GPU()
+            LlmBackendChoice.CPU -> Backend.CPU()
+        }
+        val engine = try {
+            createAndInitLiteRtEngine(modelFile, preferredBackend)
+        } catch (gpuError: Exception) {
+            if (backendChoice == LlmBackendChoice.GPU) {
+                Log.w(TAG, "LiteRT-LM GPU backend failed, falling back to CPU", gpuError)
+                createAndInitLiteRtEngine(modelFile, Backend.CPU())
+            } else {
+                throw gpuError
+            }
+        }
+        litertEngine = engine
+
+        return ActivePromptRunner { prompt ->
+            val conversationConfig = ConversationConfig(
+                samplerConfig = SamplerConfig(
+                    topK = 20,
+                    topP = 0.9,
+                    temperature = 0.15
+                )
+            )
+            engine.createConversation(conversationConfig).use { conversation ->
+                conversation.sendMessage(prompt).toString()
+            }
+        }
+    }
+
+    private fun createAndInitLiteRtEngine(modelFile: File, backend: Backend): Engine {
+        val cacheDir = File(appContext.cacheDir, "litertlm_cache").apply { mkdirs() }
+        val config = EngineConfig(
+            modelPath = modelFile.absolutePath,
+            backend = backend,
+            maxNumTokens = 2048,
+            cacheDir = cacheDir.absolutePath
+        )
+        return Engine(config).apply {
+            try {
+                initialize()
+            } catch (e: Throwable) {
+                runCatching { close() }
+                throw e
+            }
+        }
+    }
+
+    private fun initMediaPipeRunner(
+        modelFile: File,
+        backendChoice: LlmBackendChoice
+    ): ActivePromptRunner {
+        val preferredBackend = when (backendChoice) {
+            LlmBackendChoice.GPU -> LlmInference.Backend.GPU
+            LlmBackendChoice.CPU -> LlmInference.Backend.CPU
+        }
+        val inference = try {
+            val options = LlmInference.LlmInferenceOptions.builder()
+                .setModelPath(modelFile.absolutePath)
+                .setMaxTokens(1024)
+                .setPreferredBackend(preferredBackend)
+                .build()
+            LlmInference.createFromOptions(appContext, options)
+        } catch (gpuError: Exception) {
+            if (backendChoice == LlmBackendChoice.GPU) {
+                Log.w(TAG, "MediaPipe GPU backend failed, falling back to CPU", gpuError)
+                val cpuOptions = LlmInference.LlmInferenceOptions.builder()
+                    .setModelPath(modelFile.absolutePath)
+                    .setMaxTokens(1024)
+                    .setPreferredBackend(LlmInference.Backend.CPU)
+                    .build()
+                LlmInference.createFromOptions(appContext, cpuOptions)
+            } else {
+                throw gpuError
+            }
+        }
+        llmInference = inference
+
+        return ActivePromptRunner { prompt ->
+            var session: LlmInferenceSession? = null
+            try {
+                val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
+                    .setTemperature(0.15f)
+                    .setTopK(20)
+                    .setTopP(0.9f)
+                    .build()
+                session = LlmInferenceSession.createFromOptions(inference, sessionOptions)
+                session.addQueryChunk(prompt)
+                session.generateResponse()
+            } finally {
+                runCatching { session?.close() }
+            }
+        }
+    }
+
+    private fun formatFriendlyInitError(
+        error: Throwable,
+        fileName: String,
+        language: AppLanguage
+    ): String {
+        val raw = error.localizedMessage ?: error.message ?: error.javaClass.simpleName
+        val isTfliteBuildError = raw.contains("Error building tflite model", ignoreCase = true) ||
+            raw.contains("model_data.cc", ignoreCase = true)
+
+        return if (isTfliteBuildError) {
+            if (language == AppLanguage.TURKISH) {
+                "Model dosyası ($fileName) okunamadı veya bozuk/uyumsuz formatta. Lütfen modeli silip 'Hugging Face Modelleri (TR)' menüsünden güncel bir .litertlm veya .task modeli (örn. Qwen 2.5 1.5B .litertlm) indirin."
+            } else {
+                "Could not load model ($fileName): the file appears corrupted, truncated, or incompatible with this device. Remove it and download a verified .litertlm or .task model (e.g. Qwen 2.5 1.5B .litertlm) from the Hugging Face catalog."
+            }
+        } else {
+            raw
         }
     }
 
@@ -438,12 +660,14 @@ class LocalLlmEngine(context: Context) {
     }
 
     private fun sleepInternal() {
+        runCatching { litertEngine?.close() }
+        litertEngine = null
         runCatching { llmInference?.close() }
         llmInference = null
     }
 
     private fun queryUriMetadata(uri: Uri): Pair<String, Long> {
-        var name = "local_llm.task"
+        var name = "local_llm.litertlm"
         var size = -1L
         appContext.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
@@ -465,5 +689,31 @@ class LocalLlmEngine(context: Context) {
         private const val PREFS_NAME = "gnucash_local_llm"
         private const val KEY_MODEL_PATH = "imported_model_path"
         private const val KEY_BACKEND = "llm_backend"
+        private const val KEY_HF_TOKEN = "hf_access_token"
+
+        /**
+         * Normalizes user-pasted Hugging Face links:
+         * - Converts `/blob/` web links to `/resolve/` direct download links
+         * - Converts `org/repo/model.litertlm` shorthand into full Hugging Face resolve URL
+         */
+        fun normalizeHuggingFaceUrl(rawInput: String): String {
+            val trimmed = rawInput.trim()
+            if (trimmed.isEmpty()) return trimmed
+            if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+                return if (trimmed.contains("huggingface.co/", ignoreCase = true) && trimmed.contains("/blob/")) {
+                    trimmed.replaceFirst("/blob/", "/resolve/")
+                } else {
+                    trimmed
+                }
+            }
+            val parts = trimmed.split('/').filter { it.isNotBlank() }
+            return if (parts.size >= 3) {
+                val repo = "${parts[0]}/${parts[1]}"
+                val filePath = parts.drop(2).joinToString("/")
+                "https://huggingface.co/$repo/resolve/main/$filePath"
+            } else {
+                "https://$trimmed"
+            }
+        }
     }
 }

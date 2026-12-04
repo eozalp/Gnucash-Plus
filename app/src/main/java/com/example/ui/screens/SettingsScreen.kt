@@ -89,6 +89,10 @@ import com.example.ui.viewmodel.LedgerImportState
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.filled.Key
+import com.example.ui.theme.IncomeGreen
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -100,6 +104,8 @@ fun SettingsScreen(
     onUpdateExchangeRates: (Map<String, Double>) -> Unit,
     importedModel: ImportedModelInfo?,
     llmBackend: LlmBackendChoice,
+    savedHfToken: String = "",
+    onSaveHfToken: (String) -> Unit = {},
     onImportModelUri: (Uri) -> Unit,
     onDownloadHfModel: (downloadUrl: String, fileName: String, hfToken: String?) -> Unit,
     onRemoveModel: () -> Unit,
@@ -161,8 +167,9 @@ fun SettingsScreen(
 
         item {
             Card(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -238,8 +245,9 @@ fun SettingsScreen(
         // Exchange Rates Card
         item {
             Card(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -297,15 +305,16 @@ fun SettingsScreen(
 
         item {
             Card(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Memory, contentDescription = null, tint = ForestGreenPrimary)
+                        Icon(Icons.Default.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = importedModel?.fileName ?: strings.llmStatusNoModel,
                                 fontWeight = FontWeight.Bold
@@ -315,6 +324,27 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+
+                    if (savedHfToken.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = IncomeGreen.copy(alpha = 0.14f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Default.Key, contentDescription = null, tint = IncomeGreen, modifier = Modifier.size(14.dp))
+                                Text(
+                                    text = "HF ${strings.hfTokenSavedBadge}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = IncomeGreen
+                                )
+                            }
                         }
                     }
 
@@ -331,6 +361,7 @@ fun SettingsScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton(
                             onClick = { modelPickerLauncher.launch(arrayOf("*/*")) },
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.testTag("settings_import_model_button")
                         ) {
                             Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -344,15 +375,16 @@ fun SettingsScreen(
                         }
                     }
 
-                    OutlinedButton(
+                    Button(
                         onClick = { showHfDialog = true },
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("settings_hf_models_button")
                     ) {
                         Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(strings.hfModelsButton)
+                        Text("${strings.hfModelsButton} · API Key")
                     }
                 }
             }
@@ -371,8 +403,9 @@ fun SettingsScreen(
 
         item {
             Card(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -423,8 +456,9 @@ fun SettingsScreen(
 
         item {
             Card(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -530,7 +564,7 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "v3.0 · MediaPipe Local LLM · TR/EN Multi-Currency",
+                        text = "v3.2 · LiteRT-LM & MediaPipe Local AI · TR/EN Multi-Currency",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                     )
@@ -861,6 +895,8 @@ fun SettingsScreen(
     // Hugging Face Models Dialog
     if (showHfDialog) {
         HuggingFaceModelsDialog(
+            savedHfToken = savedHfToken,
+            onSaveHfToken = onSaveHfToken,
             onDismiss = { showHfDialog = false },
             onDirectDownload = onDownloadHfModel
         )

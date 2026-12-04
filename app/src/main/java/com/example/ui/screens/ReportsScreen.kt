@@ -41,10 +41,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.material3.Surface
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.DeepVaultBright
+import com.example.ui.theme.DeepVaultDark
+import com.example.ui.theme.DeepVaultMid
 import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.ForestGreenPrimary
+import com.example.ui.theme.GoldShimmer
 import com.example.ui.theme.IncomeGreen
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.util.CurrencyUtils
 import com.example.ui.viewmodel.CategoryExpense
 import com.example.ui.viewmodel.MonthlyBar
@@ -109,13 +118,22 @@ fun ReportsScreen(
 
         item {
             Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = DeepVaultDark),
+                border = BorderStroke(1.2.dp, GoldShimmer.copy(alpha = 0.4f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("cash_flow_card")
             ) {
-                Column(modifier = Modifier.padding(18.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(listOf(DeepVaultDark, DeepVaultMid, DeepVaultBright))
+                        )
+                        .padding(20.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -123,47 +141,66 @@ fun ReportsScreen(
                     ) {
                         Text(
                             text = "${strings.netCashFlowHeader} ($baseCurrency)",
-                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            letterSpacing = 1.sp
+                            color = GoldShimmer,
+                            letterSpacing = 0.9.sp
                         )
-                        Icon(Icons.Default.ShowChart, contentDescription = null, tint = ForestGreenPrimary)
+                        Icon(Icons.Default.ShowChart, contentDescription = null, tint = GoldShimmer)
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
                         text = CurrencyUtils.formatCents(netCashFlow, baseCurrency, strings.language.locale),
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (netCashFlow >= 0) IncomeGreen else ExpenseRed
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.6).sp,
+                        color = if (netCashFlow >= 0) Color.White else Color(0xFFFFB4B2)
                     )
 
                     Spacer(modifier = Modifier.height(16.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column {
-                            Text(strings.totalIncome, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                CurrencyUtils.formatCents(periodIncome, baseCurrency, strings.language.locale),
-                                fontWeight = FontWeight.Bold,
-                                color = IncomeGreen,
-                                fontSize = 16.sp
-                            )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.White.copy(alpha = 0.11f),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(strings.totalIncome, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    CurrencyUtils.formatCents(periodIncome, baseCurrency, strings.language.locale),
+                                    fontFamily = SpaceGroteskFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF7AF2C4),
+                                    fontSize = 16.sp
+                                )
+                            }
                         }
 
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(strings.totalExpenses, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                CurrencyUtils.formatCents(periodExpenses, baseCurrency, strings.language.locale),
-                                fontWeight = FontWeight.Bold,
-                                color = ExpenseRed,
-                                fontSize = 16.sp
-                            )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.White.copy(alpha = 0.11f),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(strings.totalExpenses, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    CurrencyUtils.formatCents(periodExpenses, baseCurrency, strings.language.locale),
+                                    fontFamily = SpaceGroteskFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFFB4B2),
+                                    fontSize = 16.sp
+                                )
+                            }
                         }
                     }
                 }
@@ -172,8 +209,9 @@ fun ReportsScreen(
 
         item {
             Card(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("expense_breakdown_card")
@@ -274,8 +312,9 @@ fun ReportsScreen(
 
         item {
             Card(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("monthly_comparison_card")
@@ -321,8 +360,9 @@ fun ReportsScreen(
 
         item {
             Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {

@@ -3,6 +3,7 @@ package com.example.ui.theme
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -10,23 +11,32 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.dp
 
 private val DarkColorScheme = darkColorScheme(
     primary = DarkPrimary,
     onPrimary = DarkOnPrimary,
     primaryContainer = ForestGreenSecondary,
-    onPrimaryContainer = Color.White,
-    secondary = GoldenCoin,
-    onSecondary = Color.Black,
-    secondaryContainer = Color(0xFF5D4037),
+    onPrimaryContainer = Color(0xFFE7F9F1),
+    secondary = GoldShimmer,
+    onSecondary = Color(0xFF281B00),
+    secondaryContainer = Color(0xFF3E3012),
     onSecondaryContainer = GoldContainer,
     tertiary = AssetTeal,
+    onTertiary = Color.White,
     background = DarkBackground,
     surface = DarkSurface,
     surfaceVariant = DarkSurfaceVariant,
-    onBackground = Color(0xFFE2EBE2),
-    onSurface = Color(0xFFE2EBE2),
-    onSurfaceVariant = Color(0xFFA5B8A6)
+    onBackground = Color(0xFFEAF0EC),
+    onSurface = Color(0xFFEAF0EC),
+    onSurfaceVariant = Color(0xFF9FB4AA),
+    outline = DarkOutline,
+    outlineVariant = DarkOutline,
+    error = Color(0xFFEF6C68),
+    onError = Color(0xFF3B0908),
+    errorContainer = Color(0xFF4A1816),
+    onErrorContainer = Color(0xFFFFDAD6)
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -35,22 +45,37 @@ private val LightColorScheme = lightColorScheme(
     primaryContainer = EmeraldContainer,
     onPrimaryContainer = OnEmeraldContainer,
     secondary = GoldenCoin,
-    onSecondary = Color.Black,
+    onSecondary = Color(0xFF261900),
     secondaryContainer = GoldContainer,
-    onSecondaryContainer = Color(0xFF5D4037),
+    onSecondaryContainer = Color(0xFF4F3404),
     tertiary = AssetTeal,
+    onTertiary = Color.White,
     background = BackgroundLight,
     surface = SurfaceLight,
     surfaceVariant = SurfaceVariantLight,
-    onBackground = Color(0xFF141E15),
-    onSurface = Color(0xFF141E15),
-    onSurfaceVariant = Color(0xFF384B3A)
+    onBackground = Color(0xFF13201B),
+    onSurface = Color(0xFF13201B),
+    onSurfaceVariant = Color(0xFF51635B),
+    outline = OutlineLight,
+    outlineVariant = OutlineLight,
+    error = ExpenseRed,
+    onError = Color.White,
+    errorContainer = Color(0xFFFDE8E7),
+    onErrorContainer = Color(0xFF6B1513)
+)
+
+val AppShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(30.dp)
 )
 
 @Composable
 fun MyApplicationTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = false, // Use our tailored GnuCash theme colors by default
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = when {
@@ -65,6 +90,7 @@ fun MyApplicationTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         typography = Typography,
+        shapes = AppShapes,
         content = content
     )
 }

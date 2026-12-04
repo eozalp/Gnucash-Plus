@@ -21,47 +21,63 @@ data class RecommendedHfModel(
 )
 
 /**
- * Curated Hugging Face MediaPipe (.task) on-device LLMs ranked for Turkish understanding
- * and structured JSON extraction on Android devices.
+ * Curated Hugging Face LiteRT-LM (.litertlm) and MediaPipe (.task) on-device LLMs
+ * ranked for Turkish understanding and structured JSON extraction on Android devices.
  */
 object HuggingFaceModelCatalog {
 
     val MODELS: List<RecommendedHfModel> = listOf(
         RecommendedHfModel(
-            id = "qwen25_15b_q8",
-            name = "Qwen 2.5 1.5B Instruct (.task)",
+            id = "qwen25_15b_q8_litertlm",
+            name = "Qwen 2.5 1.5B Instruct (.litertlm)",
             repoId = "litert-community/Qwen2.5-1.5B-Instruct",
-            fileName = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.task",
+            fileName = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
             sizeLabel = "~1.6 GB",
             minRamGb = 6,
             turkishRating = 5,
             requiresHfLicense = false,
             repoUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/tree/main",
-            directDownloadUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.task",
-            summaryTr = "Türkçe dil bilgisi, TL/döviz tutarları ve katı JSON üretimi için en dengeli açık model. HF girişi veya lisans onayı gerektirmez — tek dokunuşla indirilir.",
-            summaryEn = "Best all-round open model for Turkish grammar, TRY/FX amounts, and reliable JSON output. No Hugging Face login or license gate — 1-tap direct download.",
-            badgeTr = "Önerilen · Açık İndirme",
-            badgeEn = "Recommended · Open Download"
+            directDownloadUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+            summaryTr = "Türkçe dil bilgisi, TL/döviz tutarları ve katı JSON üretimi için en dengeli açık LiteRT-LM modeli. HF girişi veya lisans onayı gerektirmez — tek dokunuşla indirilir.",
+            summaryEn = "Best all-round open LiteRT-LM model for Turkish grammar, TRY/FX amounts, and reliable JSON output. No Hugging Face login or license gate — 1-tap direct download.",
+            badgeTr = "Önerilen · LiteRT-LM · Açık",
+            badgeEn = "Recommended · LiteRT-LM · Open"
         ),
         RecommendedHfModel(
-            id = "gemma3_1b_int4",
-            name = "Gemma 3 1B IT (int4 .task)",
+            id = "qwen25_15b_q8_task",
+            name = "Qwen 2.5 1.5B Instruct (.task · 1280 ctx)",
+            repoId = "litert-community/Qwen2.5-1.5B-Instruct",
+            fileName = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv1280.task",
+            sizeLabel = "~1.6 GB",
+            minRamGb = 6,
+            turkishRating = 5,
+            requiresHfLicense = false,
+            repoUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/tree/main",
+            directDownloadUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv1280.task",
+            summaryTr = "Aynı Qwen 2.5 1.5B modelinin klasik MediaPipe (.task) sürümü. Açık indirme, lisans gerektirmez.",
+            summaryEn = "Classic MediaPipe (.task) build of Qwen 2.5 1.5B Instruct. Open direct download, no license required.",
+            badgeTr = "MediaPipe .task · Açık",
+            badgeEn = "MediaPipe .task · Open"
+        ),
+        RecommendedHfModel(
+            id = "gemma3_1b_int4_litertlm",
+            name = "Gemma 3 1B IT (int4 .litertlm)",
             repoId = "litert-community/Gemma3-1B-IT",
-            fileName = "gemma3-1b-it-int4.task",
+            fileName = "gemma3-1b-it-int4.litertlm",
             sizeLabel = "~555 MB",
             minRamGb = 4,
             turkishRating = 4,
             requiresHfLicense = true,
             repoUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT/tree/main",
-            directDownloadUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.task",
-            summaryTr = "140+ dil (geniş Türkçe sözlük) destekli çok hafif ve hızlı Google modeli. İndirmeden önce Hugging Face'te Google Gemma lisansını onaylamanız gerekir.",
-            summaryEn = "Ultra-light & fast Google model supporting 140+ languages including Turkish (256k vocab). Accept Google Gemma license on Hugging Face before downloading.",
+            directDownloadUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.litertlm",
+            summaryTr = "140+ dil (geniş Türkçe sözlük) destekli çok hafif ve hızlı Google LiteRT-LM modeli. İndirmeden önce Hugging Face'te Google Gemma lisansını onaylamanız gerekir.",
+            summaryEn = "Ultra-light & fast Google LiteRT-LM model supporting 140+ languages including Turkish (256k vocab). Accept Google Gemma license on Hugging Face before downloading.",
             badgeTr = "En Hızlı · 555 MB · Lisanslı",
             badgeEn = "Fastest · 555 MB · Gated"
         ),
         RecommendedHfModel(
             id = "qwen25_3b",
-            name = "Qwen 2.5 3B Instruct (.task)",
+            name = "Qwen 2.5 3B Instruct (.litertlm / .task)",
             repoId = "litert-community/Qwen2.5-3B-Instruct",
             fileName = "Qwen2.5-3B-Instruct_multi-prefill-seq_q8_ekv1280.task",
             sizeLabel = "~2.9 GB",
@@ -77,16 +93,16 @@ object HuggingFaceModelCatalog {
         ),
         RecommendedHfModel(
             id = "gemma3n_e2b",
-            name = "Gemma 3n E2B IT (int4 .task)",
+            name = "Gemma 3n E2B IT (int4 .litertlm)",
             repoId = "google/gemma-3n-E2B-it-litert-preview",
-            fileName = "gemma-3n-E2B-it-int4.task",
+            fileName = "gemma-3n-E2B-it-int4.litertlm",
             sizeLabel = "~3.1 GB",
             minRamGb = 8,
             turkishRating = 5,
             requiresHfLicense = true,
             repoUrl = "https://huggingface.co/google/gemma-3n-E2B-it-litert-preview/tree/main",
-            directDownloadUrl = "https://huggingface.co/google/gemma-3n-E2B-it-litert-preview/resolve/main/gemma-3n-E2B-it-int4.task",
-            summaryTr = "Google'ın yeni nesil mobil öncelikli çok dilli modeli. Güçlü Türkçe anlama; HF hesabınızda Gemma lisans onayı ve token gerektirir.",
+            directDownloadUrl = null,
+            summaryTr = "Google'ın yeni nesil mobil öncelikli çok dilli modeli. Güçlü Türkçe anlama; HF hesabınızda Gemma lisans onayı gerektirir.",
             summaryEn = "Google's next-gen mobile-first multilingual model with strong Turkish comprehension. Requires accepting the Gemma license on Hugging Face.",
             badgeTr = "Yeni Nesil · Lisanslı",
             badgeEn = "Next-Gen · Gated"

@@ -252,5 +252,84 @@ class ExampleUnitTest {
         assertTrue(models.isNotEmpty())
         assertTrue(models.any { !it.requiresHfLicense && it.directDownloadUrl != null })
         assertTrue(models.all { it.repoUrl.startsWith("https://huggingface.co/") })
+        assertTrue(models.any { it.fileName.endsWith(".litertlm") })
+        assertTrue(models.any { it.fileName.endsWith(".task") })
+    }
+
+    @Test
+    fun modelFileInspector_detectsFormatsAndRejectsInvalidFiles() {
+        val validSize = 20L * 1024L * 1024L
+
+        // 1. LiteRT-LM magic header
+        val litert = com.example.ai.ModelFileInspector.inspectHeader(
+            fileName = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+            sizeBytes = validSize,
+            headerBytes = "LITERTLM\u0001\u0000\u0000\u0000".toByteArray(Charsets.US_ASCII)
+        )
+        assertTrue(litert is com.example.ai.ModelInspectionResult.Valid)
+        assertEquals(
+            com.example.ai.DetectedModelFormat.LITERT_LM,
+            (litert as com.example.ai.ModelInspectionResult.Valid).format
+        )
+
+        // 2. MediaPipe .task ZIP header
+        val taskZip = com.example.ai.ModelFileInspector.inspectHeader(
+            fileName = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv1280.task",
+            sizeBytes = validSize,
+            headerBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00)
+        )
+        assertTrue(taskZip is com.example.ai.ModelInspectionResult.Valid)
+        assertEquals(
+            com.example.ai.DetectedModelFormat.MEDIAPIPE_TASK,
+            (taskZip as com.example.ai.ModelInspectionResult.Valid).format
+        )
+
+        // 3. Rejects GGUF
+        val gguf = com.example.ai.ModelFileInspector.inspectHeader(
+            fileName = "qwen2.5-1.5b-q4_k_m.gguf",
+            sizeBytes = validSize,
+            headerBytes = "GGUF\u0003\u0000\u0000\u0000".toByteArray(Charsets.US_ASCII)
+        )
+        assertTrue(gguf is com.example.ai.ModelInspectionResult.Invalid)
+
+        // 4. Rejects HTML error page from gated/blob HF link
+        val html = com.example.ai.ModelFileInspector.inspectHeader(
+            fileName = "gemma3-1b-it-int4.task",
+            sizeBytes = 42_000L,
+            headerBytes = "<!DOCTYPE html><html><body>401 Unauthorized</body></html>".toByteArray(Charsets.US_ASCII)
+        )
+        assertTrue(html is com.example.ai.ModelInspectionResult.Invalid)
+
+        // 5. Rejects Git LFS pointer stub
+        val lfsStub = com.example.ai.ModelFileInspector.inspectHeader(
+            fileName = "model.litertlm",
+            sizeBytes = 134L,
+            headerBytes = "version https://git-lfs.github.com/spec/v1\noid sha256:abc".toByteArray(Charsets.US_ASCII)
+        )
+        assertTrue(lfsStub is com.example.ai.ModelInspectionResult.Invalid)
+
+        // 6. Rejects tiny/truncated download
+        val truncated = com.example.ai.ModelFileInspector.inspectHeader(
+            fileName = "model.litertlm",
+            sizeBytes = 512_000L,
+            headerBytes = "LITERTLM\u0001\u0000\u0000\u0000".toByteArray(Charsets.US_ASCII)
+        )
+        assertTrue(truncated is com.example.ai.ModelInspectionResult.Invalid)
+    }
+
+    @Test
+    fun localLlmEngine_normalizesHuggingFaceUrls() {
+        assertEquals(
+            "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.litertlm",
+            com.example.ai.LocalLlmEngine.normalizeHuggingFaceUrl(
+                "https://huggingface.co/litert-community/Gemma3-1B-IT/blob/main/gemma3-1b-it-int4.litertlm"
+            )
+        )
+        assertEquals(
+            "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/model.litertlm",
+            com.example.ai.LocalLlmEngine.normalizeHuggingFaceUrl(
+                "litert-community/Qwen2.5-1.5B-Instruct/model.litertlm"
+            )
+        )
     }
 }

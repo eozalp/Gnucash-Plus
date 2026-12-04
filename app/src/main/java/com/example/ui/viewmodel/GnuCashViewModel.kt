@@ -137,6 +137,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     val llmState: StateFlow<LlmEngineState> = localLlmEngine.state
     val importedModel: StateFlow<ImportedModelInfo?> = localLlmEngine.modelInfo
     val llmBackend: StateFlow<LlmBackendChoice> = localLlmEngine.backend
+    val savedHfToken: StateFlow<String> = localLlmEngine.savedHfToken
 
     // Exchange Rates
     val exchangeRates: StateFlow<List<ExchangeRate>> = repository.exchangeRatesFlow
@@ -448,6 +449,10 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     fun setLlmBackend(choice: LlmBackendChoice) {
         localLlmEngine.setBackend(choice)
+    }
+
+    fun saveHfToken(token: String) {
+        localLlmEngine.saveHfToken(token)
     }
 
     // --- GnuCash Ledger File Import (.gnucash / .xml / .qif / .csv) ---

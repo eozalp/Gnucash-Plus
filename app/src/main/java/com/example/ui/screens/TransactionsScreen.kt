@@ -60,11 +60,14 @@ import com.example.model.Account
 import com.example.model.Split
 import com.example.model.SplitType
 import com.example.model.TransactionWithSplits
+import androidx.compose.foundation.BorderStroke
 import com.example.ui.dialogs.TransactionDialog
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.ForestGreenPrimary
 import com.example.ui.theme.IncomeGreen
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.util.CurrencyUtils
 
 @Composable
@@ -116,10 +119,11 @@ fun TransactionsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("transactions_search_input"),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
                     ),
                     singleLine = true
                 )
@@ -195,8 +199,9 @@ fun TransactionsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("transaction_card_${txn.id}"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Row(
@@ -207,15 +212,15 @@ fun TransactionsScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(ForestGreenPrimary.copy(alpha = 0.12f)),
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(13.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Receipt,
                                         contentDescription = null,
-                                        tint = ForestGreenPrimary,
+                                        tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -266,7 +271,9 @@ fun TransactionsScreen(
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(
                                         text = CurrencyUtils.formatCents(txn.totalAmountCents, txn.primaryCurrencyCode, strings.language.locale),
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        fontFamily = SpaceGroteskFontFamily,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
 
@@ -360,8 +367,9 @@ fun TransactionsScreen(
 
                                             Text(
                                                 text = "${if (split.type == SplitType.DEBIT) "DR +" else "CR -"}${CurrencyUtils.formatCents(split.amountCents, split.currencyCode, strings.language.locale)}",
-                                                fontWeight = FontWeight.SemiBold,
-                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
                                                 color = if (split.type == SplitType.DEBIT) IncomeGreen else ExpenseRed
                                             )
                                         }
@@ -404,6 +412,7 @@ fun TransactionsScreen(
             onClick = { showAddDialog = true },
             containerColor = ForestGreenPrimary,
             contentColor = Color.White,
+            shape = RoundedCornerShape(18.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(20.dp)
