@@ -20,10 +20,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachMoney
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
@@ -92,6 +96,7 @@ import java.util.Locale
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.filled.Key
 import com.example.ui.theme.IncomeGreen
+import com.example.ui.theme.JetBrainsMonoFontFamily
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -117,6 +122,9 @@ fun SettingsScreen(
     onSetPin: (String?) -> Unit,
     onResetData: () -> Unit,
     onGenerateExport: suspend (ExportFormat) -> String,
+    debugLogCount: Int = 0,
+    onBuildDebugLog: () -> String = { "" },
+    onClearDebugLog: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -143,6 +151,8 @@ fun SettingsScreen(
     var showExportDialog by remember { mutableStateOf(false) }
     var showRatesDialog by remember { mutableStateOf(false) }
     var showHfDialog by remember { mutableStateOf(false) }
+    var showDebugLogDialog by remember { mutableStateOf(false) }
+    var debugLogSnapshot by remember { mutableStateOf("") }
     var exportFormat by remember { mutableStateOf(ExportFormat.GNUCASH_XML) }
     var exportPreviewText by remember { mutableStateOf("") }
     var isExportLoading by remember { mutableStateOf(false) }
@@ -543,6 +553,124 @@ fun SettingsScreen(
             }
         }
 
+        // Diagnostics & Debug Log
+        item {
+            Text(
+                text = strings.debugLogSectionHeader,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                letterSpacing = 1.sp
+            )
+        }
+
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.BugReport, contentDescription = null, tint = ForestGreenPrimary)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(strings.debugLogTitle, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = strings.debugLogDesc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                        ) {
+                            Text(
+                                text = "$debugLogCount ${strings.debugLogEventsSuffix}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = {
+                                val report = onBuildDebugLog()
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("GnuCash Debug Log", report))
+                                Toast.makeText(context, strings.debugLogCopiedToast, Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("copy_debug_log_button")
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(strings.debugLogCopyButton, maxLines = 1)
+                        }
+
+                        FilledTonalButton(
+                            onClick = {
+                                debugLogSnapshot = onBuildDebugLog()
+                                showDebugLogDialog = true
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.testTag("view_debug_log_button")
+                        ) {
+                            Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(strings.debugLogViewButton, maxLines = 1)
+                        }
+                    }
+
+                    if (debugLogCount > 0) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    onClearDebugLog()
+                                    Toast.makeText(context, strings.debugLogClearedToast, Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.testTag("clear_debug_log_button")
+                            ) {
+                                Icon(
+                                    Icons.Default.DeleteSweep,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(strings.debugLogClearButton, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // About Card
         item {
             Card(
@@ -900,5 +1028,95 @@ fun SettingsScreen(
             onDismiss = { showHfDialog = false },
             onDirectDownload = onDownloadHfModel
         )
+    }
+
+    // Full Diagnostic Debug Log Viewer Dialog
+    if (showDebugLogDialog) {
+        Dialog(
+            onDismissRequest = { showDebugLogDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.95f)
+                    .clip(RoundedCornerShape(22.dp)),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.BugReport, contentDescription = null, tint = ForestGreenPrimary)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = strings.debugLogTitle,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                onClearDebugLog()
+                                debugLogSnapshot = onBuildDebugLog()
+                                Toast.makeText(context, strings.debugLogClearedToast, Toast.LENGTH_SHORT).show()
+                            }
+                        ) {
+                            Text(strings.debugLogClearButton, color = ExpenseRed)
+                        }
+                    }
+
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(360.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        SelectionContainer {
+                            LazyColumn(modifier = Modifier.padding(12.dp)) {
+                                item {
+                                    Text(
+                                        text = debugLogSnapshot,
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { showDebugLogDialog = false }) {
+                            Text(strings.close)
+                        }
+                        Button(
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("GnuCash Debug Log", debugLogSnapshot))
+                                Toast.makeText(context, strings.debugLogCopiedToast, Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.testTag("dialog_copy_debug_log_button")
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(strings.debugLogCopyButton)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

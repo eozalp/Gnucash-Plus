@@ -126,7 +126,12 @@ object ModelFileInspector {
             )
         }
 
-        // 3. Detect safetensors / PyTorch pickle / ONNX files
+        // 3. Detect safetensors / PyTorch pickle / ONNX / regular ZIP or APK files
+        if (lowerName.endsWith(".zip") || lowerName.endsWith(".apk") || lowerName.endsWith(".aab")) {
+            return ModelInspectionResult.Invalid(
+                "This file ($cleanName) is a regular ZIP/APK archive, not an LLM model. Please select a .litertlm or .task model file."
+            )
+        }
         if (lowerName.endsWith(".safetensors") || lowerName.endsWith(".pt") || lowerName.endsWith(".pth") || lowerName.endsWith(".onnx")) {
             return ModelInspectionResult.Invalid(
                 "Unsupported desktop model format ($cleanName). Android requires a mobile-quantized .litertlm or .task model from litert-community."

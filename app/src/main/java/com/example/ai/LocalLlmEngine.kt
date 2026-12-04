@@ -9,6 +9,7 @@ import com.example.model.PendingAiProposal
 import com.example.model.VoiceMemo
 import com.example.ui.i18n.AppLanguage
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
@@ -96,6 +97,7 @@ class LocalLlmEngine(context: Context) {
     val savedHfToken: StateFlow<String> = _savedHfToken.asStateFlow()
 
     init {
+        AppDebugLog.init(appContext)
         val savedBackend = prefs.getString(KEY_BACKEND, LlmBackendChoice.CPU.name)
         _backend.value = runCatching { LlmBackendChoice.valueOf(savedBackend ?: "CPU") }
             .getOrDefault(LlmBackendChoice.CPU)
@@ -148,16 +150,17 @@ class LocalLlmEngine(context: Context) {
                 val safeName = displayName
                     .replace(Regex("[^a-zA-Z0-9._-]"), "_")
                     .ifBlank { "local_llm_model.litertlm" }
+                AppDebugLog.i("IMPORT", "Starting SAF import: displayName='$displayName', safeName='$safeName', reportedSize=$expectedSize")
 
                 _state.value = LlmEngineState.Importing(safeName, 0f)
 
                 val partFile = File(modelsDir, "$safeName.part")
                 tempFile = partFile
 
+                var totalRead = 0L
                 appContext.contentResolver.openInputStream(uri)?.use { input ->
                     FileOutputStream(partFile).use { output ->
                         val buffer = ByteArray(1024 * 256) // 256 KB chunks
-                        var totalRead = 0L
                         var lastEmittedPct = -1
                         var bytesRead = input.read(buffer)
                         while (bytesRead >= 0) {
@@ -180,13 +183,17 @@ class LocalLlmEngine(context: Context) {
                     }
                 } ?: throw IllegalStateException("Cannot open selected model file.")
 
+                AppDebugLog.i("IMPORT", "Copied $totalRead bytes to temp file. Running ModelFileInspector...")
                 // Validate header & integrity before committing and deleting any previous working model
                 when (val check = ModelFileInspector.inspectFile(partFile, expectedFileName = safeName)) {
                     is ModelInspectionResult.Invalid -> {
+                        AppDebugLog.e("IMPORT", "Validation rejected '$safeName': ${check.reason}")
                         partFile.delete()
                         throw IllegalArgumentException(check.reason)
                     }
-                    is ModelInspectionResult.Valid -> Unit
+                    is ModelInspectionResult.Valid -> {
+                        AppDebugLog.i("IMPORT", "Validation OK: format=${check.format}, size=${check.sizeBytes}")
+                    }
                 }
 
                 // Clean previous models so we don't waste gigabytes of device storage
@@ -209,14 +216,17 @@ class LocalLlmEngine(context: Context) {
                 prefs.edit().putString(KEY_MODEL_PATH, info.absolutePath).apply()
                 _modelInfo.value = info
                 _state.value = LlmEngineState.Sleeping
+                AppDebugLog.i("IMPORT", "SAF import complete: ${info.fileName} (${info.sizeReadable})")
                 Result.success(info)
             } catch (ce: CancellationException) {
+                AppDebugLog.w("IMPORT", "SAF import cancelled by user")
                 runCatching { tempFile?.delete() }
                 refreshImportedModel()
                 throw ce
             } catch (e: Exception) {
                 runCatching { tempFile?.delete() }
                 Log.e(TAG, "Failed to import model", e)
+                AppDebugLog.e("IMPORT", "SAF import failed", e)
                 _state.value = LlmEngineState.Error(e.localizedMessage ?: "Failed to import model file")
                 Result.failure(e)
             }
@@ -249,6 +259,7 @@ class LocalLlmEngine(context: Context) {
             }
             try {
                 _state.value = LlmEngineState.Importing(safeName, 0f)
+                AppDebugLog.i("HF_DL", "Starting download: url='$normalizedUrl', target='$safeName', hasToken=${!effectiveToken.isNullOrBlank()}")
 
                 var currentUrl = normalizedUrl
                 var redirects = 0
@@ -276,6 +287,7 @@ class LocalLlmEngine(context: Context) {
                         }
                         currentUrl = java.net.URL(url, location).toString()
                         redirects++
+                        AppDebugLog.i("HF_DL", "Redirect #$redirects (HTTP $code) -> host=${java.net.URL(currentUrl).host}")
                     } else {
                         connection = conn
                         break
@@ -287,6 +299,10 @@ class LocalLlmEngine(context: Context) {
                 var totalRead = 0L
                 try {
                     val code = activeConn.responseCode
+                    val contentType = activeConn.contentType.orEmpty().lowercase()
+                    expectedSize = activeConn.contentLengthLong
+                    AppDebugLog.i("HF_DL", "HTTP $code, contentType='$contentType', contentLength=$expectedSize")
+
                     if (code == 401 || code == 403) {
                         throw IllegalStateException(
                             "HTTP $code: This Hugging Face model is gated. Accept its license on huggingface.co and provide your HF Access Token, or download via browser and import from storage."
@@ -301,14 +317,11 @@ class LocalLlmEngine(context: Context) {
                         throw IllegalStateException("Download failed with HTTP $code.")
                     }
 
-                    val contentType = activeConn.contentType.orEmpty().lowercase()
                     if (contentType.startsWith("text/html") || contentType.startsWith("application/json")) {
                         throw IllegalStateException(
                             "Hugging Face returned a web/error page ($contentType) instead of model weights. Check if the model requires license approval or an HF token."
                         )
                     }
-
-                    expectedSize = activeConn.contentLengthLong
 
                     activeConn.inputStream.use { input ->
                         FileOutputStream(tempFile).use { output ->
@@ -338,6 +351,7 @@ class LocalLlmEngine(context: Context) {
                     activeConn.disconnect()
                 }
 
+                AppDebugLog.i("HF_DL", "Downloaded $totalRead bytes (expected=$expectedSize). Running ModelFileInspector...")
                 if (expectedSize > 0L && totalRead != expectedSize) {
                     throw IllegalStateException(
                         "Download interrupted before completion ($totalRead / $expectedSize bytes). Please retry on a stable Wi-Fi connection."
@@ -346,9 +360,12 @@ class LocalLlmEngine(context: Context) {
 
                 when (val check = ModelFileInspector.inspectFile(tempFile, expectedFileName = safeName)) {
                     is ModelInspectionResult.Invalid -> {
+                        AppDebugLog.e("HF_DL", "Downloaded file rejected: ${check.reason}")
                         throw IllegalStateException(check.reason)
                     }
-                    is ModelInspectionResult.Valid -> Unit
+                    is ModelInspectionResult.Valid -> {
+                        AppDebugLog.i("HF_DL", "Downloaded file valid: format=${check.format}, size=${check.sizeBytes}")
+                    }
                 }
 
                 modelsDir.listFiles()?.forEach { oldFile ->
@@ -370,14 +387,17 @@ class LocalLlmEngine(context: Context) {
                 prefs.edit().putString(KEY_MODEL_PATH, info.absolutePath).apply()
                 _modelInfo.value = info
                 _state.value = LlmEngineState.Sleeping
+                AppDebugLog.i("HF_DL", "Download complete & ready: ${info.fileName} (${info.sizeReadable})")
                 Result.success(info)
             } catch (ce: CancellationException) {
+                AppDebugLog.w("HF_DL", "Download cancelled by user")
                 runCatching { tempFile.delete() }
                 refreshImportedModel()
                 throw ce
             } catch (e: Exception) {
                 runCatching { tempFile.delete() }
                 Log.e(TAG, "Failed to download model from Hugging Face", e)
+                AppDebugLog.e("HF_DL", "Download failed", e)
                 _state.value = LlmEngineState.Error(e.localizedMessage ?: "Failed to download model")
                 Result.failure(e)
             }
@@ -420,18 +440,24 @@ class LocalLlmEngine(context: Context) {
             }
 
             // 0. Pre-flight model validation before touching native C++ libraries
-            val detectedFormat = when (val inspection = ModelFileInspector.inspectFile(modelFile)) {
+            val detectedFormat = when (val inspection = ModelFileInspector.inspectFile(modelFile, expectedFileName = info.fileName)) {
                 is ModelInspectionResult.Invalid -> {
+                    AppDebugLog.e("LLM", "Pre-flight check failed for '${info.fileName}': ${inspection.reason}")
                     _state.value = LlmEngineState.Error(inspection.reason)
                     return@withLock
                 }
-                is ModelInspectionResult.Valid -> inspection.format
+                is ModelInspectionResult.Valid -> {
+                    AppDebugLog.i("LLM", "Wake-up start: file='${info.fileName}', size=${info.sizeBytes}, format=${inspection.format}, backend=${_backend.value}, memos=${memos.size}")
+                    inspection.format
+                }
             }
 
             try {
                 // 1. WAKE UP appropriate native runtime
                 _state.value = LlmEngineState.WakingUp
+                val t0 = System.currentTimeMillis()
                 val activeRunner = initializeRunner(modelFile, detectedFormat, _backend.value)
+                AppDebugLog.i("LLM", "Engine awake in ${System.currentTimeMillis() - t0} ms")
 
                 // 2. PROCESS ONE BY ONE with isolated session/conversation per voice memo
                 memos.forEachIndexed { index, memo ->
@@ -450,7 +476,9 @@ class LocalLlmEngine(context: Context) {
                     )
 
                     try {
+                        val inferStart = System.currentTimeMillis()
                         val rawResponse = activeRunner.generate(prompt)
+                        val inferMs = System.currentTimeMillis() - inferStart
                         val proposals = LlmPromptAndParser.parseProposals(
                             rawLlmOutput = rawResponse,
                             sourceMemoId = memo.id,
@@ -458,27 +486,44 @@ class LocalLlmEngine(context: Context) {
                             accounts = accounts,
                             defaultCurrency = defaultCurrency
                         )
+                        AppDebugLog.i(
+                            "LLM",
+                            "Memo ${index + 1}/${memos.size} finished in ${inferMs}ms (promptChars=${prompt.length}, outChars=${rawResponse.length}, proposals=${proposals.size})"
+                        )
                         if (proposals.isNotEmpty()) {
+                            AppDebugLog.i("LLM", "Parsed OK preview: ${rawResponse.replace('\n', ' ').take(220)}")
                             onMemoProcessed(memo, proposals)
                         } else {
-                            onMemoFailed(memo, "Model response could not be parsed as transaction JSON.")
+                            val escapedRaw = rawResponse.replace("\r", "").replace("\n", "\\n")
+                            AppDebugLog.w("LLM", "Memo ${index + 1} unparseable RAW (${rawResponse.length} chars): ${escapedRaw.take(700)}")
+                            val snippet = rawResponse.trim().replace("\n", " ").take(90).ifBlank { "(boş yanıt)" }
+                            val friendlyErr = if (language == AppLanguage.TURKISH) {
+                                "Model yanıtı JSON olarak çözümlenemedi. Çıktı: \"$snippet\" (Tam kayıt: Ayarlar > Debug Log)"
+                            } else {
+                                "Model response could not be parsed as transaction JSON. Output: \"$snippet\" (Full log in Settings > Debug Log)"
+                            }
+                            onMemoFailed(memo, friendlyErr)
                         }
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (itemError: Exception) {
                         Log.e(TAG, "Error processing memo ${memo.id}", itemError)
+                        AppDebugLog.e("LLM", "Inference failed for memo ${index + 1}/${memos.size}", itemError)
                         onMemoFailed(memo, itemError.localizedMessage ?: "Inference error")
                     }
                 }
             } catch (ce: CancellationException) {
+                AppDebugLog.w("LLM", "Batch cancelled by user")
                 throw ce
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to wake up local LLM", e)
+                AppDebugLog.e("LLM", "Failed to initialize local LLM engine for '${info.fileName}'", e)
                 _state.value = LlmEngineState.Error(formatFriendlyInitError(e, info.fileName, language))
                 return@withLock
             } finally {
                 // 3. ALWAYS GO BACK TO SLEEP when batch finishes or fails (0 MB RAM)
                 sleepInternal()
+                AppDebugLog.i("LLM", "Engine put back to sleep (0 MB RAM)")
                 if (_state.value !is LlmEngineState.Error && _modelInfo.value != null) {
                     _state.value = LlmEngineState.Sleeping
                 }
@@ -498,26 +543,32 @@ class LocalLlmEngine(context: Context) {
         return when (detectedFormat) {
             DetectedModelFormat.LITERT_LM -> {
                 try {
+                    AppDebugLog.i("LLM", "Trying primary runtime: LiteRT-LM ($backendChoice)")
                     initLiteRtLmRunner(modelFile, backendChoice)
                 } catch (primaryErr: Exception) {
                     Log.w(TAG, "LiteRT-LM init failed, trying MediaPipe fallback: ${primaryErr.message}")
+                    AppDebugLog.w("LLM", "LiteRT-LM failed, trying MediaPipe fallback", primaryErr)
                     try {
                         initMediaPipeRunner(modelFile, backendChoice)
-                    } catch (_: Exception) {
+                    } catch (fallbackErr: Exception) {
+                        AppDebugLog.e("LLM", "MediaPipe fallback also failed", fallbackErr)
                         throw primaryErr
                     }
                 }
             }
             DetectedModelFormat.MEDIAPIPE_TASK -> {
                 try {
+                    AppDebugLog.i("LLM", "Trying primary runtime: MediaPipe Tasks GenAI ($backendChoice)")
                     initMediaPipeRunner(modelFile, backendChoice)
                 } catch (primaryErr: Exception) {
                     // MediaPipe throws `model_data.cc:424 Error building tflite model` on newer
                     // LiteRT-LM containers or renamed .litertlm files — automatically try LiteRT-LM!
                     Log.w(TAG, "MediaPipe init failed (${primaryErr.message}), attempting LiteRT-LM runtime...")
+                    AppDebugLog.w("LLM", "MediaPipe failed, trying LiteRT-LM fallback", primaryErr)
                     try {
                         initLiteRtLmRunner(modelFile, backendChoice)
-                    } catch (_: Exception) {
+                    } catch (fallbackErr: Exception) {
+                        AppDebugLog.e("LLM", "LiteRT-LM fallback also failed", fallbackErr)
                         throw primaryErr
                     }
                 }
@@ -538,6 +589,7 @@ class LocalLlmEngine(context: Context) {
         } catch (gpuError: Exception) {
             if (backendChoice == LlmBackendChoice.GPU) {
                 Log.w(TAG, "LiteRT-LM GPU backend failed, falling back to CPU", gpuError)
+                AppDebugLog.w("LLM", "LiteRT-LM GPU failed, falling back to CPU", gpuError)
                 createAndInitLiteRtEngine(modelFile, Backend.CPU())
             } else {
                 throw gpuError
@@ -554,7 +606,11 @@ class LocalLlmEngine(context: Context) {
                 )
             )
             engine.createConversation(conversationConfig).use { conversation ->
-                conversation.sendMessage(prompt).toString()
+                val message = conversation.sendMessage(prompt)
+                val extractedText = message.contents.contents
+                    .filterIsInstance<Content.Text>()
+                    .joinToString("") { it.text }
+                extractedText.ifBlank { message.toString() }
             }
         }
     }
@@ -562,6 +618,7 @@ class LocalLlmEngine(context: Context) {
     private fun createAndInitLiteRtEngine(modelFile: File, backend: Backend): Engine {
         val cacheDir = File(appContext.cacheDir, "litertlm_cache").apply { mkdirs() }
         val maxTokens = inferSafeMaxTokens(modelFile.name, defaultLimit = 2048)
+        AppDebugLog.i("LLM", "LiteRT-LM EngineConfig: maxNumTokens=$maxTokens, backend=$backend, cacheDir=${cacheDir.name}")
         val config = EngineConfig(
             modelPath = modelFile.absolutePath,
             backend = backend,
@@ -596,19 +653,22 @@ class LocalLlmEngine(context: Context) {
             LlmBackendChoice.GPU -> LlmInference.Backend.GPU
             LlmBackendChoice.CPU -> LlmInference.Backend.CPU
         }
+        val maxTokens = inferSafeMaxTokens(modelFile.name, defaultLimit = 2048)
+        AppDebugLog.i("LLM", "MediaPipe LlmInferenceOptions: maxTokens=$maxTokens, backend=$preferredBackend")
         val inference = try {
             val options = LlmInference.LlmInferenceOptions.builder()
                 .setModelPath(modelFile.absolutePath)
-                .setMaxTokens(1024)
+                .setMaxTokens(maxTokens)
                 .setPreferredBackend(preferredBackend)
                 .build()
             LlmInference.createFromOptions(appContext, options)
         } catch (gpuError: Exception) {
             if (backendChoice == LlmBackendChoice.GPU) {
                 Log.w(TAG, "MediaPipe GPU backend failed, falling back to CPU", gpuError)
+                AppDebugLog.w("LLM", "MediaPipe GPU failed, falling back to CPU", gpuError)
                 val cpuOptions = LlmInference.LlmInferenceOptions.builder()
                     .setModelPath(modelFile.absolutePath)
-                    .setMaxTokens(1024)
+                    .setMaxTokens(maxTokens)
                     .setPreferredBackend(LlmInference.Backend.CPU)
                     .build()
                 LlmInference.createFromOptions(appContext, cpuOptions)

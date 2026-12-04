@@ -246,7 +246,18 @@ data class AppStrings(
     val hfCustomUrlToggle: String,
     val hfCustomUrlLabel: String,
     val hfCustomUrlPlaceholder: String,
-    val hfCustomUrlDownloadButton: String
+    val hfCustomUrlDownloadButton: String,
+
+    // Diagnostics & Debug Log
+    val debugLogSectionHeader: String,
+    val debugLogTitle: String,
+    val debugLogDesc: String,
+    val debugLogCopyButton: String,
+    val debugLogViewButton: String,
+    val debugLogClearButton: String,
+    val debugLogCopiedToast: String,
+    val debugLogClearedToast: String,
+    val debugLogEventsSuffix: String
 ) {
     fun accountTypeName(type: AccountType): String = when (language) {
         AppLanguage.TURKISH -> when (type) {
@@ -498,7 +509,17 @@ val TurkishStrings = AppStrings(
     hfCustomUrlToggle = "Özel URL + API Anahtarı ile Doğrudan İndir",
     hfCustomUrlLabel = "Hugging Face Dosya URL veya repo/dosya",
     hfCustomUrlPlaceholder = "https://huggingface.co/.../resolve/main/model.litertlm",
-    hfCustomUrlDownloadButton = "URL'den Doğrudan İndir"
+    hfCustomUrlDownloadButton = "URL'den Doğrudan İndir",
+
+    debugLogSectionHeader = "TANILAMA VE DEBUG LOG",
+    debugLogTitle = "Debug Log (Hata Ayıklama)",
+    debugLogDesc = "Cihaz özellikleri, yerel AI motoru, model dosya başlığı ve indirme/yükleme hatalarını kaydeder. Tek dokunuşla kopyalayıp paylaşabilirsiniz.",
+    debugLogCopyButton = "Logu Kopyala",
+    debugLogViewButton = "Görüntüle",
+    debugLogClearButton = "Temizle",
+    debugLogCopiedToast = "Debug log panoya kopyalandı!",
+    debugLogClearedToast = "Debug log temizlendi",
+    debugLogEventsSuffix = "kayıt"
 )
 
 val EnglishStrings = AppStrings(
@@ -722,7 +743,17 @@ val EnglishStrings = AppStrings(
     hfCustomUrlToggle = "Direct Download Any URL + API Key",
     hfCustomUrlLabel = "Hugging Face Model URL or org/repo/file",
     hfCustomUrlPlaceholder = "https://huggingface.co/.../resolve/main/model.litertlm",
-    hfCustomUrlDownloadButton = "Direct Download from URL"
+    hfCustomUrlDownloadButton = "Direct Download from URL",
+
+    debugLogSectionHeader = "DIAGNOSTICS & DEBUG LOG",
+    debugLogTitle = "Diagnostic Debug Log",
+    debugLogDesc = "Captures device specs, local AI engine status, model file header, and import/download errors so you can copy and share for troubleshooting.",
+    debugLogCopyButton = "Copy Log",
+    debugLogViewButton = "View",
+    debugLogClearButton = "Clear",
+    debugLogCopiedToast = "Debug log copied to clipboard!",
+    debugLogClearedToast = "Debug log cleared",
+    debugLogEventsSuffix = "events"
 )
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

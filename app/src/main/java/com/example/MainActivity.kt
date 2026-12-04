@@ -155,6 +155,7 @@ class MainActivity : ComponentActivity() {
                         val voiceMemos by viewModel.voiceMemos.collectAsStateWithLifecycle()
                         val pendingProposals by viewModel.pendingProposals.collectAsStateWithLifecycle()
                         val ledgerImportState by viewModel.ledgerImportState.collectAsStateWithLifecycle()
+                        val debugLogCount by viewModel.debugLogCount.collectAsStateWithLifecycle()
 
                         val accountSearchQuery by viewModel.accountSearchQuery.collectAsStateWithLifecycle()
                         val txnSearchQuery by viewModel.txnSearchQuery.collectAsStateWithLifecycle()
@@ -488,7 +489,10 @@ class MainActivity : ComponentActivity() {
                                                 hasPin = !currentPin.isNullOrBlank(),
                                                 onSetPin = { pin -> viewModel.setPin(pin) },
                                                 onResetData = { viewModel.resetToDefaultLedger() },
-                                                onGenerateExport = { format -> viewModel.getExportString(format) }
+                                                onGenerateExport = { format -> viewModel.getExportString(format) },
+                                                debugLogCount = debugLogCount,
+                                                onBuildDebugLog = { viewModel.buildDebugLogReport() },
+                                                onClearDebugLog = { viewModel.clearDebugLog() }
                                             )
                                         }
 

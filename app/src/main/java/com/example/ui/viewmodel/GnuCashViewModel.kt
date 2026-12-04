@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AppDebugLog
 import com.example.ai.ImportedModelInfo
 import com.example.ai.LlmBackendChoice
 import com.example.ai.LlmEngineState
@@ -138,6 +139,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     val importedModel: StateFlow<ImportedModelInfo?> = localLlmEngine.modelInfo
     val llmBackend: StateFlow<LlmBackendChoice> = localLlmEngine.backend
     val savedHfToken: StateFlow<String> = localLlmEngine.savedHfToken
+    val debugLogCount: StateFlow<Int> = AppDebugLog.entriesCount
 
     // Exchange Rates
     val exchangeRates: StateFlow<List<ExchangeRate>> = repository.exchangeRatesFlow
@@ -453,6 +455,20 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     fun saveHfToken(token: String) {
         localLlmEngine.saveHfToken(token)
+    }
+
+    fun buildDebugLogReport(): String {
+        return AppDebugLog.buildFullReport(
+            context = getApplication(),
+            importedModel = importedModel.value,
+            llmBackend = llmBackend.value,
+            llmStateLabel = llmState.value.toString(),
+            hasHfToken = savedHfToken.value.isNotBlank()
+        )
+    }
+
+    fun clearDebugLog() {
+        AppDebugLog.clear()
     }
 
     // --- GnuCash Ledger File Import (.gnucash / .xml / .qif / .csv) ---

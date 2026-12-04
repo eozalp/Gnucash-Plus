@@ -327,6 +327,14 @@ class ExampleUnitTest {
             headerBytes = "LITERTLM\u0001\u0000\u0000\u0000".toByteArray(Charsets.US_ASCII)
         )
         assertTrue(truncated is com.example.ai.ModelInspectionResult.Invalid)
+
+        // 7. Rejects regular .zip / .apk archives even if they have ZIP magic bytes and large size
+        val apkZip = com.example.ai.ModelFileInspector.inspectHeader(
+            fileName = "gnucash-pocket-debug-apk__2_.zip",
+            sizeBytes = 30L * 1024L * 1024L,
+            headerBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00)
+        )
+        assertTrue(apkZip is com.example.ai.ModelInspectionResult.Invalid)
     }
 
     @Test
@@ -343,5 +351,54 @@ class ExampleUnitTest {
                 "litert-community/Qwen2.5-1.5B-Instruct/model.litertlm"
             )
         )
+    }
+
+    @Test
+    fun llmParser_handlesMessySmallModelOutputs() {
+        val accounts = listOf(
+            Account(id = "acc_cash_try", name = "Cüzdan (TL)", type = AccountType.ASSET, currency = "TRY"),
+            Account(id = "acc_card_try", name = "Kredi Kartı", type = AccountType.LIABILITY, currency = "TRY"),
+            Account(id = "acc_exp_market", name = "Market ve Gıda", type = AccountType.EXPENSE, currency = "TRY")
+        )
+
+        // 1. Truncated JSON (hit ekv1280 token ceiling before closing quote & brace)
+        val truncatedRaw = """
+            ```json
+            {"title": "Ekmek", "amount": 500, "currency": "TRY", "fromAccountId": "acc_cash_try", "toAccountId": "acc_exp_market", "reasoning": "Fırından ekmek alı
+        """.trimIndent()
+        val p1 = LlmPromptAndParser.parseProposals(truncatedRaw, "m1", "500 lira ekmek", accounts, "TRY")
+        assertEquals(1, p1.size)
+        assertEquals("Ekmek", p1.first().title)
+        assertEquals(50000L, p1.first().amountCents)
+        assertEquals("acc_cash_try", p1.first().fromAccountId)
+        assertEquals("acc_exp_market", p1.first().toAccountId)
+
+        // 2. <think> block + trailing comma + single quotes + trailing prose containing braces
+        val thinkAndTrailing = """
+            <think>User spent 500 lira on bread.</think>
+            Here is the transaction:
+            {'title': 'Ekmek Alışverişi', 'amount': '500 lira', 'currency': 'TL', 'fromAccountId': 'Cüzdan (TL)', 'toAccountId': 'Market',}
+            Note: {bread purchase}
+        """.trimIndent()
+        val p2 = LlmPromptAndParser.parseProposals(thinkAndTrailing, "m2", "500 lira ekmek", accounts, "TRY")
+        assertEquals(1, p2.size)
+        assertEquals(50000L, p2.first().amountCents)
+        assertEquals("TRY", p2.first().currencyCode)
+        assertEquals("acc_cash_try", p2.first().fromAccountId)
+        assertEquals("acc_exp_market", p2.first().toAccountId)
+
+        // 3. Key-value / YAML-style output from a small 1B model
+        val yamlStyle = """
+            title: Ekmek
+            amount: 500 TL
+            currency: TRY
+            fromAccountId: acc_cash_try
+            toAccountId: acc_exp_market
+        """.trimIndent()
+        val p3 = LlmPromptAndParser.parseProposals(yamlStyle, "m3", "500 lira ekmek", accounts, "TRY")
+        assertEquals(1, p3.size)
+        assertEquals("Ekmek", p3.first().title)
+        assertEquals(50000L, p3.first().amountCents)
+        assertEquals("acc_exp_market", p3.first().toAccountId)
     }
 }
