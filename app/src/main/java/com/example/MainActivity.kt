@@ -155,6 +155,7 @@ class MainActivity : ComponentActivity() {
                         val voiceMemos by viewModel.voiceMemos.collectAsStateWithLifecycle()
                         val pendingProposals by viewModel.pendingProposals.collectAsStateWithLifecycle()
                         val ledgerImportState by viewModel.ledgerImportState.collectAsStateWithLifecycle()
+                        val ledgerExportState by viewModel.ledgerExportState.collectAsStateWithLifecycle()
                         val debugLogCount by viewModel.debugLogCount.collectAsStateWithLifecycle()
 
                         val accountSearchQuery by viewModel.accountSearchQuery.collectAsStateWithLifecycle()
@@ -162,10 +163,6 @@ class MainActivity : ComponentActivity() {
                         val txnFilterAccount by viewModel.txnFilterAccount.collectAsStateWithLifecycle()
 
                         val reportPeriod by viewModel.reportPeriod.collectAsStateWithLifecycle()
-                        val periodIncome by viewModel.periodIncome.collectAsStateWithLifecycle()
-                        val periodExpenses by viewModel.periodExpenses.collectAsStateWithLifecycle()
-                        val categoryExpenses by viewModel.categoryExpenses.collectAsStateWithLifecycle()
-                        val monthlyBars by viewModel.monthlyBars.collectAsStateWithLifecycle()
 
                         val selectedAccountId by viewModel.selectedAccountId.collectAsStateWithLifecycle()
 
@@ -456,14 +453,11 @@ class MainActivity : ComponentActivity() {
                                             ReportsScreen(
                                                 currentPeriod = reportPeriod,
                                                 onPeriodSelected = { viewModel.setReportPeriod(it) },
-                                                periodIncome = periodIncome,
-                                                periodExpenses = periodExpenses,
-                                                categoryExpenses = categoryExpenses,
-                                                monthlyBars = monthlyBars,
-                                                totalAssets = totalAssets,
-                                                totalLiabilities = totalLiabilities,
-                                                netWorth = netWorth,
-                                                baseCurrency = baseCurrency
+                                                flatAccounts = flatAccounts,
+                                                allTransactions = allTransactions,
+                                                ratesMap = ratesMap,
+                                                baseCurrency = baseCurrency,
+                                                onOpenAccountRegister = { viewModel.openAccountRegister(it) }
                                             )
                                         }
 
@@ -486,10 +480,13 @@ class MainActivity : ComponentActivity() {
                                                 ledgerImportState = ledgerImportState,
                                                 onImportLedgerUri = { uri, mode -> viewModel.importLedgerFromUri(uri, mode) },
                                                 onClearLedgerImportState = { viewModel.clearLedgerImportState() },
+                                                ledgerExportState = ledgerExportState,
+                                                onExportLedgerUri = { uri, format -> viewModel.exportLedgerToUri(uri, format) },
+                                                onClearLedgerExportState = { viewModel.clearLedgerExportState() },
                                                 hasPin = !currentPin.isNullOrBlank(),
                                                 onSetPin = { pin -> viewModel.setPin(pin) },
                                                 onResetData = { viewModel.resetToDefaultLedger() },
-                                                onGenerateExport = { format -> viewModel.getExportString(format) },
+                                                onGenerateExportPreview = { format -> viewModel.getExportPreview(format) },
                                                 debugLogCount = debugLogCount,
                                                 onBuildDebugLog = { viewModel.buildDebugLogReport() },
                                                 onClearDebugLog = { viewModel.clearDebugLog() }

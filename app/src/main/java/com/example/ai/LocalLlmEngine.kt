@@ -424,6 +424,7 @@ class LocalLlmEngine(context: Context) {
         accounts: List<Account>,
         language: AppLanguage,
         defaultCurrency: String,
+        accountUsageCounts: Map<String, Int> = emptyMap(),
         onMemoProcessed: suspend (VoiceMemo, List<PendingAiProposal>) -> Unit,
         onMemoFailed: suspend (VoiceMemo, String) -> Unit
     ) = withContext(Dispatchers.IO) {
@@ -459,6 +460,8 @@ class LocalLlmEngine(context: Context) {
                 val activeRunner = initializeRunner(modelFile, detectedFormat, _backend.value)
                 AppDebugLog.i("LLM", "Engine awake in ${System.currentTimeMillis() - t0} ms")
 
+                val effectiveMaxTokens = inferSafeMaxTokens(info.fileName, defaultLimit = 2048)
+
                 // 2. PROCESS ONE BY ONE with isolated session/conversation per voice memo
                 memos.forEachIndexed { index, memo ->
                     coroutineContext.ensureActive()
@@ -468,27 +471,35 @@ class LocalLlmEngine(context: Context) {
                         currentMemoText = memo.text
                     )
 
-                    val prompt = LlmPromptAndParser.buildPrompt(
+                    val promptCtx = LlmPromptAndParser.buildPromptContext(
                         memoText = memo.text,
                         accounts = accounts,
                         language = language,
-                        defaultCurrency = defaultCurrency
+                        defaultCurrency = defaultCurrency,
+                        maxModelTokens = effectiveMaxTokens,
+                        accountUsageCounts = accountUsageCounts
+                    )
+
+                    AppDebugLog.i(
+                        "LLM",
+                        "Context optimized for memo ${index + 1}/${memos.size}: accounts=${promptCtx.totalUsableAccounts}->${promptCtx.selectedAccountCount}, promptChars=${promptCtx.prompt.length}, estTokens~${promptCtx.estimatedPromptTokens}/$effectiveMaxTokens"
                     )
 
                     try {
                         val inferStart = System.currentTimeMillis()
-                        val rawResponse = activeRunner.generate(prompt)
+                        val rawResponse = activeRunner.generate(promptCtx.prompt)
                         val inferMs = System.currentTimeMillis() - inferStart
                         val proposals = LlmPromptAndParser.parseProposals(
                             rawLlmOutput = rawResponse,
                             sourceMemoId = memo.id,
                             sourceText = memo.text,
                             accounts = accounts,
-                            defaultCurrency = defaultCurrency
+                            defaultCurrency = defaultCurrency,
+                            indexToAccount = promptCtx.indexToAccount
                         )
                         AppDebugLog.i(
                             "LLM",
-                            "Memo ${index + 1}/${memos.size} finished in ${inferMs}ms (promptChars=${prompt.length}, outChars=${rawResponse.length}, proposals=${proposals.size})"
+                            "Memo ${index + 1}/${memos.size} finished in ${inferMs}ms (outChars=${rawResponse.length}, proposals=${proposals.size})"
                         )
                         if (proposals.isNotEmpty()) {
                             AppDebugLog.i("LLM", "Parsed OK preview: ${rawResponse.replace('\n', ' ').take(220)}")

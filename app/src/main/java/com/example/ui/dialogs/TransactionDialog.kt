@@ -16,18 +16,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -575,7 +578,6 @@ fun TransactionDialog(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountDropdownPicker(
     label: String,
@@ -584,48 +586,122 @@ fun AccountDropdownPicker(
     onAccountSelected: (String) -> Unit
 ) {
     val strings = LocalAppStrings.current
-    var expanded by remember { mutableStateOf(false) }
-    val selectedAcc = accounts.firstOrNull { it.id == selectedAccountId }
+    var showPickerDialog by remember { mutableStateOf(false) }
+    val selectedAcc = remember(accounts, selectedAccountId) {
+        accounts.firstOrNull { it.id == selectedAccountId }
+    }
 
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = { expanded = !expanded },
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    Box(modifier = Modifier.fillMaxWidth()) {
         OutlinedTextField(
             value = selectedAcc?.let { "${it.name} (${it.currency})" } ?: "...",
             onValueChange = {},
             readOnly = true,
             label = { Text(label) },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            modifier = Modifier
-                .menuAnchor()
-                .fillMaxWidth()
+            trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null) },
+            modifier = Modifier.fillMaxWidth()
         )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clickable { showPickerDialog = true }
+        )
+    }
 
-        ExposedDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false }
+    if (showPickerDialog) {
+        var searchQuery by remember { mutableStateOf("") }
+        val filtered = remember(accounts, searchQuery) {
+            if (searchQuery.isBlank()) accounts
+            else accounts.filter { acc ->
+                acc.name.contains(searchQuery, ignoreCase = true) ||
+                    acc.currency.contains(searchQuery, ignoreCase = true) ||
+                    acc.description.contains(searchQuery, ignoreCase = true) ||
+                    strings.accountTypeName(acc.type).contains(searchQuery, ignoreCase = true)
+            }
+        }
+
+        Dialog(
+            onDismissRequest = { showPickerDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            accounts.forEach { acc ->
-                DropdownMenuItem(
-                    text = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(CurrencyUtils.getAccountTypeColor(acc.type))
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("${acc.name} · ${acc.currency} (${strings.accountTypeName(acc.type)})")
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .heightIn(max = 560.dp)
+                    .clip(RoundedCornerShape(20.dp)),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                        IconButton(onClick = { showPickerDialog = false }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = strings.close)
                         }
-                    },
-                    onClick = {
-                        onAccountSelected(acc.id)
-                        expanded = false
                     }
-                )
+
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        placeholder = { Text(strings.searchAccountsPlaceholder) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    LazyColumn(
+                        modifier = Modifier.weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(filtered, key = { it.id }) { acc ->
+                            val isSelected = acc.id == selectedAccountId
+                            Surface(
+                                onClick = {
+                                    onAccountSelected(acc.id)
+                                    showPickerDialog = false
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) ForestGreenPrimary.copy(alpha = 0.14f)
+                                else Color.Transparent,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(CurrencyUtils.getAccountTypeColor(acc.type))
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = acc.name,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "${acc.currency} · ${strings.accountTypeName(acc.type)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

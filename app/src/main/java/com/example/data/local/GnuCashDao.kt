@@ -10,6 +10,11 @@ import androidx.room.Update
 import com.example.model.VoiceMemoStatus
 import kotlinx.coroutines.flow.Flow
 
+data class AccountUsageCount(
+    val accountId: String,
+    val usageCount: Int
+)
+
 @Dao
 interface GnuCashDao {
 
@@ -79,6 +84,9 @@ interface GnuCashDao {
     @Query("UPDATE splits SET reconciledState = :state WHERE id = :splitId")
     suspend fun updateSplitReconciledState(splitId: String, state: String)
 
+    @Query("SELECT accountId, COUNT(*) AS usageCount FROM splits GROUP BY accountId")
+    suspend fun getAccountUsageCounts(): List<AccountUsageCount>
+
     @Transaction
     suspend fun insertTransactionWithSplits(
         transaction: TransactionEntity,
@@ -87,6 +95,34 @@ interface GnuCashDao {
         deleteSplitsForTransaction(transaction.id)
         insertTransaction(transaction)
         insertSplits(splits)
+    }
+
+    @Transaction
+    suspend fun importBookAtomic(
+        replaceExisting: Boolean,
+        rates: List<ExchangeRateEntity>,
+        accounts: List<AccountEntity>,
+        transactions: List<TransactionEntity>,
+        splits: List<SplitEntity>
+    ) {
+        if (replaceExisting) {
+            deleteAllSplits()
+            deleteAllTransactions()
+            deleteAllAccounts()
+            deleteAllPendingProposals()
+        }
+        if (rates.isNotEmpty()) {
+            rates.chunked(200).forEach { insertExchangeRates(it) }
+        }
+        if (accounts.isNotEmpty()) {
+            accounts.chunked(400).forEach { insertAccounts(it) }
+        }
+        if (transactions.isNotEmpty()) {
+            transactions.chunked(400).forEach { insertTransactions(it) }
+        }
+        if (splits.isNotEmpty()) {
+            splits.chunked(400).forEach { insertSplits(it) }
+        }
     }
 
     // --- Scheduled Transactions ---

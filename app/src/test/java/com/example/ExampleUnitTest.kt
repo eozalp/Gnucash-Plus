@@ -109,17 +109,19 @@ class ExampleUnitTest {
             Account(id = "acc_cash", name = "Cüzdan (TL)", type = AccountType.ASSET, currency = "TRY"),
             Account(id = "acc_market", name = "Market", type = AccountType.EXPENSE, currency = "TRY")
         )
-        val prompt = LlmPromptAndParser.buildPrompt(
+        val ctx = LlmPromptAndParser.buildPromptContext(
             memoText = "Migros'tan 450 TL market alışverişi yaptım",
             accounts = accounts,
             language = AppLanguage.TURKISH,
-            defaultCurrency = "TRY"
+            defaultCurrency = "TRY",
+            maxModelTokens = 1280
         )
-        assertTrue(prompt.contains("acc_cash"))
-        assertTrue(prompt.contains("acc_market"))
-        assertFalse(prompt.contains("acc_root"))
-        assertTrue(prompt.contains("Turkish"))
-        assertTrue(prompt.contains("Migros"))
+        assertTrue(ctx.prompt.contains("Cüzdan (TL)"))
+        assertTrue(ctx.prompt.contains("Market"))
+        assertFalse(ctx.prompt.contains("Varlıklar"))
+        assertTrue(ctx.prompt.contains("Lang:TR"))
+        assertTrue(ctx.prompt.contains("Migros"))
+        assertEquals(2, ctx.indexToAccount.size)
     }
 
     @Test
@@ -400,5 +402,195 @@ class ExampleUnitTest {
         assertEquals("Ekmek", p3.first().title)
         assertEquals(50000L, p3.first().amountCents)
         assertEquals("acc_exp_market", p3.first().toAccountId)
+    }
+
+    @Test
+    fun llmContextOptimizer_compresses500GuidAccountsAndResolvesAliases() {
+        val cashGuid = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        val bakeryGuid = "f0e9d8c7b6a594837261504f3e2d1c0b"
+        val accounts = mutableListOf<Account>()
+        accounts.add(Account(id = cashGuid, name = "Cüzdan Nakit", type = AccountType.ASSET, currency = "TRY"))
+        accounts.add(Account(id = bakeryGuid, name = "Fırın ve Market", type = AccountType.EXPENSE, currency = "TRY"))
+        for (i in 1..498) {
+            val hexGuid = String.format(Locale.US, "%032x", i + 1000)
+            val accType = if (i % 5 == 0) AccountType.ASSET else AccountType.EXPENSE
+            accounts.add(Account(id = hexGuid, name = "Diğer Hesap $i", type = accType, currency = "TRY"))
+        }
+
+        val ctx = LlmPromptAndParser.buildPromptContext(
+            memoText = "500 lira ekmek aldım nakit",
+            accounts = accounts,
+            language = AppLanguage.TURKISH,
+            defaultCurrency = "TRY",
+            maxModelTokens = 1280,
+            accountUsageCounts = mapOf(cashGuid to 40, bakeryGuid to 15)
+        )
+
+        // Strict context bounds for ekv1280 models
+        assertEquals(500, ctx.totalUsableAccounts)
+        assertTrue("Selected accounts should be capped <= 14", ctx.selectedAccountCount <= 14)
+        assertTrue("Prompt must stay <= 1550 chars (got ${ctx.prompt.length})", ctx.prompt.length <= 1550)
+        assertTrue("Estimated tokens must stay well under 1280", ctx.estimatedPromptTokens < 600)
+        // Raw 32-char GUIDs must NOT bloat the prompt
+        assertFalse(ctx.prompt.contains(cashGuid))
+        assertFalse(ctx.prompt.contains(bakeryGuid))
+
+        // Both semantically relevant accounts must be selected in Top-K
+        val cashAlias = ctx.indexToAccount.entries.firstOrNull { it.value.id == cashGuid }?.key
+        val bakeryAlias = ctx.indexToAccount.entries.firstOrNull { it.value.id == bakeryGuid }?.key
+        assertTrue("Cash account must be in Top-K", cashAlias != null)
+        assertTrue("Bakery/Market account must be in Top-K", bakeryAlias != null)
+
+        // Verify numeric alias JSON resolves straight back to exact 32-char GnuCash GUIDs
+        val llmJson = """{"title":"Ekmek","amount":500,"currency":"TRY","from":$cashAlias,"to":$bakeryAlias,"reasoning":"Nakit ekmek"}"""
+        val proposals = LlmPromptAndParser.parseProposals(
+            rawLlmOutput = llmJson,
+            sourceMemoId = "memo_500",
+            sourceText = "500 lira ekmek aldım nakit",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            indexToAccount = ctx.indexToAccount
+        )
+        assertEquals(1, proposals.size)
+        assertEquals(cashGuid, proposals.first().fromAccountId)
+        assertEquals(bakeryGuid, proposals.first().toAccountId)
+        assertEquals(50000L, proposals.first().amountCents)
+    }
+
+    @Test
+    fun gnuCashImporter_emitsLiveProgressAndParsesFastIsoDates() {
+        val xml = """
+            <?xml version="1.0" encoding="utf-8" ?>
+            <gnc-v2 xmlns:gnc="http://www.gnucash.org/XML/gnc" xmlns:act="http://www.gnucash.org/XML/act" xmlns:trn="http://www.gnucash.org/XML/trn" xmlns:split="http://www.gnucash.org/XML/split" xmlns:cmdty="http://www.gnucash.org/XML/cmdty" xmlns:ts="http://www.gnucash.org/XML/ts">
+              <gnc:book version="2.0.0">
+                <gnc:account version="2.0.0">
+                  <act:name>Banka</act:name>
+                  <act:id type="guid">a1</act:id>
+                  <act:type>BANK</act:type>
+                  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></act:commodity>
+                </gnc:account>
+                <gnc:account version="2.0.0">
+                  <act:name>Gıda</act:name>
+                  <act:id type="guid">a2</act:id>
+                  <act:type>EXPENSE</act:type>
+                  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></act:commodity>
+                </gnc:account>
+                <gnc:transaction version="2.0.0">
+                  <trn:id type="guid">t1</trn:id>
+                  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></trn:currency>
+                  <trn:date-posted><ts:date>2026-11-15 14:25:00 +0300</ts:date></trn:date-posted>
+                  <trn:description>Fırın</trn:description>
+                  <trn:splits>
+                    <trn:split><split:id type="guid">s1</split:id><split:value>25000/100</split:value><split:quantity>25000/100</split:quantity><split:account type="guid">a2</split:account></trn:split>
+                    <trn:split><split:id type="guid">s2</split:id><split:value>-25000/100</split:value><split:quantity>-25000/100</split:quantity><split:account type="guid">a1</split:account></trn:split>
+                  </trn:splits>
+                </gnc:transaction>
+              </gnc:book>
+            </gnc-v2>
+        """.trimIndent()
+
+        val baos = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(baos).use { it.write(xml.toByteArray(Charsets.UTF_8)) }
+        val bytes = baos.toByteArray()
+
+        val updates = mutableListOf<com.example.data.importexport.ImportProgressUpdate>()
+        val book = com.example.data.importexport.GnuCashImporter.parseStream(
+            inputStream = bytes.inputStream(),
+            fileName = "fast.gnucash",
+            defaultCurrency = "TRY",
+            totalBytesHint = bytes.size.toLong(),
+            onProgress = { updates.add(it) }
+        )
+
+        assertEquals(2, book.accounts.size)
+        assertEquals(1, book.transactions.size)
+        assertTrue(updates.any { it.phase == com.example.data.importexport.ImportPhase.READING })
+        assertTrue(updates.any { it.phase == com.example.data.importexport.ImportPhase.PARSING })
+        assertEquals(2, updates.last().accountsCount)
+        assertEquals(1, updates.last().transactionsCount)
+        assertEquals(2, updates.last().splitsCount)
+        assertTrue(book.transactions.first().timestamp > 0L)
+    }
+
+    @Test
+    fun reportAnalytics_computesNetWorthAccountEvolutionAndCurrencyAllocation() {
+        val now = 1_796_000_000_000L // deterministic epoch
+        val dayMs = 86_400_000L
+        val rates = mapOf("TRY" to 1.0, "USD" to 35.0)
+
+        val bankTry = Account(id = "a_bank", name = "Banka TL", type = AccountType.ASSET, currency = "TRY", directBalanceCents = 800_000L)
+        val bankUsd = Account(id = "a_usd", name = "Dolar Hesabı", type = AccountType.ASSET, currency = "USD", directBalanceCents = 10_000L) // $100 = 3500 TL
+        val cardTry = Account(id = "a_card", name = "Kredi Kartı", type = AccountType.LIABILITY, currency = "TRY", directBalanceCents = 200_000L)
+        val salaryInc = Account(id = "a_inc", name = "Maaş", type = AccountType.INCOME, currency = "TRY")
+        val marketExp = Account(id = "a_exp", name = "Market", type = AccountType.EXPENSE, currency = "TRY")
+        val accounts = listOf(bankTry, bankUsd, cardTry, salaryInc, marketExp)
+
+        val txns = listOf(
+            // Salary +10,000 TL into Bank 20 days ago
+            TransactionWithSplits(
+                id = "t1", title = "Maaş", timestamp = now - 20 * dayMs, currencyCode = "TRY",
+                splits = listOf(
+                    Split("s1", "t1", "a_bank", 1_000_000L, SplitType.DEBIT, "TRY"),
+                    Split("s2", "t1", "a_inc", 1_000_000L, SplitType.CREDIT, "TRY")
+                )
+            ),
+            // Groceries 2,000 TL paid from Bank 10 days ago
+            TransactionWithSplits(
+                id = "t2", title = "Migros", timestamp = now - 10 * dayMs, currencyCode = "TRY",
+                splits = listOf(
+                    Split("s3", "t2", "a_exp", 200_000L, SplitType.DEBIT, "TRY"),
+                    Split("s4", "t2", "a_bank", 200_000L, SplitType.CREDIT, "TRY")
+                )
+            ),
+            // Groceries 2,000 TL paid with Credit Card 5 days ago
+            TransactionWithSplits(
+                id = "t3", title = "Carrefour", timestamp = now - 5 * dayMs, currencyCode = "TRY",
+                splits = listOf(
+                    Split("s5", "t3", "a_exp", 200_000L, SplitType.DEBIT, "TRY"),
+                    Split("s6", "t3", "a_card", 200_000L, SplitType.CREDIT, "TRY")
+                )
+            )
+        )
+
+        val range = (now - 25 * dayMs) to now
+
+        val cashFlow = com.example.ui.reports.ReportAnalytics.computeCashFlowSummary(txns, accounts, range, rates, "TRY")
+        assertEquals(1_000_000L, cashFlow.incomeCents)
+        assertEquals(400_000L, cashFlow.expenseCents)
+        assertEquals(600_000L, cashFlow.netCashFlowCents)
+        assertEquals(60f, cashFlow.savingsRatePct!!, 0.1f)
+
+        val nwSeries = com.example.ui.reports.ReportAnalytics.computeNetWorthSeries(
+            txns, accounts, com.example.ui.viewmodel.ReportPeriod.LAST_3_MONTHS, range, rates, "TRY", AppLanguage.TURKISH
+        )
+        assertTrue(nwSeries.points.size >= 10)
+        // End assets = 800,000 kuruş (bank), liabilities = 200,000 kuruş (card), net worth = 600,000 kuruş
+        assertEquals(800_000L, nwSeries.points.last().assetsCents)
+        assertEquals(200_000L, nwSeries.points.last().liabilitiesCents)
+        assertEquals(600_000L, nwSeries.points.last().netWorthCents)
+
+        val accReport = com.example.ui.reports.ReportAnalytics.computeAccountTimeSeries(
+            bankTry, txns, accounts, com.example.ui.viewmodel.ReportPeriod.LAST_3_MONTHS, range, rates, "TRY", AppLanguage.TURKISH
+        )
+        assertEquals(0L, accReport.startBalanceNativeCents)
+        assertEquals(800_000L, accReport.endBalanceNativeCents)
+        assertEquals(1_000_000L, accReport.inflowNativeCents)
+        assertEquals(200_000L, accReport.outflowNativeCents)
+        assertEquals(2, accReport.transactionCount)
+
+        val categories = com.example.ui.reports.ReportAnalytics.computeCategoryBreakdown(
+            txns, accounts, AccountType.EXPENSE, range, rates, "TRY"
+        )
+        assertEquals(1, categories.size)
+        assertEquals("a_exp", categories.first().accountId)
+        assertEquals(400_000L, categories.first().amountCents)
+        assertEquals(2, categories.first().transactionCount)
+
+        val currencyAlloc = com.example.ui.reports.ReportAnalytics.computeCurrencyAllocation(accounts, rates, "TRY")
+        // Assets: 800,000 TRY + 10,000 USD (= 350,000 TRY) = 1,150,000 TRY
+        assertEquals(1_150_000L, currencyAlloc.totalAssetsBaseCents)
+        assertEquals(200_000L, currencyAlloc.totalLiabilitiesBaseCents)
+        assertEquals(950_000L, currencyAlloc.netWorthBaseCents)
+        assertEquals(2, currencyAlloc.slices.size)
     }
 }

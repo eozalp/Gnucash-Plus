@@ -19,9 +19,13 @@ import com.example.model.SupportedCurrencies
 import com.example.model.TransactionWithSplits
 import com.example.model.VoiceMemo
 import com.example.model.VoiceMemoStatus
+import androidx.room.withTransaction
 import com.example.data.importexport.GnuCashImportSummary
 import com.example.data.importexport.ImportMode
+import com.example.data.importexport.ImportPhase
+import com.example.data.importexport.ImportProgressUpdate
 import com.example.data.importexport.ParsedGnuCashBook
+import com.example.data.local.AppDatabase
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.util.CurrencyUtils
 import kotlinx.coroutines.Dispatchers
@@ -30,18 +34,84 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
+import java.io.BufferedWriter
+import java.io.FilterOutputStream
+import java.io.OutputStream
+import java.io.OutputStreamWriter
+import java.io.Writer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.zip.GZIPOutputStream
 
-enum class ExportFormat {
-    GNUCASH_XML,
-    QIF,
-    CSV
+enum class ExportFormat(
+    val shortLabel: String,
+    val extension: String,
+    val mimeType: String
+) {
+    GNUCASH_GZIP("GnuCash (.gnucash)", "gnucash", "application/x-gzip"),
+    GNUCASH_XML("XML (.xml)", "xml", "application/xml"),
+    QIF("QIF (.qif)", "qif", "application/octet-stream"),
+    CSV("CSV (.csv)", "csv", "text/csv");
+
+    fun defaultFileName(): String {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+        return "gnucash_pocket_$stamp.$extension"
+    }
 }
 
-class GnuCashRepository(private val dao: GnuCashDao) {
+enum class ExportPhase {
+    LOADING,
+    WRITING,
+    FINALIZING
+}
+
+data class ExportProgressUpdate(
+    val phase: ExportPhase,
+    val progress: Float,
+    val itemsWritten: Int = 0,
+    val totalItems: Int = 0
+)
+
+data class GnuCashExportSummary(
+    val format: ExportFormat,
+    val accountsExported: Int,
+    val transactionsExported: Int,
+    val splitsExported: Int,
+    val bytesWritten: Long,
+    val durationMs: Long
+)
+
+data class ExportPreviewResult(
+    val text: String,
+    val isTruncated: Boolean,
+    val accountsCount: Int,
+    val transactionsCount: Int,
+    val splitsCount: Int
+)
+
+private class CountingOutputStream(out: OutputStream) : FilterOutputStream(out) {
+    @Volatile
+    var bytesWritten: Long = 0L
+        private set
+
+    override fun write(b: Int) {
+        out.write(b)
+        bytesWritten++
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        out.write(b, off, len)
+        bytesWritten += len
+    }
+}
+
+class GnuCashRepository(
+    private val dao: GnuCashDao,
+    private val db: AppDatabase? = null
+) {
 
     suspend fun initializeIfNeeded(language: AppLanguage = AppLanguage.TURKISH) = withContext(Dispatchers.IO) {
         if (dao.getAllExchangeRates().isEmpty()) {
@@ -74,18 +144,23 @@ class GnuCashRepository(private val dao: GnuCashDao) {
 
     suspend fun importParsedBook(
         book: ParsedGnuCashBook,
-        mode: ImportMode
+        mode: ImportMode,
+        startedAtMs: Long = System.currentTimeMillis(),
+        onProgress: ((ImportProgressUpdate) -> Unit)? = null
     ): GnuCashImportSummary = withContext(Dispatchers.IO) {
         if (book.accounts.isEmpty() && book.transactions.isEmpty()) {
             throw IllegalArgumentException("No accounts or transactions found in the selected file.")
         }
 
-        if (mode == ImportMode.REPLACE_LEDGER) {
-            dao.deleteAllSplits()
-            dao.deleteAllTransactions()
-            dao.deleteAllAccounts()
-            dao.deleteAllPendingProposals()
-        }
+        onProgress?.invoke(
+            ImportProgressUpdate(
+                phase = ImportPhase.SAVING,
+                progress = 0.72f,
+                accountsCount = book.accounts.size,
+                transactionsCount = book.transactions.size,
+                splitsCount = book.splits.size
+            )
+        )
 
         // Ensure all detected currencies exist in exchange_rates table
         val existingRates = dao.getAllExchangeRates().associateBy { it.currencyCode.uppercase() }
@@ -98,34 +173,99 @@ class GnuCashRepository(private val dao: GnuCashDao) {
                 newRates.add(
                     ExchangeRateEntity(
                         currencyCode = code,
-                        rateToTry = known?.defaultRateToTry ?: if (code == "TRY") 1.0 else 1.0,
+                        rateToTry = known?.defaultRateToTry ?: 1.0,
                         updatedAt = now
                     )
                 )
             }
         }
-        if (newRates.isNotEmpty()) {
-            dao.insertExchangeRates(newRates)
-        }
 
-        if (book.accounts.isNotEmpty()) {
-            dao.insertAccounts(book.accounts)
-        }
+        val validTxnIds = book.splits.map { it.transactionId }.toHashSet()
+        val txnsWithSplits = book.transactions.filter { it.id in validTxnIds }
+        val replaceExisting = (mode == ImportMode.REPLACE_LEDGER)
 
-        val splitsByTxn = book.splits.groupBy { it.transactionId }
-        for (txn in book.transactions) {
-            val txnSplits = splitsByTxn[txn.id] ?: emptyList()
-            if (txnSplits.isNotEmpty()) {
-                dao.insertTransactionWithSplits(txn, txnSplits)
+        val totalRows = (newRates.size + book.accounts.size + txnsWithSplits.size + book.splits.size).coerceAtLeast(1)
+        var savedRows = 0
+        var lastEmitMs = 0L
+
+        fun reportSaveChunk(chunkSize: Int, force: Boolean = false) {
+            savedRows += chunkSize
+            val nowMs = System.currentTimeMillis()
+            if (force || nowMs - lastEmitMs >= 80L) {
+                lastEmitMs = nowMs
+                val frac = (savedRows.toFloat() / totalRows.toFloat()).coerceIn(0f, 1f)
+                onProgress?.invoke(
+                    ImportProgressUpdate(
+                        phase = ImportPhase.SAVING,
+                        progress = 0.72f + frac * 0.27f,
+                        accountsCount = book.accounts.size,
+                        transactionsCount = txnsWithSplits.size,
+                        splitsCount = book.splits.size
+                    )
+                )
             }
         }
+
+        if (db != null) {
+            db.withTransaction {
+                if (replaceExisting) {
+                    dao.deleteAllSplits()
+                    dao.deleteAllTransactions()
+                    dao.deleteAllAccounts()
+                    dao.deleteAllPendingProposals()
+                }
+                if (newRates.isNotEmpty()) {
+                    newRates.chunked(250).forEach {
+                        dao.insertExchangeRates(it)
+                        reportSaveChunk(it.size)
+                    }
+                }
+                if (book.accounts.isNotEmpty()) {
+                    book.accounts.chunked(500).forEach {
+                        dao.insertAccounts(it)
+                        reportSaveChunk(it.size)
+                    }
+                }
+                if (txnsWithSplits.isNotEmpty()) {
+                    txnsWithSplits.chunked(500).forEach {
+                        dao.insertTransactions(it)
+                        reportSaveChunk(it.size)
+                    }
+                }
+                if (book.splits.isNotEmpty()) {
+                    book.splits.chunked(500).forEach {
+                        dao.insertSplits(it)
+                        reportSaveChunk(it.size)
+                    }
+                }
+            }
+        } else {
+            dao.importBookAtomic(
+                replaceExisting = replaceExisting,
+                rates = newRates,
+                accounts = book.accounts,
+                transactions = txnsWithSplits,
+                splits = book.splits
+            )
+        }
+
+        onProgress?.invoke(
+            ImportProgressUpdate(
+                phase = ImportPhase.SAVING,
+                progress = 1.0f,
+                accountsCount = book.accounts.size,
+                transactionsCount = txnsWithSplits.size,
+                splitsCount = book.splits.size
+            )
+        )
 
         GnuCashImportSummary(
             formatLabel = book.formatLabel,
             accountsImported = book.accounts.size,
-            transactionsImported = book.transactions.size,
+            transactionsImported = txnsWithSplits.size,
             splitsImported = book.splits.size,
-            currencies = book.detectedCurrencies.sorted()
+            currencies = book.detectedCurrencies.sorted(),
+            durationMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L)
         )
     }
 
@@ -191,15 +331,25 @@ class GnuCashRepository(private val dao: GnuCashDao) {
         }
 
         val accountById = baseAccounts.associateBy { it.id }
-        val childrenByParent = baseAccounts.filter { it.parentId != null }.groupBy { it.parentId!! }
+        val childrenByParent = baseAccounts
+            .filter { it.parentId != null && it.parentId != it.id && it.parentId in accountById }
+            .groupBy { it.parentId!! }
+
+        // Memoized O(N) bottom-up rollup with cycle protection
+        val memoTotalBase = HashMap<String, Long>(baseAccounts.size)
+        val visiting = HashSet<String>()
 
         fun computeTotalBaseCents(accId: String): Long {
-            val acc = accountById[accId] ?: return 0L
+            memoTotalBase[accId]?.let { return it }
+            if (!visiting.add(accId)) return 0L // Break any parent cycle safely
+            val acc = accountById[accId]
+            var sum = acc?.totalBalanceBaseCents ?: 0L
             val children = childrenByParent[accId] ?: emptyList()
-            var sum = acc.totalBalanceBaseCents
             for (child in children) {
                 sum += computeTotalBaseCents(child.id)
             }
+            visiting.remove(accId)
+            memoTotalBase[accId] = sum
             return sum
         }
 
@@ -217,12 +367,19 @@ class GnuCashRepository(private val dao: GnuCashDao) {
         }
 
         val rolledUpMap = rolledUp.associateBy { it.id }
-        fun buildTree(acc: Account): Account {
+        val treeVisiting = HashSet<String>()
+        fun buildTree(acc: Account, depth: Int = 0): Account {
+            if (depth > 20 || !treeVisiting.add(acc.id)) return acc.copy(subAccounts = emptyList())
             val children = childrenByParent[acc.id]?.mapNotNull { rolledUpMap[it.id] } ?: emptyList()
-            return acc.copy(subAccounts = children.map { buildTree(it) })
+            val builtChildren = children.map { buildTree(it, depth + 1) }
+            treeVisiting.remove(acc.id)
+            return acc.copy(subAccounts = builtChildren)
         }
 
-        rolledUp.filter { it.parentId == null }.map { buildTree(it) }
+        // Include true roots AND any orphaned accounts whose parentId is missing from the table
+        rolledUp
+            .filter { it.parentId == null || it.parentId == it.id || it.parentId !in accountById }
+            .map { buildTree(it) }
     }.flowOn(Dispatchers.Default)
 
     fun observeFlatAccounts(baseCurrencyFlow: Flow<String>): Flow<List<Account>> = combine(
@@ -554,6 +711,10 @@ class GnuCashRepository(private val dao: GnuCashDao) {
         }
     }
 
+    suspend fun getAccountUsageCounts(): Map<String, Int> = withContext(Dispatchers.IO) {
+        dao.getAccountUsageCounts().associate { it.accountId to it.usageCount }
+    }
+
     suspend fun saveAccount(account: Account) = withContext(Dispatchers.IO) {
         val entity = AccountEntity(
             id = if (account.id.isBlank()) UUID.randomUUID().toString() else account.id,
@@ -619,123 +780,366 @@ class GnuCashRepository(private val dao: GnuCashDao) {
         dao.updateScheduledTransaction(sched.copy(lastRunDate = now, nextRunDate = nextDate))
     }
 
-    // --- Export Generators ---
-    suspend fun generateExport(format: ExportFormat): String = withContext(Dispatchers.IO) {
-        val accounts = dao.getAllAccounts().associateBy { it.id }
+    // --- Streaming Export Engine ---
+
+    /**
+     * High-throughput streaming export directly to an OutputStream (SAF file URI).
+     * Never builds giant Strings in RAM — safe for books with tens of thousands of transactions.
+     */
+    suspend fun exportToStream(
+        format: ExportFormat,
+        outputStream: OutputStream,
+        onProgress: ((ExportProgressUpdate) -> Unit)? = null
+    ): GnuCashExportSummary = withContext(Dispatchers.IO) {
+        val startedAt = System.currentTimeMillis()
+        onProgress?.invoke(ExportProgressUpdate(ExportPhase.LOADING, 0.05f))
+
+        val accountsList = dao.getAllAccounts()
+        val accountsById = accountsList.associateBy { it.id }
         val transactions = dao.getAllTransactions()
-        val splits = dao.getAllSplits().groupBy { it.transactionId }
+        val allSplits = dao.getAllSplits()
+        val splitsByTxn = allSplits.groupBy { it.transactionId }
+
+        val totalWorkItems = (
+            (if (format == ExportFormat.GNUCASH_XML || format == ExportFormat.GNUCASH_GZIP) accountsList.size else 0) +
+                transactions.size
+            ).coerceAtLeast(1)
+
+        onProgress?.invoke(
+            ExportProgressUpdate(
+                phase = ExportPhase.WRITING,
+                progress = 0.12f,
+                itemsWritten = 0,
+                totalItems = totalWorkItems
+            )
+        )
+
+        val countingOut = CountingOutputStream(BufferedOutputStream(outputStream, 64 * 1024))
+        val targetOut: OutputStream = if (format == ExportFormat.GNUCASH_GZIP) {
+            GZIPOutputStream(countingOut, 64 * 1024)
+        } else {
+            countingOut
+        }
+
+        BufferedWriter(OutputStreamWriter(targetOut, Charsets.UTF_8), 64 * 1024).use { writer ->
+            writeExportToWriter(
+                format = format,
+                writer = writer,
+                accountsList = accountsList,
+                accountsById = accountsById,
+                transactions = transactions,
+                splitsByTxn = splitsByTxn,
+                maxChars = Int.MAX_VALUE,
+                onItemProgress = { written ->
+                    val frac = (written.toFloat() / totalWorkItems.toFloat()).coerceIn(0f, 1f)
+                    onProgress?.invoke(
+                        ExportProgressUpdate(
+                            phase = ExportPhase.WRITING,
+                            progress = 0.12f + frac * 0.82f,
+                            itemsWritten = written,
+                            totalItems = totalWorkItems
+                        )
+                    )
+                }
+            )
+            onProgress?.invoke(
+                ExportProgressUpdate(
+                    phase = ExportPhase.FINALIZING,
+                    progress = 0.96f,
+                    itemsWritten = totalWorkItems,
+                    totalItems = totalWorkItems
+                )
+            )
+            writer.flush()
+        }
+
+        onProgress?.invoke(
+            ExportProgressUpdate(
+                phase = ExportPhase.FINALIZING,
+                progress = 1.0f,
+                itemsWritten = totalWorkItems,
+                totalItems = totalWorkItems
+            )
+        )
+
+        GnuCashExportSummary(
+            format = format,
+            accountsExported = accountsList.size,
+            transactionsExported = transactions.size,
+            splitsExported = allSplits.size,
+            bytesWritten = countingOut.bytesWritten,
+            durationMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+        )
+    }
+
+    /**
+     * Fast, bounded preview generator (defaults to 16 KB cap) so opening the Export modal
+     * is instant even on large GnuCash books and never crashes Compose or Android Clipboard.
+     */
+    suspend fun generateExportPreview(
+        format: ExportFormat,
+        maxChars: Int = 16_000
+    ): ExportPreviewResult = withContext(Dispatchers.IO) {
+        val accountsList = dao.getAllAccounts()
+        val accountsById = accountsList.associateBy { it.id }
+        val transactions = dao.getAllTransactions()
+        val allSplits = dao.getAllSplits()
+        val splitsByTxn = allSplits.groupBy { it.transactionId }
+
+        val sb = StringBuilder(minOf(maxChars + 512, 20_000))
+        val previewFormat = if (format == ExportFormat.GNUCASH_GZIP) ExportFormat.GNUCASH_XML else format
+        val truncated = writeExportToWriter(
+            format = previewFormat,
+            writer = object : Writer() {
+                override fun write(cbuf: CharArray, off: Int, len: Int) {
+                    val remaining = maxChars - sb.length
+                    if (remaining > 0) {
+                        sb.append(cbuf, off, minOf(len, remaining))
+                    }
+                }
+                override fun flush() = Unit
+                override fun close() = Unit
+            },
+            accountsList = accountsList,
+            accountsById = accountsById,
+            transactions = transactions,
+            splitsByTxn = splitsByTxn,
+            maxChars = maxChars,
+            currentLength = { sb.length },
+            onItemProgress = null
+        )
+
+        ExportPreviewResult(
+            text = sb.toString(),
+            isTruncated = truncated,
+            accountsCount = accountsList.size,
+            transactionsCount = transactions.size,
+            splitsCount = allSplits.size
+        )
+    }
+
+    suspend fun generateExport(format: ExportFormat): String = withContext(Dispatchers.IO) {
+        generateExportPreview(format, maxChars = 250_000).text
+    }
+
+    /**
+     * Writes formatted ledger data incrementally to [writer].
+     * Returns true if output was truncated at [maxChars].
+     */
+    private fun writeExportToWriter(
+        format: ExportFormat,
+        writer: Writer,
+        accountsList: List<AccountEntity>,
+        accountsById: Map<String, AccountEntity>,
+        transactions: List<TransactionEntity>,
+        splitsByTxn: Map<String, List<SplitEntity>>,
+        maxChars: Int,
+        currentLength: (() -> Int)? = null,
+        onItemProgress: ((Int) -> Unit)? = null
+    ): Boolean {
         val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        var writtenItems = 0
+        var lastEmitMs = 0L
+
+        fun tickProgress() {
+            writtenItems++
+            if (onItemProgress != null && (writtenItems % 100 == 0)) {
+                val now = System.currentTimeMillis()
+                if (now - lastEmitMs >= 80L) {
+                    lastEmitMs = now
+                    onItemProgress(writtenItems)
+                }
+            }
+        }
+
+        fun hitLimit(): Boolean = currentLength != null && currentLength() >= maxChars
 
         when (format) {
             ExportFormat.QIF -> {
-                val sb = StringBuilder()
-                sb.append("!Type:Bank\n")
+                writer.write("!Type:Bank\n")
                 for (txn in transactions) {
-                    sb.append("D").append(dateFormat.format(Date(txn.timestamp))).append("\n")
-                    sb.append("P").append(txn.title).append("\n")
-                    if (txn.note.isNotBlank()) sb.append("M").append(txn.note).append("\n")
-                    if (txn.transactionNumber.isNotBlank()) sb.append("N").append(txn.transactionNumber).append("\n")
-
-                    val txnSplits = splits[txn.id] ?: emptyList()
+                    if (hitLimit()) return true
+                    writer.write("D")
+                    writer.write(dateFormat.format(Date(txn.timestamp)))
+                    writer.write("\nP")
+                    writer.write(txn.title)
+                    writer.write("\n")
+                    if (txn.note.isNotBlank()) {
+                        writer.write("M")
+                        writer.write(txn.note)
+                        writer.write("\n")
+                    }
+                    if (txn.transactionNumber.isNotBlank()) {
+                        writer.write("N")
+                        writer.write(txn.transactionNumber)
+                        writer.write("\n")
+                    }
+                    val txnSplits = splitsByTxn[txn.id] ?: emptyList()
                     val totalDebit = txnSplits.filter { it.type == SplitType.DEBIT }.sumOf { it.amountCents }
-                    sb.append("T").append(String.format(Locale.US, "%.2f", totalDebit / 100.0)).append("\n")
+                    writer.write("T")
+                    writer.write(formatCentsDecimal(totalDebit))
+                    writer.write("\n")
 
                     for (split in txnSplits) {
-                        val acc = accounts[split.accountId]
-                        sb.append("S").append(acc?.name ?: "Unknown").append(" [").append(split.currencyCode).append("]\n")
-                        sb.append("E").append(split.memo.ifBlank { "Split entry" }).append("\n")
-                        val sign = if (split.type == SplitType.CREDIT) "-" else ""
-                        sb.append("$").append(sign).append(String.format(Locale.US, "%.2f", split.amountCents / 100.0)).append("\n")
+                        val acc = accountsById[split.accountId]
+                        writer.write("S")
+                        writer.write(acc?.name ?: "Unknown")
+                        writer.write(" [")
+                        writer.write(split.currencyCode)
+                        writer.write("]\nE")
+                        writer.write(split.memo.ifBlank { "Split entry" })
+                        writer.write("\n$")
+                        if (split.type == SplitType.CREDIT) writer.write("-")
+                        writer.write(formatCentsDecimal(split.amountCents))
+                        writer.write("\n")
                     }
-                    sb.append("^\n")
+                    writer.write("^\n")
+                    tickProgress()
                 }
-                sb.toString()
+                return false
             }
+
             ExportFormat.CSV -> {
-                val sb = StringBuilder()
-                sb.append("Date,Transaction ID,Number,Description,Account,Split Type,Currency,Amount,Memo,Reconciled\n")
+                writer.write("Date,Transaction ID,Number,Description,Account,Split Type,Currency,Amount,Memo,Reconciled\n")
                 for (txn in transactions) {
+                    if (hitLimit()) return true
                     val dateStr = dateFormat.format(Date(txn.timestamp))
-                    val txnSplits = splits[txn.id] ?: emptyList()
+                    val safeTitle = txn.title.replace("\"", "\"\"")
+                    val txnSplits = splitsByTxn[txn.id] ?: emptyList()
                     for (split in txnSplits) {
-                        val accName = accounts[split.accountId]?.name ?: "Unknown"
-                        val amountStr = String.format(Locale.US, "%.2f", split.amountCents / 100.0)
-                        sb.append("\"$dateStr\",")
-                            .append("\"${txn.id}\",")
-                            .append("\"${txn.transactionNumber}\",")
-                            .append("\"${txn.title.replace("\"", "\"\"")}\",")
-                            .append("\"$accName\",")
-                            .append("\"${split.type.name}\",")
-                            .append("\"${split.currencyCode}\",")
-                            .append("\"$amountStr\",")
-                            .append("\"${split.memo.replace("\"", "\"\"")}\",")
-                            .append("\"${split.reconciledState}\"\n")
+                        val accName = (accountsById[split.accountId]?.name ?: "Unknown").replace("\"", "\"\"")
+                        val amountStr = formatCentsDecimal(split.amountCents)
+                        writer.write("\"")
+                        writer.write(dateStr)
+                        writer.write("\",\"")
+                        writer.write(txn.id)
+                        writer.write("\",\"")
+                        writer.write(txn.transactionNumber)
+                        writer.write("\",\"")
+                        writer.write(safeTitle)
+                        writer.write("\",\"")
+                        writer.write(accName)
+                        writer.write("\",\"")
+                        writer.write(split.type.name)
+                        writer.write("\",\"")
+                        writer.write(split.currencyCode)
+                        writer.write("\",\"")
+                        writer.write(amountStr)
+                        writer.write("\",\"")
+                        writer.write(split.memo.replace("\"", "\"\""))
+                        writer.write("\",\"")
+                        writer.write(split.reconciledState)
+                        writer.write("\"\n")
                     }
+                    tickProgress()
                 }
-                sb.toString()
+                return false
             }
-            ExportFormat.GNUCASH_XML -> {
-                val sb = StringBuilder()
-                sb.append("<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n")
-                sb.append("<gnc-v2 xmlns:gnc=\"http://www.gnucash.org/XML/gnc\" xmlns:act=\"http://www.gnucash.org/XML/act\" xmlns:trn=\"http://www.gnucash.org/XML/trn\" xmlns:split=\"http://www.gnucash.org/XML/split\" xmlns:cmdty=\"http://www.gnucash.org/XML/cmdty\">\n")
-                sb.append("  <gnc:book version=\"2.0.0\">\n")
-                sb.append("    <gnc:count-data cd:type=\"account\">${accounts.size}</gnc:count-data>\n")
-                sb.append("    <gnc:count-data cd:type=\"transaction\">${transactions.size}</gnc:count-data>\n")
 
-                for (acc in accounts.values) {
-                    sb.append("    <gnc:account version=\"2.0.0\">\n")
-                    sb.append("      <act:name>${xmlEscape(acc.name)}</act:name>\n")
-                    sb.append("      <act:id type=\"guid\">${xmlEscape(acc.id)}</act:id>\n")
-                    sb.append("      <act:type>${acc.type.name}</act:type>\n")
-                    sb.append("      <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>${xmlEscape(acc.currency)}</cmdty:id></act:commodity>\n")
+            ExportFormat.GNUCASH_XML, ExportFormat.GNUCASH_GZIP -> {
+                writer.write("<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n")
+                writer.write(
+                    "<gnc-v2 xmlns:gnc=\"http://www.gnucash.org/XML/gnc\" " +
+                        "xmlns:act=\"http://www.gnucash.org/XML/act\" " +
+                        "xmlns:trn=\"http://www.gnucash.org/XML/trn\" " +
+                        "xmlns:split=\"http://www.gnucash.org/XML/split\" " +
+                        "xmlns:cmdty=\"http://www.gnucash.org/XML/cmdty\" " +
+                        "xmlns:cd=\"http://www.gnucash.org/XML/cd\" " +
+                        "xmlns:ts=\"http://www.gnucash.org/XML/ts\" " +
+                        "xmlns:slot=\"http://www.gnucash.org/XML/slot\">\n"
+                )
+                writer.write("  <gnc:book version=\"2.0.0\">\n")
+                writer.write("    <gnc:count-data cd:type=\"account\">${accountsList.size}</gnc:count-data>\n")
+                writer.write("    <gnc:count-data cd:type=\"transaction\">${transactions.size}</gnc:count-data>\n")
+
+                for (acc in accountsList) {
+                    if (hitLimit()) return true
+                    writer.write("    <gnc:account version=\"2.0.0\">\n")
+                    writer.write("      <act:name>${xmlEscape(acc.name)}</act:name>\n")
+                    writer.write("      <act:id type=\"guid\">${xmlEscape(acc.id)}</act:id>\n")
+                    writer.write("      <act:type>${acc.type.name}</act:type>\n")
+                    writer.write("      <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>${xmlEscape(acc.currency)}</cmdty:id></act:commodity>\n")
                     if (acc.description.isNotBlank()) {
-                        sb.append("      <act:description>${xmlEscape(acc.description)}</act:description>\n")
+                        writer.write("      <act:description>${xmlEscape(acc.description)}</act:description>\n")
                     }
                     if (acc.parentId != null) {
-                        sb.append("      <act:parent type=\"guid\">${xmlEscape(acc.parentId)}</act:parent>\n")
+                        writer.write("      <act:parent type=\"guid\">${xmlEscape(acc.parentId)}</act:parent>\n")
                     }
                     if (acc.isPlaceholder) {
-                        sb.append("      <act:slots><slot><slot:key>placeholder</slot:key><slot:value type=\"string\">true</slot:value></slot></act:slots>\n")
+                        writer.write("      <act:slots><slot><slot:key>placeholder</slot:key><slot:value type=\"string\">true</slot:value></slot></act:slots>\n")
                     }
-                    sb.append("    </gnc:account>\n")
+                    writer.write("    </gnc:account>\n")
+                    tickProgress()
                 }
 
                 for (txn in transactions) {
-                    sb.append("    <gnc:transaction version=\"2.0.0\">\n")
-                    sb.append("      <trn:id type=\"guid\">${xmlEscape(txn.id)}</trn:id>\n")
-                    sb.append("      <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>${xmlEscape(txn.currencyCode)}</cmdty:id></trn:currency>\n")
-                    sb.append("      <trn:date-posted><ts:date>${dateFormat.format(Date(txn.timestamp))} 00:00:00</ts:date></trn:date-posted>\n")
-                    sb.append("      <trn:description>${xmlEscape(txn.title)}</trn:description>\n")
-                    sb.append("      <trn:splits>\n")
-                    val txnSplits = splits[txn.id] ?: emptyList()
+                    if (hitLimit()) return true
+                    writer.write("    <gnc:transaction version=\"2.0.0\">\n")
+                    writer.write("      <trn:id type=\"guid\">${xmlEscape(txn.id)}</trn:id>\n")
+                    writer.write("      <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>${xmlEscape(txn.currencyCode)}</cmdty:id></trn:currency>\n")
+                    writer.write("      <trn:date-posted><ts:date>${dateFormat.format(Date(txn.timestamp))} 00:00:00 +0000</ts:date></trn:date-posted>\n")
+                    if (txn.transactionNumber.isNotBlank()) {
+                        writer.write("      <trn:num>${xmlEscape(txn.transactionNumber)}</trn:num>\n")
+                    }
+                    writer.write("      <trn:description>${xmlEscape(txn.title)}</trn:description>\n")
+                    writer.write("      <trn:splits>\n")
+                    val txnSplits = splitsByTxn[txn.id] ?: emptyList()
                     for (split in txnSplits) {
                         val sign = if (split.type == SplitType.CREDIT) "-" else ""
-                        sb.append("        <trn:split>\n")
-                        sb.append("          <split:id type=\"guid\">${xmlEscape(split.id)}</split:id>\n")
-                        sb.append("          <split:reconciled-state>${xmlEscape(split.reconciledState)}</split:reconciled-state>\n")
-                        sb.append("          <split:value>$sign${split.amountCents}/100</split:value>\n")
-                        sb.append("          <split:quantity>$sign${split.amountCents}/100</split:quantity>\n")
-                        sb.append("          <split:account type=\"guid\">${xmlEscape(split.accountId)}</split:account>\n")
-                        if (split.memo.isNotBlank()) sb.append("          <split:memo>${xmlEscape(split.memo)}</split:memo>\n")
-                        sb.append("        </trn:split>\n")
+                        writer.write("        <trn:split>\n")
+                        writer.write("          <split:id type=\"guid\">${xmlEscape(split.id)}</split:id>\n")
+                        writer.write("          <split:reconciled-state>${xmlEscape(split.reconciledState)}</split:reconciled-state>\n")
+                        writer.write("          <split:value>$sign${split.amountCents}/100</split:value>\n")
+                        writer.write("          <split:quantity>$sign${split.amountCents}/100</split:quantity>\n")
+                        writer.write("          <split:account type=\"guid\">${xmlEscape(split.accountId)}</split:account>\n")
+                        if (split.memo.isNotBlank()) {
+                            writer.write("          <split:memo>${xmlEscape(split.memo)}</split:memo>\n")
+                        }
+                        writer.write("        </trn:split>\n")
                     }
-                    sb.append("      </trn:splits>\n")
-                    sb.append("    </gnc:transaction>\n")
+                    writer.write("      </trn:splits>\n")
+                    writer.write("    </gnc:transaction>\n")
+                    tickProgress()
                 }
 
-                sb.append("  </gnc:book>\n")
-                sb.append("</gnc-v2>\n")
-                sb.toString()
+                writer.write("  </gnc:book>\n")
+                writer.write("</gnc-v2>\n")
+                return false
             }
         }
     }
 
-    private fun xmlEscape(text: String): String = text
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-        .replace("'", "&apos;")
+    /** Fast zero-Formatter decimal conversion from cents (e.g., 12345 -> "123.45"). */
+    private fun formatCentsDecimal(cents: Long): String {
+        val absVal = kotlin.math.abs(cents)
+        val whole = absVal / 100L
+        val frac = absVal % 100L
+        val prefix = if (cents < 0) "-" else ""
+        return if (frac < 10) "$prefix$whole.0$frac" else "$prefix$whole.$frac"
+    }
+
+    private fun xmlEscape(text: String): String {
+        var needsEscape = false
+        for (ch in text) {
+            if (ch == '&' || ch == '<' || ch == '>' || ch == '"' || ch == '\'') {
+                needsEscape = true
+                break
+            }
+        }
+        if (!needsEscape) return text
+        val sb = StringBuilder(text.length + 16)
+        for (ch in text) {
+            when (ch) {
+                '&' -> sb.append("&amp;")
+                '<' -> sb.append("&lt;")
+                '>' -> sb.append("&gt;")
+                '"' -> sb.append("&quot;")
+                '\'' -> sb.append("&apos;")
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
 
     private fun PendingAiProposal.toEntity() = PendingAiProposalEntity(
         id = id,

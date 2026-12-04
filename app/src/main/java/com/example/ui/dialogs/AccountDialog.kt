@@ -17,15 +17,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,7 +55,7 @@ import com.example.model.SupportedCurrencies
 import com.example.ui.i18n.LocalAppStrings
 import java.util.UUID
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AccountDialog(
     flatAccounts: List<Account>,
@@ -188,46 +187,114 @@ fun AccountDialog(
                         }
                     }
 
-                    // Parent Account Dropdown
+                    // Parent Account Virtualized Searchable Picker
                     item {
-                        var parentDropdownExpanded by remember { mutableStateOf(false) }
-                        val currentParent = potentialParents.firstOrNull { it.id == parentId }
+                        var showParentPicker by remember { mutableStateOf(false) }
+                        val currentParent = remember(potentialParents, parentId) {
+                            potentialParents.firstOrNull { it.id == parentId }
+                        }
 
-                        ExposedDropdownMenuBox(
-                            expanded = parentDropdownExpanded,
-                            onExpandedChange = { parentDropdownExpanded = !parentDropdownExpanded },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
                             OutlinedTextField(
                                 value = currentParent?.name ?: strings.topLevelNoParent,
                                 onValueChange = {},
                                 readOnly = true,
                                 label = { Text(strings.parentAccountLabel) },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = parentDropdownExpanded) },
-                                modifier = Modifier
-                                    .menuAnchor()
-                                    .fillMaxWidth()
+                                trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null) },
+                                modifier = Modifier.fillMaxWidth()
                             )
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .clickable { showParentPicker = true }
+                            )
+                        }
 
-                            ExposedDropdownMenu(
-                                expanded = parentDropdownExpanded,
-                                onDismissRequest = { parentDropdownExpanded = false }
+                        if (showParentPicker) {
+                            var parentQuery by remember { mutableStateOf("") }
+                            val filteredParents = remember(potentialParents, parentQuery) {
+                                if (parentQuery.isBlank()) potentialParents
+                                else potentialParents.filter {
+                                    it.name.contains(parentQuery, ignoreCase = true) ||
+                                        it.currency.contains(parentQuery, ignoreCase = true)
+                                }
+                            }
+                            Dialog(
+                                onDismissRequest = { showParentPicker = false },
+                                properties = DialogProperties(usePlatformDefaultWidth = false)
                             ) {
-                                DropdownMenuItem(
-                                    text = { Text(strings.topLevelNoParent) },
-                                    onClick = {
-                                        parentId = null
-                                        parentDropdownExpanded = false
-                                    }
-                                )
-                                potentialParents.forEach { parentAcc ->
-                                    DropdownMenuItem(
-                                        text = { Text("${parentAcc.name} (${parentAcc.currency})") },
-                                        onClick = {
-                                            parentId = parentAcc.id
-                                            parentDropdownExpanded = false
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.9f)
+                                        .heightIn(max = 520.dp)
+                                        .clip(RoundedCornerShape(20.dp)),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    tonalElevation = 6.dp
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(strings.parentAccountLabel, fontWeight = FontWeight.Bold)
+                                            IconButton(onClick = { showParentPicker = false }, modifier = Modifier.size(32.dp)) {
+                                                Icon(Icons.Default.Close, contentDescription = strings.close)
+                                            }
                                         }
-                                    )
+                                        OutlinedTextField(
+                                            value = parentQuery,
+                                            onValueChange = { parentQuery = it },
+                                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                            placeholder = { Text(strings.searchAccountsPlaceholder) },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        LazyColumn(
+                                            modifier = Modifier.weight(1f, fill = false),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            item {
+                                                Surface(
+                                                    onClick = {
+                                                        parentId = null
+                                                        showParentPicker = false
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = if (parentId == null) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                                    else Color.Transparent,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text(
+                                                        text = strings.topLevelNoParent,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.padding(12.dp)
+                                                    )
+                                                }
+                                            }
+                                            items(filteredParents, key = { it.id }) { parentAcc ->
+                                                Surface(
+                                                    onClick = {
+                                                        parentId = parentAcc.id
+                                                        showParentPicker = false
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = if (parentId == parentAcc.id) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                                    else Color.Transparent,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text(
+                                                        text = "${parentAcc.name} (${parentAcc.currency})",
+                                                        modifier = Modifier.padding(12.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -98,20 +98,45 @@ fun AccountsScreen(
     var showNewAccountDialog by remember { mutableStateOf(false) }
     var accountToEdit by remember { mutableStateOf<Account?>(null) }
     val expandedMap = remember { mutableStateMapOf<String, Boolean>() }
+    val isLargeTree = flatAccounts.size > 35
+    val defaultExpandDepth = if (isLargeTree) 0 else 2
 
-    val filteredRoots = remember(accountsTree, searchQuery) {
-        if (searchQuery.isBlank()) {
-            accountsTree
-        } else {
-            fun matchesOrHasMatch(acc: Account): Boolean {
-                val selfMatches = acc.name.contains(searchQuery, ignoreCase = true) ||
-                    acc.description.contains(searchQuery, ignoreCase = true) ||
-                    acc.currency.contains(searchQuery, ignoreCase = true)
-                val childrenMatch = acc.subAccounts.any { matchesOrHasMatch(it) }
-                return selfMatches || childrenMatch
+    val visibleRows = remember(accountsTree, searchQuery, expandedMap.toMap(), defaultExpandDepth) {
+        val out = mutableListOf<VisibleAccountRow>()
+        val isSearching = searchQuery.isNotBlank()
+
+        fun filterTree(acc: Account): Account? {
+            if (!isSearching) return acc
+            val selfMatches = acc.name.contains(searchQuery, ignoreCase = true) ||
+                acc.description.contains(searchQuery, ignoreCase = true) ||
+                acc.currency.contains(searchQuery, ignoreCase = true)
+            val matchingChildren = acc.subAccounts.mapNotNull { filterTree(it) }
+            return if (selfMatches || matchingChildren.isNotEmpty()) {
+                acc.copy(subAccounts = if (selfMatches) acc.subAccounts else matchingChildren)
+            } else {
+                null
             }
-            accountsTree.filter { matchesOrHasMatch(it) }
         }
+
+        fun flatten(acc: Account, depth: Int) {
+            val hasChildren = acc.subAccounts.isNotEmpty()
+            val isExpanded = if (isSearching) true else (expandedMap[acc.id] ?: (depth < defaultExpandDepth))
+            out.add(
+                VisibleAccountRow(
+                    account = acc,
+                    depth = depth,
+                    hasChildren = hasChildren,
+                    childCount = acc.subAccounts.size,
+                    isExpanded = isExpanded
+                )
+            )
+            if (hasChildren && isExpanded) {
+                acc.subAccounts.forEach { child -> flatten(child, depth + 1) }
+            }
+        }
+
+        accountsTree.mapNotNull { filterTree(it) }.forEach { root -> flatten(root, 0) }
+        out
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -335,12 +360,11 @@ fun AccountsScreen(
                 }
             }
 
-            items(filteredRoots, key = { it.id }) { rootAcc ->
-                AccountTreeItem(
-                    account = rootAcc,
-                    depth = 0,
-                    expandedMap = expandedMap,
+            items(visibleRows, key = { it.account.id }) { row ->
+                AccountRowItem(
+                    row = row,
                     baseCurrency = baseCurrency,
+                    onToggleExpand = { expandedMap[row.account.id] = !row.isExpanded },
                     onOpenRegister = onOpenAccountRegister,
                     onEditAccount = { accountToEdit = it }
                 )
@@ -379,163 +403,172 @@ fun AccountsScreen(
     }
 }
 
+private data class VisibleAccountRow(
+    val account: Account,
+    val depth: Int,
+    val hasChildren: Boolean,
+    val childCount: Int,
+    val isExpanded: Boolean
+)
+
 @Composable
-fun AccountTreeItem(
-    account: Account,
-    depth: Int,
-    expandedMap: MutableMap<String, Boolean>,
+private fun AccountRowItem(
+    row: VisibleAccountRow,
     baseCurrency: String,
+    onToggleExpand: () -> Unit,
     onOpenRegister: (String) -> Unit,
     onEditAccount: (Account) -> Unit
 ) {
     val strings = LocalAppStrings.current
-    val isExpanded = expandedMap[account.id] ?: (depth < 2)
-    val hasChildren = account.subAccounts.isNotEmpty()
+    val account = row.account
+    val depth = row.depth
+    val hasChildren = row.hasChildren
+    val isExpanded = row.isExpanded
     val typeColor = CurrencyUtils.getAccountTypeColor(account.type)
+    val indentDp = (depth.coerceAtMost(5) * 14).dp
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = (depth * 10).dp)
+            .padding(start = indentDp)
             .testTag("account_item_${account.id}"),
         shape = RoundedCornerShape(if (depth == 0) 20.dp else 15.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (depth == 0) MaterialTheme.colorScheme.surface
-            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
         ),
-        border = if (depth == 0) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
+        border = BorderStroke(
+            width = if (depth == 0) 1.dp else 0.6.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (depth == 0) 1f else 0.7f)
+        )
     ) {
-        Column {
-            Row(
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    if (account.isPlaceholder && hasChildren) {
+                        onToggleExpand()
+                    } else {
+                        onOpenRegister(account.id)
+                    }
+                }
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        if (account.isPlaceholder && hasChildren) {
-                            expandedMap[account.id] = !isExpanded
-                        } else {
-                            onOpenRegister(account.id)
-                        }
-                    }
-                    .padding(horizontal = 14.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(typeColor.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(typeColor.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = getAccountIcon(account.type, account.isPlaceholder),
-                        contentDescription = null,
-                        tint = typeColor,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
+                Icon(
+                    imageVector = getAccountIcon(account.type, account.isPlaceholder),
+                    contentDescription = null,
+                    tint = typeColor,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
 
-                Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = account.name,
-                            style = MaterialTheme.typography.bodyLarge.copy(
-                                fontWeight = if (account.isPlaceholder || depth == 0) FontWeight.Bold else FontWeight.SemiBold
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (!account.isPlaceholder && !account.currency.equals(baseCurrency, ignoreCase = true)) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = GoldenCoin.copy(alpha = 0.2f)
-                            ) {
-                                Text(
-                                    text = account.currency,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    if (account.description.isNotBlank()) {
-                        Text(
-                            text = account.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Column(horizontalAlignment = Alignment.End) {
-                    val displayCents = if (account.isPlaceholder) account.totalBalanceBaseCents else account.totalBalanceCents
-                    val displayCurrency = if (account.isPlaceholder) baseCurrency else account.currency
-
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = CurrencyUtils.formatCents(displayCents, displayCurrency, strings.language.locale),
-                        fontFamily = SpaceGroteskFontFamily,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = when (account.type) {
-                            AccountType.ASSET -> if (displayCents >= 0) IncomeGreen else ExpenseRed
-                            AccountType.LIABILITY -> if (displayCents > 0) ExpenseRed else IncomeGreen
-                            AccountType.EXPENSE -> ExpenseRed
-                            AccountType.INCOME -> IncomeGreen
-                            AccountType.EQUITY -> MaterialTheme.colorScheme.onSurface
-                        }
+                        text = account.name,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = if (account.isPlaceholder || depth == 0) FontWeight.Bold else FontWeight.SemiBold
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
-
+                    if (hasChildren) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                        ) {
+                            Text(
+                                text = "${row.childCount}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
                     if (!account.isPlaceholder && !account.currency.equals(baseCurrency, ignoreCase = true)) {
-                        Text(
-                            text = "≈ ${CurrencyUtils.formatCents(account.totalBalanceBaseCents, baseCurrency, strings.language.locale)}",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = GoldenCoin.copy(alpha = 0.2f)
+                        ) {
+                            Text(
+                                text = account.currency,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
 
-                if (hasChildren) {
-                    IconButton(
-                        onClick = { expandedMap[account.id] = !isExpanded },
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                if (account.description.isNotBlank()) {
+                    Text(
+                        text = account.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
-            AnimatedVisibility(visible = isExpanded && hasChildren) {
-                Column(
-                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    account.subAccounts.forEach { subAcc ->
-                        AccountTreeItem(
-                            account = subAcc,
-                            depth = depth + 1,
-                            expandedMap = expandedMap,
-                            baseCurrency = baseCurrency,
-                            onOpenRegister = onOpenRegister,
-                            onEditAccount = onEditAccount
-                        )
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Column(horizontalAlignment = Alignment.End) {
+                val displayCents = if (account.isPlaceholder) account.totalBalanceBaseCents else account.totalBalanceCents
+                val displayCurrency = if (account.isPlaceholder) baseCurrency else account.currency
+
+                Text(
+                    text = CurrencyUtils.formatCents(displayCents, displayCurrency, strings.language.locale),
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = when (account.type) {
+                        AccountType.ASSET -> if (displayCents >= 0) IncomeGreen else ExpenseRed
+                        AccountType.LIABILITY -> if (displayCents > 0) ExpenseRed else IncomeGreen
+                        AccountType.EXPENSE -> ExpenseRed
+                        AccountType.INCOME -> IncomeGreen
+                        AccountType.EQUITY -> MaterialTheme.colorScheme.onSurface
                     }
+                )
+
+                if (!account.isPlaceholder && !account.currency.equals(baseCurrency, ignoreCase = true)) {
+                    Text(
+                        text = "≈ ${CurrencyUtils.formatCents(account.totalBalanceBaseCents, baseCurrency, strings.language.locale)}",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (hasChildren) {
+                IconButton(
+                    onClick = onToggleExpand,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

@@ -14,8 +14,12 @@ import android.provider.OpenableColumns
 import com.example.data.importexport.GnuCashImportSummary
 import com.example.data.importexport.GnuCashImporter
 import com.example.data.importexport.ImportMode
+import com.example.data.importexport.ImportPhase
 import com.example.data.local.AppDatabase
 import com.example.data.repository.ExportFormat
+import com.example.data.repository.ExportPhase
+import com.example.data.repository.ExportPreviewResult
+import com.example.data.repository.GnuCashExportSummary
 import com.example.data.repository.GnuCashRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -58,7 +62,10 @@ enum class AppScreen {
 enum class ReportPeriod {
     THIS_MONTH,
     LAST_MONTH,
+    LAST_3_MONTHS,
+    LAST_6_MONTHS,
     THIS_YEAR,
+    LAST_12_MONTHS,
     ALL_TIME
 }
 
@@ -77,14 +84,36 @@ data class MonthlyBar(
 
 sealed class LedgerImportState {
     data object Idle : LedgerImportState()
-    data object Importing : LedgerImportState()
+    data class Importing(
+        val phase: ImportPhase = ImportPhase.READING,
+        val progress: Float = 0.02f,
+        val accountsCount: Int = 0,
+        val transactionsCount: Int = 0,
+        val splitsCount: Int = 0,
+        val elapsedMs: Long = 0L
+    ) : LedgerImportState()
     data class Success(val summary: GnuCashImportSummary) : LedgerImportState()
     data class Error(val message: String) : LedgerImportState()
 }
 
+sealed class LedgerExportState {
+    data object Idle : LedgerExportState()
+    data class Exporting(
+        val format: ExportFormat,
+        val phase: ExportPhase = ExportPhase.LOADING,
+        val progress: Float = 0.05f,
+        val itemsWritten: Int = 0,
+        val totalItems: Int = 0,
+        val elapsedMs: Long = 0L
+    ) : LedgerExportState()
+    data class Success(val summary: GnuCashExportSummary) : LedgerExportState()
+    data class Error(val message: String) : LedgerExportState()
+}
+
 class GnuCashViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repository = GnuCashRepository(AppDatabase.getInstance(application).gnuCashDao())
+    private val database = AppDatabase.getInstance(application)
+    private val repository = GnuCashRepository(database.gnuCashDao(), database)
     private val localLlmEngine = LocalLlmEngine(application)
     private val sharedPrefs = application.getSharedPreferences("gnucash_prefs", Context.MODE_PRIVATE)
 
@@ -93,6 +122,9 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     private val _ledgerImportState = MutableStateFlow<LedgerImportState>(LedgerImportState.Idle)
     val ledgerImportState: StateFlow<LedgerImportState> = _ledgerImportState.asStateFlow()
+
+    private val _ledgerExportState = MutableStateFlow<LedgerExportState>(LedgerExportState.Idle)
+    val ledgerExportState: StateFlow<LedgerExportState> = _ledgerExportState.asStateFlow()
 
     // Language (Main = Turkish / Türkiye)
     private val _language = MutableStateFlow(
@@ -474,22 +506,60 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     // --- GnuCash Ledger File Import (.gnucash / .xml / .qif / .csv) ---
     fun importLedgerFromUri(uri: Uri, mode: ImportMode) {
         viewModelScope.launch {
-            _ledgerImportState.value = LedgerImportState.Importing
+            val startedAt = System.currentTimeMillis()
+            _ledgerImportState.value = LedgerImportState.Importing(
+                phase = ImportPhase.READING,
+                progress = 0.02f,
+                elapsedMs = 0L
+            )
             try {
                 val app = getApplication<Application>()
-                val fileName = queryFileName(app, uri)
+                val (fileName, fileSize) = queryFileMetadata(app, uri)
+                AppDebugLog.i("Import", "Starting import: file=${fileName ?: uri.lastPathSegment}, bytes=$fileSize, mode=$mode")
+
                 val parsedBook = withContext(Dispatchers.IO) {
                     app.contentResolver.openInputStream(uri)?.use { stream ->
                         GnuCashImporter.parseStream(
                             inputStream = stream,
                             fileName = fileName,
-                            defaultCurrency = _baseCurrency.value
+                            defaultCurrency = _baseCurrency.value,
+                            totalBytesHint = fileSize,
+                            onProgress = { update ->
+                                _ledgerImportState.value = LedgerImportState.Importing(
+                                    phase = update.phase,
+                                    progress = update.progress,
+                                    accountsCount = update.accountsCount,
+                                    transactionsCount = update.transactionsCount,
+                                    splitsCount = update.splitsCount,
+                                    elapsedMs = System.currentTimeMillis() - startedAt
+                                )
+                            }
                         )
                     } ?: throw IllegalStateException("Cannot open selected file.")
                 }
-                val summary = repository.importParsedBook(parsedBook, mode)
+
+                val summary = repository.importParsedBook(
+                    book = parsedBook,
+                    mode = mode,
+                    startedAtMs = startedAt,
+                    onProgress = { update ->
+                        _ledgerImportState.value = LedgerImportState.Importing(
+                            phase = update.phase,
+                            progress = update.progress,
+                            accountsCount = update.accountsCount,
+                            transactionsCount = update.transactionsCount,
+                            splitsCount = update.splitsCount,
+                            elapsedMs = System.currentTimeMillis() - startedAt
+                        )
+                    }
+                )
+                AppDebugLog.i(
+                    "Import",
+                    "Import done in ${summary.durationMs}ms: ${summary.accountsImported} acc, ${summary.transactionsImported} txn, ${summary.splitsImported} splits"
+                )
                 _ledgerImportState.value = LedgerImportState.Success(summary)
             } catch (e: Exception) {
+                AppDebugLog.e("Import", "Import failed: ${e.message}", e)
                 _ledgerImportState.value = LedgerImportState.Error(
                     e.localizedMessage ?: "Failed to import GnuCash file."
                 )
@@ -501,15 +571,71 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         _ledgerImportState.value = LedgerImportState.Idle
     }
 
-    private fun queryFileName(context: Context, uri: Uri): String? {
-        var name: String? = null
-        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) name = cursor.getString(idx)
+    // --- Streaming File Export (.gnucash / .xml / .qif / .csv) ---
+    fun exportLedgerToUri(uri: Uri, format: ExportFormat) {
+        viewModelScope.launch {
+            val startedAt = System.currentTimeMillis()
+            _ledgerExportState.value = LedgerExportState.Exporting(
+                format = format,
+                phase = ExportPhase.LOADING,
+                progress = 0.04f,
+                elapsedMs = 0L
+            )
+            try {
+                val app = getApplication<Application>()
+                AppDebugLog.i("Export", "Starting streaming export: format=$format, uri=$uri")
+                val summary = withContext(Dispatchers.IO) {
+                    app.contentResolver.openOutputStream(uri)?.use { out ->
+                        repository.exportToStream(
+                            format = format,
+                            outputStream = out,
+                            onProgress = { update ->
+                                _ledgerExportState.value = LedgerExportState.Exporting(
+                                    format = format,
+                                    phase = update.phase,
+                                    progress = update.progress,
+                                    itemsWritten = update.itemsWritten,
+                                    totalItems = update.totalItems,
+                                    elapsedMs = System.currentTimeMillis() - startedAt
+                                )
+                            }
+                        )
+                    } ?: throw IllegalStateException("Cannot open destination file for writing.")
+                }
+                AppDebugLog.i(
+                    "Export",
+                    "Export done in ${summary.durationMs}ms: ${summary.bytesWritten} bytes, ${summary.transactionsExported} txns"
+                )
+                _ledgerExportState.value = LedgerExportState.Success(summary)
+            } catch (e: Exception) {
+                AppDebugLog.e("Export", "Export failed: ${e.message}", e)
+                _ledgerExportState.value = LedgerExportState.Error(
+                    e.localizedMessage ?: "Failed to export ledger file."
+                )
             }
         }
-        return name
+    }
+
+    fun clearLedgerExportState() {
+        _ledgerExportState.value = LedgerExportState.Idle
+    }
+
+    suspend fun getExportPreview(format: ExportFormat): ExportPreviewResult {
+        return repository.generateExportPreview(format, maxChars = 16_000)
+    }
+
+    private fun queryFileMetadata(context: Context, uri: Uri): Pair<String?, Long> {
+        var name: String? = null
+        var size = -1L
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIdx >= 0) name = cursor.getString(nameIdx)
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
+            }
+        }
+        return name to size
     }
 
     fun addVoiceMemo(text: String) {
@@ -557,12 +683,14 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             val pendingMemos = repository.getPendingVoiceMemos()
             if (pendingMemos.isEmpty()) return@launch
             val accountsSnapshot = repository.getAllAccountsSnapshot()
+            val usageCounts = repository.getAccountUsageCounts()
 
             localLlmEngine.wakeProcessAndSleep(
                 memos = pendingMemos,
                 accounts = accountsSnapshot,
                 language = _language.value,
                 defaultCurrency = _baseCurrency.value,
+                accountUsageCounts = usageCounts,
                 onMemoProcessed = { memo, proposals ->
                     for (proposal in proposals) {
                         repository.savePendingProposal(proposal)
@@ -766,6 +894,22 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 cal.set(Calendar.SECOND, 59)
                 start to cal.timeInMillis
             }
+            ReportPeriod.LAST_3_MONTHS -> {
+                val end = System.currentTimeMillis()
+                cal.add(Calendar.MONTH, -3)
+                cal.set(Calendar.HOUR_OF_DAY, 0)
+                cal.set(Calendar.MINUTE, 0)
+                cal.set(Calendar.SECOND, 0)
+                cal.timeInMillis to end
+            }
+            ReportPeriod.LAST_6_MONTHS -> {
+                val end = System.currentTimeMillis()
+                cal.add(Calendar.MONTH, -6)
+                cal.set(Calendar.HOUR_OF_DAY, 0)
+                cal.set(Calendar.MINUTE, 0)
+                cal.set(Calendar.SECOND, 0)
+                cal.timeInMillis to end
+            }
             ReportPeriod.THIS_YEAR -> {
                 cal.set(Calendar.DAY_OF_YEAR, 1)
                 cal.set(Calendar.HOUR_OF_DAY, 0)
@@ -778,6 +922,14 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 cal.set(Calendar.MINUTE, 59)
                 cal.set(Calendar.SECOND, 59)
                 start to cal.timeInMillis
+            }
+            ReportPeriod.LAST_12_MONTHS -> {
+                val end = System.currentTimeMillis()
+                cal.add(Calendar.YEAR, -1)
+                cal.set(Calendar.HOUR_OF_DAY, 0)
+                cal.set(Calendar.MINUTE, 0)
+                cal.set(Calendar.SECOND, 0)
+                cal.timeInMillis to end
             }
             ReportPeriod.ALL_TIME -> 0L to Long.MAX_VALUE
         }

@@ -78,10 +78,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material3.LinearProgressIndicator
 import com.example.ai.ImportedModelInfo
 import com.example.ai.LlmBackendChoice
 import com.example.data.importexport.ImportMode
+import com.example.data.importexport.ImportPhase
 import com.example.data.repository.ExportFormat
+import com.example.data.repository.ExportPhase
+import com.example.data.repository.ExportPreviewResult
 import com.example.model.ExchangeRate
 import com.example.model.SupportedCurrencies
 import com.example.ui.dialogs.HuggingFaceModelsDialog
@@ -89,6 +97,7 @@ import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.ForestGreenPrimary
+import com.example.ui.viewmodel.LedgerExportState
 import com.example.ui.viewmodel.LedgerImportState
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -98,7 +107,7 @@ import androidx.compose.material.icons.filled.Key
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     currentLanguage: AppLanguage,
@@ -118,10 +127,13 @@ fun SettingsScreen(
     ledgerImportState: LedgerImportState,
     onImportLedgerUri: (Uri, ImportMode) -> Unit,
     onClearLedgerImportState: () -> Unit,
+    ledgerExportState: LedgerExportState = LedgerExportState.Idle,
+    onExportLedgerUri: (Uri, ExportFormat) -> Unit = { _, _ -> },
+    onClearLedgerExportState: () -> Unit = {},
     hasPin: Boolean,
     onSetPin: (String?) -> Unit,
     onResetData: () -> Unit,
-    onGenerateExport: suspend (ExportFormat) -> String,
+    onGenerateExportPreview: suspend (ExportFormat) -> ExportPreviewResult,
     debugLogCount: Int = 0,
     onBuildDebugLog: () -> String = { "" },
     onClearDebugLog: () -> Unit = {},
@@ -153,9 +165,18 @@ fun SettingsScreen(
     var showHfDialog by remember { mutableStateOf(false) }
     var showDebugLogDialog by remember { mutableStateOf(false) }
     var debugLogSnapshot by remember { mutableStateOf("") }
-    var exportFormat by remember { mutableStateOf(ExportFormat.GNUCASH_XML) }
-    var exportPreviewText by remember { mutableStateOf("") }
-    var isExportLoading by remember { mutableStateOf(false) }
+    var exportFormat by remember { mutableStateOf(ExportFormat.GNUCASH_GZIP) }
+    var exportPreview by remember { mutableStateOf<ExportPreviewResult?>(null) }
+    var isExportPreviewLoading by remember { mutableStateOf(false) }
+
+    val exportFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
+    ) { uri ->
+        if (uri != null) {
+            showExportDialog = false
+            onExportLedgerUri(uri, exportFormat)
+        }
+    }
 
     LazyColumn(
         modifier = modifier
@@ -515,11 +536,11 @@ fun SettingsScreen(
 
                         FilledTonalButton(
                             onClick = {
-                                isExportLoading = true
+                                isExportPreviewLoading = true
                                 showExportDialog = true
                                 coroutineScope.launch {
-                                    exportPreviewText = onGenerateExport(exportFormat)
-                                    isExportLoading = false
+                                    exportPreview = onGenerateExportPreview(exportFormat)
+                                    isExportPreviewLoading = false
                                 }
                             },
                             modifier = Modifier.testTag("export_button")
@@ -824,10 +845,8 @@ fun SettingsScreen(
         )
     }
 
-    // Export Dialog
+    // Export Dialog (Streaming File Save + Fast Capped Preview)
     if (showExportDialog) {
-        var selectedTabIndex by remember { mutableIntStateOf(0) }
-
         Dialog(
             onDismissRequest = { showExportDialog = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -835,68 +854,115 @@ fun SettingsScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth(0.95f)
-                    .clip(RoundedCornerShape(20.dp)),
+                    .clip(RoundedCornerShape(22.dp)),
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 6.dp
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Text(
                         text = strings.exportLedgerTitle,
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                     )
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ExportFormat.entries.forEach { fmt ->
+                            FilterChip(
+                                selected = exportFormat == fmt,
+                                onClick = {
+                                    exportFormat = fmt
+                                    isExportPreviewLoading = true
+                                    coroutineScope.launch {
+                                        exportPreview = onGenerateExportPreview(fmt)
+                                        isExportPreviewLoading = false
+                                    }
+                                },
+                                label = { Text(fmt.shortLabel, fontSize = 12.sp) },
+                                modifier = Modifier.testTag("export_format_${fmt.name.lowercase()}")
+                            )
+                        }
+                    }
 
-                    TabRow(selectedTabIndex = selectedTabIndex) {
-                        Tab(
-                            selected = selectedTabIndex == 0,
-                            onClick = {
-                                selectedTabIndex = 0
-                                exportFormat = ExportFormat.GNUCASH_XML
-                                coroutineScope.launch { exportPreviewText = onGenerateExport(ExportFormat.GNUCASH_XML) }
-                            },
-                            text = { Text("GnuCash XML") }
-                        )
-                        Tab(
-                            selected = selectedTabIndex == 1,
-                            onClick = {
-                                selectedTabIndex = 1
-                                exportFormat = ExportFormat.QIF
-                                coroutineScope.launch { exportPreviewText = onGenerateExport(ExportFormat.QIF) }
-                            },
-                            text = { Text("QIF") }
-                        )
-                        Tab(
-                            selected = selectedTabIndex == 2,
-                            onClick = {
-                                selectedTabIndex = 2
-                                exportFormat = ExportFormat.CSV
-                                coroutineScope.launch { exportPreviewText = onGenerateExport(ExportFormat.CSV) }
-                            },
-                            text = { Text("CSV") }
+                    exportPreview?.let { preview ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = ForestGreenPrimary.copy(alpha = 0.1f)
+                        ) {
+                            val statsText = if (currentLanguage == AppLanguage.TURKISH) {
+                                "${preview.accountsCount} hesap · ${preview.transactionsCount} işlem · ${preview.splitsCount} kayıt"
+                            } else {
+                                "${preview.accountsCount} accounts · ${preview.transactionsCount} txns · ${preview.splitsCount} splits"
+                            }
+                            Text(
+                                text = statsText,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ForestGreenPrimary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
+                    // Primary Direct-to-File Streaming Save Button
+                    Button(
+                        onClick = { exportFileLauncher.launch(exportFormat.defaultFileName()) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("export_save_to_file_button")
+                    ) {
+                        Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${strings.exportSaveToFileButton} (${exportFormat.shortLabel})",
+                            fontWeight = FontWeight.Bold
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    if (exportPreview?.isTruncated == true) {
+                        Text(
+                            text = strings.exportPreviewTruncatedNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
 
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(240.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                            .height(200.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
-                        LazyColumn(modifier = Modifier.padding(10.dp)) {
-                            item {
-                                Text(
-                                    text = if (isExportLoading) "..." else exportPreviewText,
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace
-                                )
+                        if (isExportPreviewLoading) {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                            }
+                        } else {
+                            LazyColumn(modifier = Modifier.padding(10.dp)) {
+                                item {
+                                    Text(
+                                        text = exportPreview?.text.orEmpty(),
+                                        fontSize = 10.sp,
+                                        lineHeight = 14.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
                             }
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(16.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -905,13 +971,16 @@ fun SettingsScreen(
                     ) {
                         TextButton(onClick = { showExportDialog = false }) { Text(strings.close) }
 
-                        Button(
+                        FilledTonalButton(
                             onClick = {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                val clip = ClipData.newPlainText("GnuCash Export", exportPreviewText)
-                                clipboard.setPrimaryClip(clip)
-                                Toast.makeText(context, "${exportFormat.name} ${strings.copiedToast}", Toast.LENGTH_SHORT).show()
-                            }
+                                val textToCopy = exportPreview?.text.orEmpty()
+                                if (textToCopy.isNotEmpty()) {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("GnuCash Export", textToCopy))
+                                    Toast.makeText(context, "${exportFormat.shortLabel} ${strings.copiedToast}", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            enabled = !isExportPreviewLoading && !exportPreview?.text.isNullOrEmpty()
                         ) {
                             Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -973,34 +1042,90 @@ fun SettingsScreen(
         )
     }
 
-    // GnuCash Import Progress / Result Dialog
-    when (ledgerImportState) {
+    // GnuCash Live Import Progress / Result Dialog
+    when (val state = ledgerImportState) {
         is LedgerImportState.Idle -> Unit
         is LedgerImportState.Importing -> {
+            val pct = (state.progress * 100f).toInt().coerceIn(0, 100)
+            val phaseLabel = when (state.phase) {
+                ImportPhase.READING -> strings.importPhaseReading
+                ImportPhase.PARSING -> strings.importPhaseParsing
+                ImportPhase.SAVING -> strings.importPhaseSaving
+            }
+            val elapsedSec = String.format(Locale.US, "%.1f", state.elapsedMs / 1000.0)
             AlertDialog(
                 onDismissRequest = {},
-                title = { Text(strings.importLedgerTitle) },
-                text = {
+                title = {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                        Text(strings.importingLedger)
+                        Text(strings.importLedgerTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = ForestGreenPrimary.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "$pct%",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = ForestGreenPrimary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(phaseLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        LinearProgressIndicator(
+                            progress = { state.progress.coerceIn(0.02f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(6.dp)),
+                            color = ForestGreenPrimary
+                        )
+                        val countsLine = if (currentLanguage == AppLanguage.TURKISH) {
+                            "${state.accountsCount} hesap · ${state.transactionsCount} işlem · ${state.splitsCount} kayıt"
+                        } else {
+                            "${state.accountsCount} accounts · ${state.transactionsCount} txns · ${state.splitsCount} splits"
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = countsLine,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "${elapsedSec}s",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 },
                 confirmButton = {}
             )
         }
         is LedgerImportState.Success -> {
-            val s = ledgerImportState.summary
+            val s = state.summary
+            val secStr = formatDuration(s.durationMs, currentLanguage)
             val summaryText = if (currentLanguage == AppLanguage.TURKISH) {
-                "Format: ${s.formatLabel}\n• Hesaplar: ${s.accountsImported}\n• İşlemler: ${s.transactionsImported}\n• Kayıtlar (Splits): ${s.splitsImported}\n• Para Birimleri: ${s.currencies.joinToString(", ")}"
+                "Format: ${s.formatLabel}\n• Hesaplar: ${s.accountsImported}\n• İşlemler: ${s.transactionsImported}\n• Kayıtlar (Splits): ${s.splitsImported}\n• Para Birimleri: ${s.currencies.joinToString(", ")}\n• ${strings.durationLabel}: $secStr"
             } else {
-                "Format: ${s.formatLabel}\n• Accounts: ${s.accountsImported}\n• Transactions: ${s.transactionsImported}\n• Splits: ${s.splitsImported}\n• Currencies: ${s.currencies.joinToString(", ")}"
+                "Format: ${s.formatLabel}\n• Accounts: ${s.accountsImported}\n• Transactions: ${s.transactionsImported}\n• Splits: ${s.splitsImported}\n• Currencies: ${s.currencies.joinToString(", ")}\n• ${strings.durationLabel}: $secStr"
             }
             AlertDialog(
                 onDismissRequest = onClearLedgerImportState,
+                icon = { Icon(Icons.Default.CheckCircle, contentDescription = null, tint = IncomeGreen) },
                 title = { Text(strings.importSuccessTitle) },
                 text = { Text(summaryText) },
                 confirmButton = {
@@ -1012,9 +1137,108 @@ fun SettingsScreen(
             AlertDialog(
                 onDismissRequest = onClearLedgerImportState,
                 title = { Text(strings.importFailedTitle, color = ExpenseRed) },
-                text = { Text(ledgerImportState.message) },
+                text = { Text(state.message) },
                 confirmButton = {
                     Button(onClick = onClearLedgerImportState) { Text(strings.close) }
+                }
+            )
+        }
+    }
+
+    // GnuCash Live Export Progress / Result Dialog
+    when (val expState = ledgerExportState) {
+        is LedgerExportState.Idle -> Unit
+        is LedgerExportState.Exporting -> {
+            val pct = (expState.progress * 100f).toInt().coerceIn(0, 100)
+            val phaseLabel = when (expState.phase) {
+                ExportPhase.LOADING -> strings.exportPhaseLoading
+                ExportPhase.WRITING -> strings.exportPhaseWriting
+                ExportPhase.FINALIZING -> strings.exportPhaseFinalizing
+            }
+            val elapsedSec = String.format(Locale.US, "%.1f", expState.elapsedMs / 1000.0)
+            AlertDialog(
+                onDismissRequest = {},
+                title = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(expState.format.shortLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = ForestGreenPrimary.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "$pct%",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = ForestGreenPrimary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(phaseLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        LinearProgressIndicator(
+                            progress = { expState.progress.coerceIn(0.02f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(6.dp)),
+                            color = ForestGreenPrimary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (expState.totalItems > 0) "${expState.itemsWritten} / ${expState.totalItems}" else "...",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "${elapsedSec}s",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                confirmButton = {}
+            )
+        }
+        is LedgerExportState.Success -> {
+            val s = expState.summary
+            val sizeStr = formatByteSize(s.bytesWritten)
+            val durStr = formatDuration(s.durationMs, currentLanguage)
+            val summaryText = if (currentLanguage == AppLanguage.TURKISH) {
+                "Format: ${s.format.shortLabel}\n• Hesaplar: ${s.accountsExported}\n• İşlemler: ${s.transactionsExported}\n• Kayıtlar: ${s.splitsExported}\n• ${strings.fileSizeLabel}: $sizeStr\n• ${strings.durationLabel}: $durStr"
+            } else {
+                "Format: ${s.format.shortLabel}\n• Accounts: ${s.accountsExported}\n• Transactions: ${s.transactionsExported}\n• Splits: ${s.splitsExported}\n• ${strings.fileSizeLabel}: $sizeStr\n• ${strings.durationLabel}: $durStr"
+            }
+            AlertDialog(
+                onDismissRequest = onClearLedgerExportState,
+                icon = { Icon(Icons.Default.CheckCircle, contentDescription = null, tint = IncomeGreen) },
+                title = { Text(strings.exportSuccessTitle) },
+                text = { Text(summaryText) },
+                confirmButton = {
+                    Button(onClick = onClearLedgerExportState) { Text(strings.close) }
+                }
+            )
+        }
+        is LedgerExportState.Error -> {
+            AlertDialog(
+                onDismissRequest = onClearLedgerExportState,
+                title = { Text(strings.exportFailedTitle, color = ExpenseRed) },
+                text = { Text(expState.message) },
+                confirmButton = {
+                    Button(onClick = onClearLedgerExportState) { Text(strings.close) }
                 }
             )
         }
@@ -1118,5 +1342,22 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+}
+
+private fun formatDuration(durationMs: Long, language: AppLanguage): String {
+    return if (durationMs < 1000L) {
+        "${durationMs} ms"
+    } else {
+        val sec = String.format(Locale.US, "%.2f", durationMs / 1000.0)
+        if (language == AppLanguage.TURKISH) "$sec sn" else "${sec}s"
+    }
+}
+
+private fun formatByteSize(bytes: Long): String {
+    return when {
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+        else -> String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
     }
 }

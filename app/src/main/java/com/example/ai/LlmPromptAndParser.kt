@@ -9,90 +9,288 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToLong
 
+data class BuiltPromptContext(
+    val prompt: String,
+    val indexToAccount: Map<Int, Account>,
+    val totalUsableAccounts: Int,
+    val selectedAccountCount: Int,
+    val estimatedPromptTokens: Int
+)
+
 object LlmPromptAndParser {
 
-    private const val MAX_ACCOUNTS_IN_PROMPT = 32
+    /**
+     * Builds a strictly token-budgeted prompt for on-device LLMs (even with 500+ imported
+     * GnuCash accounts and 32-char hex GUIDs):
+     * 1. Ranks all usable accounts against [memoText] using Turkish/English semantic keywords,
+     *    hierarchical parent paths, and historical transaction frequency ([accountUsageCounts]).
+     * 2. Selects a balanced Top-K subset sized dynamically for [maxModelTokens] (e.g., max 14
+     *    accounts for ekv1280 models).
+     * 3. Replaces verbose 32-char GnuCash GUIDs with 1-token numeric aliases (`1..K`),
+     *    cutting context length by ~7x and eliminating native KV-cache overflow crashes.
+     */
+    fun buildPromptContext(
+        memoText: String,
+        accounts: List<Account>,
+        language: AppLanguage,
+        defaultCurrency: String = SupportedCurrencies.DEFAULT_CODE,
+        maxModelTokens: Int = 1280,
+        accountUsageCounts: Map<String, Int> = emptyMap()
+    ): BuiltPromptContext {
+        val usableAccounts = accounts.filter { !it.isPlaceholder && !it.isHidden }
+            .ifEmpty { accounts.filter { !it.isPlaceholder } }
+        val accountById = accounts.associateBy { it.id }
 
+        // Dynamic context budget: reserve at least ~55% of KV window for model overhead + JSON output
+        val maxAccountsForModel = when {
+            maxModelTokens <= 1536 -> 14
+            maxModelTokens <= 2560 -> 20
+            else -> 26
+        }
+        val maxPromptChars = when {
+            maxModelTokens <= 1536 -> 1550
+            maxModelTokens <= 2560 -> 2300
+            else -> 3200
+        }
+
+        val selected = selectRelevantAccounts(
+            usableAccounts = usableAccounts,
+            accountById = accountById,
+            memoText = memoText,
+            maxAccounts = maxAccountsForModel,
+            usageCounts = accountUsageCounts
+        )
+
+        val indexToAccount = linkedMapOf<Int, Account>()
+        val chartLines = mutableListOf<String>()
+
+        val safeMemo = memoText.trim().take(240)
+        val langLine = if (language == AppLanguage.TURKISH) {
+            "Lang:TR, Default:$defaultCurrency (TL/lira=TRY, dolar=USD, euro=EUR)."
+        } else {
+            "Lang:EN, Default:$defaultCurrency."
+        }
+
+        val headerTemplate = """
+Turn the finance note into ONE raw JSON object (or JSON array if multiple). No markdown, no extra text.
+$langLine
+Use ONLY numeric account ids from list below. Expense: from=A/L, to=E. Income: from=I, to=A. Transfer: from=src, to=dst.
+Accounts (id|name|type|cur):
+""".trimIndent()
+
+        val sampleFromIdx = selected.indexOfFirst { it.type == AccountType.ASSET || it.type == AccountType.LIABILITY }
+            .let { if (it >= 0) it + 1 else 1 }
+        val sampleToIdx = selected.indexOfFirst { it.type == AccountType.EXPENSE }
+            .let { if (it >= 0) it + 1 else minOf(2, selected.size.coerceAtLeast(1)) }
+
+        val footerTemplate = """
+
+Example:
+{"title":"Market","amount":125.5,"currency":"$defaultCurrency","from":$sampleFromIdx,"to":$sampleToIdx,"note":"","reasoning":"Cash expense"}
+Note: "$safeMemo"
+JSON:
+""".trimIndent()
+
+        val reservedChars = headerTemplate.length + footerTemplate.length + 16
+        var usedAccountChars = 0
+
+        for (acc in selected) {
+            val idx = indexToAccount.size + 1
+            val shortLabel = buildShortAccountLabel(acc, accountById)
+            val typeCode = when (acc.type) {
+                AccountType.ASSET -> "A"
+                AccountType.LIABILITY -> "L"
+                AccountType.EXPENSE -> "E"
+                AccountType.INCOME -> "I"
+                AccountType.EQUITY -> "Q"
+            }
+            val line = "$idx|$shortLabel|$typeCode|${acc.currency}"
+            if (reservedChars + usedAccountChars + line.length + 1 > maxPromptChars && indexToAccount.size >= 4) {
+                break
+            }
+            indexToAccount[idx] = acc
+            chartLines.add(line)
+            usedAccountChars += line.length + 1
+        }
+
+        val prompt = buildString {
+            append(headerTemplate)
+            append('\n')
+            append(chartLines.joinToString("\n"))
+            append(footerTemplate)
+        }
+
+        // Conservative estimate (~3.2 chars/token for Turkish + symbols)
+        val estimatedTokens = (prompt.length / 3.2).toInt() + 24
+
+        return BuiltPromptContext(
+            prompt = prompt,
+            indexToAccount = indexToAccount,
+            totalUsableAccounts = usableAccounts.size,
+            selectedAccountCount = indexToAccount.size,
+            estimatedPromptTokens = estimatedTokens
+        )
+    }
+
+    /** Backwards-compatible helper used by tests & simple callers. */
     fun buildPrompt(
         memoText: String,
         accounts: List<Account>,
         language: AppLanguage,
         defaultCurrency: String = SupportedCurrencies.DEFAULT_CODE
-    ): String {
-        val usableAccounts = accounts.filter { !it.isPlaceholder }
-        val selectedAccounts = selectCompactAccounts(usableAccounts, memoText)
+    ): String = buildPromptContext(
+        memoText = memoText,
+        accounts = accounts,
+        language = language,
+        defaultCurrency = defaultCurrency
+    ).prompt
 
-        // Ultra-compact 1-line-per-account format so even ekv1280 models keep plenty of output tokens
-        val chartLines = selectedAccounts.joinToString("\n") { acc ->
-            "${acc.id}|${acc.name}|${acc.type.name}|${acc.currency}"
-        }
-
-        val sampleFrom = selectedAccounts.firstOrNull { it.type == AccountType.ASSET }?.id
-            ?: selectedAccounts.firstOrNull()?.id ?: "acc_cash"
-        val sampleTo = selectedAccounts.firstOrNull { it.type == AccountType.EXPENSE }?.id
-            ?: selectedAccounts.lastOrNull()?.id ?: "acc_expense"
-
-        val langLine = if (language == AppLanguage.TURKISH) {
-            "Language: Turkish. Default currency: $defaultCurrency (TL/lira=TRY, dolar=USD, euro=EUR)."
+    private fun buildShortAccountLabel(account: Account, accountById: Map<String, Account>): String {
+        val cleanName = account.name.replace('|', ' ').replace('\n', ' ').trim()
+        val parent = account.parentId?.let { accountById[it] }
+        val combined = if (parent != null && !parent.name.equals(cleanName, ignoreCase = true) && cleanName.length <= 16) {
+            val shortParent = parent.name.replace('|', ' ').trim().take(10)
+            "$shortParent>$cleanName"
         } else {
-            "Language: English. Default currency: $defaultCurrency."
+            cleanName
         }
-
-        return """
-Convert the spoken finance note into ONE valid JSON object (or JSON array if multiple transactions). Output ONLY raw JSON, no markdown, no explanation outside JSON.
-$langLine
-Rules:
-- Expense: fromAccountId=ASSET/LIABILITY, toAccountId=EXPENSE.
-- Income: fromAccountId=INCOME, toAccountId=ASSET.
-- Transfer: fromAccountId=source, toAccountId=destination.
-- Use ONLY an exact account id from Accounts below.
-
-Accounts (id|name|type|currency):
-$chartLines
-
-Example output:
-{"title":"Market","amount":125.5,"currency":"$defaultCurrency","fromAccountId":"$sampleFrom","toAccountId":"$sampleTo","note":"","reasoning":"Expense from cash"}
-
-Spoken note: "$memoText"
-JSON:
-""".trimIndent()
+        return combined.take(26)
     }
 
-    private fun selectCompactAccounts(usableAccounts: List<Account>, memoText: String): List<Account> {
-        if (usableAccounts.size <= MAX_ACCOUNTS_IN_PROMPT) return usableAccounts
-        val normalizedMemo = normalizeForMatch(memoText)
-        val memoTokens = normalizedMemo.split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.toSet()
+    private enum class MemoIntent { EXPENSE, INCOME, TRANSFER }
 
-        val matched = usableAccounts.filter { acc ->
-            val hay = normalizeForMatch("${acc.name} ${acc.description}")
-            memoTokens.any { token -> hay.contains(token) }
-        }
-        val ordered = LinkedHashSet<Account>(MAX_ACCOUNTS_IN_PROMPT)
-        ordered.addAll(matched.take(MAX_ACCOUNTS_IN_PROMPT))
-
-        val typePriority = listOf(
-            AccountType.ASSET,
-            AccountType.LIABILITY,
-            AccountType.EXPENSE,
-            AccountType.INCOME,
-            AccountType.EQUITY
+    private fun detectMemoIntent(normalizedMemo: String): MemoIntent {
+        val incomeHints = listOf(
+            "maas", "gelir", "prim", "temettu", "kira geliri", "odeme aldim", "geldi", "yatti", "satis",
+            "salary", "income", "bonus", "dividend", "received", "earned", "refund", "iade"
         )
-        for (type in typePriority) {
-            val quota = when (type) {
-                AccountType.ASSET -> 8
-                AccountType.LIABILITY -> 4
-                AccountType.EXPENSE -> 14
-                AccountType.INCOME -> 4
-                AccountType.EQUITY -> 2
-            }
-            usableAccounts.filter { it.type == type }.take(quota).forEach { acc ->
-                if (ordered.size < MAX_ACCOUNTS_IN_PROMPT) ordered.add(acc)
+        val transferHints = listOf(
+            "transfer", "havale", "eft", "virman", "kart odeme", "kredi karti odeme", "ekstre",
+            "dolar aldim", "euro aldim", "altin aldim", "doviz", "bozdurdum", "yatirdim", "cektim",
+            "atm", "exchange", "bought usd", "bought eur", "paid card"
+        )
+        if (transferHints.any { normalizedMemo.contains(it) }) return MemoIntent.TRANSFER
+        if (incomeHints.any { normalizedMemo.contains(it) }) return MemoIntent.INCOME
+        return MemoIntent.EXPENSE
+    }
+
+    private fun selectRelevantAccounts(
+        usableAccounts: List<Account>,
+        accountById: Map<String, Account>,
+        memoText: String,
+        maxAccounts: Int,
+        usageCounts: Map<String, Int>
+    ): List<Account> {
+        if (usableAccounts.size <= maxAccounts) return usableAccounts
+
+        val normalizedMemo = normalizeForMatch(memoText)
+        val memoTokens = normalizedMemo.split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }
+        val intent = detectMemoIntent(normalizedMemo)
+        val detectedCurr = detectCurrencyFromText(memoText)
+
+        // Expand memo tokens with domain synonyms (Turkish & English)
+        val expandedKeywords = mutableSetOf<String>()
+        expandedKeywords.addAll(memoTokens)
+        for ((triggers, targets) in DOMAIN_SYNONYMS) {
+            if (triggers.any { t -> normalizedMemo.contains(t) }) {
+                expandedKeywords.addAll(targets)
             }
         }
-        usableAccounts.forEach { acc ->
-            if (ordered.size < MAX_ACCOUNTS_IN_PROMPT) ordered.add(acc)
+
+        val scored = usableAccounts.map { acc ->
+            val parentName = acc.parentId?.let { accountById[it]?.name }.orEmpty()
+            val normName = normalizeForMatch(acc.name)
+            val normPath = normalizeForMatch("$parentName ${acc.name} ${acc.description}")
+            val accTokens = normPath.split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }
+
+            var score = 0.0
+
+            // 1. Direct exact / substring matches from user's spoken words
+            for (token in memoTokens) {
+                if (token.length >= 3) {
+                    if (normName == token) score += 45.0
+                    else if (normName.contains(token)) score += 30.0
+                    else if (normPath.contains(token)) score += 18.0
+                    else if (accTokens.any { it.startsWith(token.take(4)) && token.length >= 4 }) score += 12.0
+                }
+            }
+
+            // 2. Semantic synonym match (e.g. "ekmek" -> "gida", "market", "firin", "mutfak")
+            for (kw in expandedKeywords) {
+                if (kw.length >= 3) {
+                    if (normName.contains(kw)) score += 22.0
+                    else if (normPath.contains(kw)) score += 12.0
+                }
+            }
+
+            // 3. Currency match boost
+            if (detectedCurr.isNotBlank() && acc.currency.equals(detectedCurr, ignoreCase = true)) {
+                score += 6.0
+            }
+
+            // 4. Historical frequency boost (log-scaled so heavily used accounts bubble up)
+            val usage = usageCounts[acc.id] ?: 0
+            if (usage > 0) {
+                score += kotlin.math.ln(usage.toDouble() + 1.0) * 5.0
+            }
+
+            // 5. Intent alignment
+            when (intent) {
+                MemoIntent.EXPENSE -> {
+                    if (acc.type == AccountType.EXPENSE) score += 4.0
+                    if (acc.type == AccountType.ASSET || acc.type == AccountType.LIABILITY) score += 2.0
+                }
+                MemoIntent.INCOME -> {
+                    if (acc.type == AccountType.INCOME) score += 8.0
+                    if (acc.type == AccountType.ASSET) score += 4.0
+                }
+                MemoIntent.TRANSFER -> {
+                    if (acc.type == AccountType.ASSET || acc.type == AccountType.LIABILITY) score += 6.0
+                }
+            }
+
+            acc to score
+        }.sortedByDescending { it.second }
+
+        val chosen = LinkedHashSet<Account>(maxAccounts)
+
+        fun pickByTypes(types: Set<AccountType>, count: Int) {
+            var added = 0
+            for ((acc, _) in scored) {
+                if (added >= count || chosen.size >= maxAccounts) break
+                if (acc.type in types && chosen.add(acc)) {
+                    added++
+                }
+            }
         }
-        return ordered.toList()
+
+        // Guarantee balanced coverage of BOTH sides of the double-entry journal
+        when (intent) {
+            MemoIntent.EXPENSE -> {
+                pickByTypes(setOf(AccountType.ASSET), minOf(3, maxAccounts / 4))
+                pickByTypes(setOf(AccountType.LIABILITY), minOf(2, maxAccounts / 6).coerceAtLeast(1))
+                pickByTypes(setOf(AccountType.EXPENSE), maxAccounts - chosen.size - 1)
+                pickByTypes(setOf(AccountType.INCOME), 1)
+            }
+            MemoIntent.INCOME -> {
+                pickByTypes(setOf(AccountType.INCOME), minOf(5, maxAccounts / 3))
+                pickByTypes(setOf(AccountType.ASSET), minOf(5, maxAccounts / 3))
+                pickByTypes(setOf(AccountType.EXPENSE, AccountType.LIABILITY), maxAccounts - chosen.size)
+            }
+            MemoIntent.TRANSFER -> {
+                pickByTypes(setOf(AccountType.ASSET), maxAccounts / 2)
+                pickByTypes(setOf(AccountType.LIABILITY), minOf(4, maxAccounts / 4))
+                pickByTypes(setOf(AccountType.EXPENSE, AccountType.INCOME), maxAccounts - chosen.size)
+            }
+        }
+
+        // Fill any leftover slots with top-scored remaining accounts
+        for ((acc, _) in scored) {
+            if (chosen.size >= maxAccounts) break
+            chosen.add(acc)
+        }
+
+        return chosen.toList()
     }
 
     fun parseProposals(
@@ -100,7 +298,8 @@ JSON:
         sourceMemoId: String,
         sourceText: String,
         accounts: List<Account>,
-        defaultCurrency: String = SupportedCurrencies.DEFAULT_CODE
+        defaultCurrency: String = SupportedCurrencies.DEFAULT_CODE,
+        indexToAccount: Map<Int, Account> = emptyMap()
     ): List<PendingAiProposal> {
         val usableAccounts = accounts.filter { !it.isPlaceholder }
         if (usableAccounts.isEmpty()) return emptyList()
@@ -112,14 +311,15 @@ JSON:
 
         if (maps.isEmpty()) return emptyList()
 
-        val defaultFrom = usableAccounts.firstOrNull { it.type == AccountType.ASSET }
+        val defaultFrom = indexToAccount.values.firstOrNull { it.type == AccountType.ASSET }
+            ?: usableAccounts.firstOrNull { it.type == AccountType.ASSET }
             ?: usableAccounts.first()
-        val defaultTo = usableAccounts.firstOrNull { it.type == AccountType.EXPENSE }
+        val defaultTo = indexToAccount.values.firstOrNull { it.type == AccountType.EXPENSE }
+            ?: usableAccounts.firstOrNull { it.type == AccountType.EXPENSE }
             ?: usableAccounts.firstOrNull { it.id != defaultFrom.id }
             ?: defaultFrom
 
         return maps.map { rawMap ->
-            // Case-insensitive lookup map
             val map = rawMap.entries.associate { (k, v) -> k.lowercase(Locale.ROOT) to v }
 
             fun str(vararg keys: String): String {
@@ -148,16 +348,18 @@ JSON:
             ).ifBlank { defaultCurrency }
             val currency = SupportedCurrencies.normalizeCode(rawCurrency)
 
-            val fromIdCand = str("fromAccountId", "from_account_id", "sourceAccountId", "creditAccountId", "fromId", "kaynakHesap")
-            val fromNameCand = str("fromAccount", "from_account", "from", "source", "credit", "kaynak")
-            val resolvedFrom = resolveAccount(fromIdCand, fromNameCand, usableAccounts) ?: defaultFrom
+            val fromIdCand = str("from", "fromAccountId", "from_account_id", "sourceAccountId", "creditAccountId", "fromId", "kaynakHesap")
+            val fromNameCand = str("fromAccount", "from_account", "source", "credit", "kaynak")
+            val resolvedFrom = resolveAccount(fromIdCand, fromNameCand, usableAccounts, indexToAccount) ?: defaultFrom
 
-            val toIdCand = str("toAccountId", "to_account_id", "targetAccountId", "destinationAccountId", "debitAccountId", "toId", "hedefHesap")
-            val toNameCand = str("toAccount", "to_account", "to", "destination", "category", "debit", "hedef")
-            var resolvedTo = resolveAccount(toIdCand, toNameCand, usableAccounts) ?: defaultTo
+            val toIdCand = str("to", "toAccountId", "to_account_id", "targetAccountId", "destinationAccountId", "debitAccountId", "toId", "hedefHesap")
+            val toNameCand = str("toAccount", "to_account", "destination", "category", "debit", "hedef")
+            var resolvedTo = resolveAccount(toIdCand, toNameCand, usableAccounts, indexToAccount) ?: defaultTo
 
             if (resolvedTo.id == resolvedFrom.id && usableAccounts.size > 1) {
-                resolvedTo = usableAccounts.firstOrNull {
+                resolvedTo = indexToAccount.values.firstOrNull {
+                    it.id != resolvedFrom.id && it.type == AccountType.EXPENSE
+                } ?: usableAccounts.firstOrNull {
                     it.id != resolvedFrom.id && it.type == AccountType.EXPENSE
                 } ?: usableAccounts.first { it.id != resolvedFrom.id }
             }
@@ -205,7 +407,6 @@ JSON:
 
     private fun preprocessRawOutput(raw: String): String {
         var text = raw.trim()
-        // Strip <think>...</think> reasoning blocks emitted by reasoning-tuned models
         text = Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE).replace(text, "").trim()
         if (text.startsWith("<think>", ignoreCase = true)) {
             val jsonStart = listOf(text.indexOf('{'), text.indexOf('['))
@@ -251,7 +452,6 @@ JSON:
                     i = end + 1
                     continue
                 } else {
-                    // Truncated container (e.g. model hit ekv1280 token ceiling before closing '}')
                     val repaired = tryRepairTruncatedJson(text.substring(i))
                     if (repaired.isNotEmpty()) {
                         result.addAll(repaired)
@@ -264,7 +464,6 @@ JSON:
 
         if (result.isNotEmpty()) return result
 
-        // Fallback: first '{' to last '}'
         val firstObj = text.indexOf('{')
         val lastObj = text.lastIndexOf('}')
         if (firstObj >= 0 && lastObj > firstObj) {
@@ -404,14 +603,6 @@ JSON:
         return out.toString()
     }
 
-    /**
-     * Fallback parser for small models that emit key-value lines (YAML/Markdown/broken JSON):
-     * e.g.:
-     *   title: Ekmek
-     *   amount: 500
-     *   fromAccountId: acc_asset_cash_try
-     *   toAccountId: acc_exp_groceries
-     */
     private fun extractKeyValueFallback(text: String): List<Map<String, Any?>> {
         fun grab(vararg keys: String): String? {
             for (k in keys) {
@@ -427,8 +618,8 @@ JSON:
         }
 
         val amountStr = grab("amount", "tutar", "value", "price", "miktar")
-        val fromId = grab("fromAccountId", "from_account_id", "fromAccount", "from", "sourceAccountId", "source", "kaynak")
-        val toId = grab("toAccountId", "to_account_id", "toAccount", "to", "targetAccountId", "category", "hedef")
+        val fromId = grab("from", "fromAccountId", "from_account_id", "fromAccount", "sourceAccountId", "source", "kaynak")
+        val toId = grab("to", "toAccountId", "to_account_id", "toAccount", "targetAccountId", "category", "hedef")
         val title = grab("title", "description", "payee", "merchant", "baslik", "aciklama")
         val currency = grab("currency", "currencyCode", "paraBirimi")
         val note = grab("note", "memo", "not")
@@ -441,8 +632,8 @@ JSON:
         if (!title.isNullOrBlank()) map["title"] = title
         if (!amountStr.isNullOrBlank()) map["amount"] = amountStr
         if (!currency.isNullOrBlank()) map["currency"] = currency
-        if (!fromId.isNullOrBlank()) map["fromAccountId"] = fromId
-        if (!toId.isNullOrBlank()) map["toAccountId"] = toId
+        if (!fromId.isNullOrBlank()) map["from"] = fromId
+        if (!toId.isNullOrBlank()) map["to"] = toId
         if (!note.isNullOrBlank()) map["note"] = note
         if (!reasoning.isNullOrBlank()) map["reasoning"] = reasoning
         return listOf(map)
@@ -517,22 +708,41 @@ JSON:
     private fun resolveAccount(
         idCandidate: String,
         nameCandidate: String,
-        usableAccounts: List<Account>
+        usableAccounts: List<Account>,
+        indexToAccount: Map<Int, Account>
     ): Account? {
         val candidates = listOf(idCandidate, nameCandidate)
             .map { it.trim().trim('"', '\'') }
             .filter { it.isNotBlank() }
 
+        // 1. Resolve short numeric alias first (e.g., "1", "1.0", "#1", "A1")
+        if (indexToAccount.isNotEmpty()) {
+            for (cand in candidates) {
+                val pureNum = cand.removePrefix("#").removePrefix("A").removePrefix("a")
+                    .substringBefore('.').substringBefore('|').trim().toIntOrNull()
+                if (pureNum != null) {
+                    indexToAccount[pureNum]?.let { return it }
+                }
+            }
+        }
+
+        // 2. Exact ID match
         for (cand in candidates) {
             usableAccounts.firstOrNull { it.id.equals(cand, ignoreCase = true) }?.let { return it }
         }
+
+        // 3. Normalized exact name/id match (handles Turkish diacritics and "Parent>Child" labels)
         for (cand in candidates) {
-            val normCand = normalizeForMatch(cand)
+            val cleanedCand = cand.substringAfterLast('>').trim()
+            val normCand = normalizeForMatch(cleanedCand)
             usableAccounts.firstOrNull { normalizeForMatch(it.name) == normCand }?.let { return it }
             usableAccounts.firstOrNull { normalizeForMatch(it.id) == normCand }?.let { return it }
         }
+
+        // 4. Substring containment match
         for (cand in candidates) {
-            val normCand = normalizeForMatch(cand)
+            val cleanedCand = cand.substringAfterLast('>').trim()
+            val normCand = normalizeForMatch(cleanedCand)
             if (normCand.length >= 3) {
                 usableAccounts.firstOrNull { acc ->
                     val normName = normalizeForMatch(acc.name)
@@ -556,10 +766,34 @@ JSON:
             .trim()
     }
 
+    // Compact Turkish + English financial domain synonym clusters for smart context selection
+    private val DOMAIN_SYNONYMS: List<Pair<List<String>, List<String>>> = listOf(
+        listOf("ekmek", "firin", "simit", "pogaca", "sut", "yumurta", "peynir", "et", "tavuk", "meyve", "sebze", "manav", "bakkal", "migros", "bim", "a101", "sok", "carrefour", "market", "mutfak", "bread", "grocery", "groceries", "supermarket") to
+            listOf("market", "gida", "mutfak", "yiyecek", "bakkal", "firin", "grocer", "food", "supermarket"),
+        listOf("kahve", "yemek", "restoran", "lokanta", "kafe", "cafe", "doner", "kebap", "pizza", "burger", "starbucks", "yemeksepeti", "getir", "coffee", "lunch", "dinner", "restaurant", "dining") to
+            listOf("restoran", "yemek", "kafe", "disari", "dining", "restaurant", "cafe", "food"),
+        listOf("benzin", "mazot", "motorin", "yakit", "lpg", "otobus", "metro", "tramvay", "taksi", "uber", "marti", "istanbulkart", "otopark", "kopru", "hgs", "ucak", "bilet", "fuel", "gas", "taxi", "transport") to
+            listOf("ulasim", "yakit", "arac", "benzin", "taksi", "transport", "fuel", "auto", "car", "travel"),
+        listOf("elektrik", "su", "dogalgaz", "internet", "telefon", "turkcell", "vodafone", "turk telekom", "fatura", "aidat", "utility", "bill", "electric", "water", "gas") to
+            listOf("fatura", "elektrik", "dogalgaz", "internet", "telefon", "aidat", "utilit", "bill"),
+        listOf("kira", "ev", "konut", "emlak", "rent", "housing", "mortgage") to
+            listOf("kira", "konut", "ev", "rent", "hous"),
+        listOf("eczane", "ilac", "doktor", "hastane", "dis", "muayene", "saglik", "pharmacy", "doctor", "hospital", "health") to
+            listOf("saglik", "eczane", "hastane", "health", "medical", "pharmacy"),
+        listOf("kiyafet", "ayakkabi", "giyim", "pantolon", "tisort", "magaza", "zara", "lcw", "trendyol", "hepsiburada", "amazon", "clothes", "shoes", "shopping") to
+            listOf("giyim", "alisveris", "kisisel", "cloth", "shop"),
+        listOf("maas", "ucret", "prim", "ikramiye", "gelir", "serbest", "danismanlik", "salary", "payroll", "income", "freelance") to
+            listOf("maas", "gelir", "salary", "income"),
+        listOf("kredi kart", "kartla", "visa", "mastercard", "troy", "taksit", "card", "credit") to
+            listOf("kredi kart", "kart", "credit", "card", "visa"),
+        listOf("nakit", "elden", "cuzdan", "bozuk", "cash", "wallet") to
+            listOf("nakit", "cuzdan", "kasa", "cash", "wallet"),
+        listOf("banka", "vadesiz", "hesap", "havale", "eft", "iban", "bank", "checking") to
+            listOf("banka", "vadesiz", "hesap", "bank", "check")
+    )
+
     /**
      * Pure-Kotlin lenient recursive-descent JSON parser.
-     * Supports standard JSON plus common small-LLM quirks (single quotes, unquoted keys,
-     * trailing commas, raw newlines inside strings) and runs identically on Android and JVM tests.
      */
     private class LenientJsonParser(private val src: String) {
         private var pos = 0
