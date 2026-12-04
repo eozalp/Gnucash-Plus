@@ -76,21 +76,21 @@ jobs:
 
       - name: Upload signed release APK
         if: steps.signing.outputs.has_keystore == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gnucash-pocket-release-apk
           path: app/build/outputs/apk/release/*.apk
 
       - name: Upload signed release AAB
         if: steps.signing.outputs.has_keystore == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gnucash-pocket-release-aab
           path: app/build/outputs/bundle/release/*.aab
 
       - name: Upload fallback APK
         if: steps.signing.outputs.has_keystore != 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gnucash-pocket-unsigned-preview-apk
           path: app/build/outputs/apk/debug/*.apk
