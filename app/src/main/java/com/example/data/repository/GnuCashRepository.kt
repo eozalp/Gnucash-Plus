@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import com.example.ai.HistoricalLedgerExample
 import com.example.ai.HybridVoiceRouter
 import com.example.data.local.AccountEntity
 import com.example.data.local.ExchangeRateEntity
@@ -306,6 +307,51 @@ class GnuCashRepository(
 
     suspend fun getAllMerchantRules(): List<MerchantRuleEntity> = withContext(Dispatchers.IO) {
         dao.getAllMerchantRules()
+    }
+
+    /**
+     * Builds a deduplicated, newest-first list of real historical money-flow examples
+     * (title -> fromAccountId -> toAccountId) from the user's ledger so the local LLM
+     * can ground its Chart of Accounts choices in actual past bookkeeping behavior.
+     */
+    suspend fun getRecentLedgerExamples(limit: Int = 800): List<HistoricalLedgerExample> = withContext(Dispatchers.IO) {
+        val txns = dao.getAllTransactions()
+        if (txns.isEmpty()) return@withContext emptyList()
+        val splitsByTxn = dao.getAllSplits().groupBy { it.transactionId }
+        val trLocale = Locale("tr", "TR")
+        val seenPairs = HashSet<String>(limit * 2)
+        val titleCounts = HashMap<String, Int>()
+        val results = ArrayList<HistoricalLedgerExample>(limit.coerceAtMost(txns.size))
+
+        for (txn in txns) {
+            if (results.size >= limit) break
+            val cleanTitle = txn.title.trim()
+            if (cleanTitle.length < 2) continue
+            val splits = splitsByTxn[txn.id] ?: continue
+            if (splits.size < 2) continue
+
+            val fromSplit = splits.filter { it.type == SplitType.CREDIT }.maxByOrNull { it.amountCents } ?: continue
+            val toSplit = splits.filter { it.type == SplitType.DEBIT }.maxByOrNull { it.amountCents } ?: continue
+            if (fromSplit.accountId == toSplit.accountId) continue
+
+            val normTitle = cleanTitle.lowercase(trLocale)
+            val pairKey = "$normTitle|${fromSplit.accountId}|${toSplit.accountId}"
+            if (!seenPairs.add(pairKey)) continue
+
+            val currentTitleCount = titleCounts[normTitle] ?: 0
+            if (currentTitleCount >= 2) continue
+            titleCounts[normTitle] = currentTitleCount + 1
+
+            results.add(
+                HistoricalLedgerExample(
+                    title = cleanTitle,
+                    fromAccountId = fromSplit.accountId,
+                    toAccountId = toSplit.accountId,
+                    currencyCode = toSplit.currencyCode.ifBlank { fromSplit.currencyCode }
+                )
+            )
+        }
+        results
     }
 
     suspend fun clearMerchantRules() = withContext(Dispatchers.IO) {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
+import com.example.data.local.MerchantRuleEntity
 import com.example.model.Account
 import com.example.model.PendingAiProposal
 import com.example.model.VoiceMemo
@@ -425,6 +426,8 @@ class LocalLlmEngine(context: Context) {
         language: AppLanguage,
         defaultCurrency: String,
         accountUsageCounts: Map<String, Int> = emptyMap(),
+        historicalExamples: List<HistoricalLedgerExample> = emptyList(),
+        merchantRules: List<MerchantRuleEntity> = emptyList(),
         onMemoProcessed: suspend (VoiceMemo, List<PendingAiProposal>) -> Unit,
         onMemoFailed: suspend (VoiceMemo, String) -> Unit
     ) = withContext(Dispatchers.IO) {
@@ -477,12 +480,14 @@ class LocalLlmEngine(context: Context) {
                         language = language,
                         defaultCurrency = defaultCurrency,
                         maxModelTokens = effectiveMaxTokens,
-                        accountUsageCounts = accountUsageCounts
+                        accountUsageCounts = accountUsageCounts,
+                        historicalExamples = historicalExamples,
+                        merchantRules = merchantRules
                     )
 
                     AppDebugLog.i(
                         "LLM",
-                        "Context optimized for memo ${index + 1}/${memos.size}: accounts=${promptCtx.totalUsableAccounts}->${promptCtx.selectedAccountCount}, promptChars=${promptCtx.prompt.length}, estTokens~${promptCtx.estimatedPromptTokens}/$effectiveMaxTokens"
+                        "Context optimized for memo ${index + 1}/${memos.size}: accounts=${promptCtx.totalUsableAccounts}->${promptCtx.selectedAccountCount}, historyMatches=${promptCtx.matchedHistoryCount}, promptChars=${promptCtx.prompt.length}, estTokens~${promptCtx.estimatedPromptTokens}/$effectiveMaxTokens"
                     )
 
                     try {

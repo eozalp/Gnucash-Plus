@@ -241,7 +241,7 @@ fun ConfirmProposalWidget(
                             )
                         }
                         Text(
-                            text = "CR (-) · ${fromAcc?.currency ?: proposal.currencyCode}",
+                            text = "${strings.flowOutShort} · ${fromAcc?.currency ?: proposal.currencyCode}",
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 10.sp,
                             color = ExpenseRed
@@ -284,7 +284,7 @@ fun ConfirmProposalWidget(
                             )
                         }
                         Text(
-                            text = "DR (+) · ${toAcc?.currency ?: proposal.currencyCode}",
+                            text = "${strings.flowInShort} · ${toAcc?.currency ?: proposal.currencyCode}",
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 10.sp,
                             color = IncomeGreen

@@ -357,6 +357,8 @@ interface AppStrings {
     val noMatchingAccounts: String
     val clearFiltersButton: String
     val filterCategoriesPlaceholder: String
+    val flowOutShort: String
+    val flowInShort: String
 
     fun accountTypeName(type: AccountType): String = when (language) {
         AppLanguage.TURKISH -> when (type) {
@@ -446,8 +448,8 @@ object TurkishStrings : AppStrings {
     override val originalVoiceLabel = "Söylenen:"
     override val aiReasoningLabel = "AI Gerekçesi:"
     override val confidenceLabel = "Güven"
-    override val fromAccountLabel = "Kaynak Hesap (Alacak / Çıkış)"
-    override val toAccountLabel = "Hedef Hesap (Borç / Kategori)"
+    override val fromAccountLabel = "Nereden (Paranın Çıktığı Hesap)"
+    override val toAccountLabel = "Nereye (Paranın Gittiği Hesap)"
     override val amountLabel = "Tutar"
     override val currencyLabel = "Para Birimi"
     override val titlePayeeLabel = "Açıklama / İşyeri"
@@ -499,20 +501,20 @@ object TurkishStrings : AppStrings {
     override val noTransactionsFound = "İşlem bulunamadı"
     override val balancedLabel = "Dengeli"
     override val unbalancedLabel = "Dengesiz"
-    override val doubleEntrySplitsHeader = "ÇİFT TARAFLI KAYITLAR"
+    override val doubleEntrySplitsHeader = "PARA AKIŞI (HESAPLAR)"
     override val deleteTransactionTitle = "İşlemi Sil"
     override val deleteTransactionConfirm = "işlemini silmek istediğinize emin misiniz?"
     override val newTransactionTitle = "Yeni İşlem"
     override val transferMode = "Transfer Modu"
     override val multiSplitMode = "Çoklu Bölme"
     override val calcButton = "Hesap"
-    override val doubleEntryAccountsTitle = "Çift Taraflı Muhasebe Hesapları"
-    override val fromCreditLabel = "Kaynak Hesap (Alacak / Çıkış)"
-    override val toDebitLabel = "Hedef Hesap (Borç / Kategori)"
+    override val doubleEntryAccountsTitle = "Para Akışı (Nereden → Nereye)"
+    override val fromCreditLabel = "Nereden (Paranın Çıktığı Hesap)"
+    override val toDebitLabel = "Nereye (Paranın Gittiği Hesap)"
     override val addSplit = "Bölme Ekle"
-    override val debitChip = "Borç (+)"
-    override val creditChip = "Alacak (-)"
-    override val balancedLedgerStatus = "Dengeli Kayıt (Δ = 0)"
+    override val debitChip = "Giriş (→)"
+    override val creditChip = "Çıkış (←)"
+    override val balancedLedgerStatus = "Akış Dengeli (Çıkış = Giriş)"
     override val unbalancedLedgerPrefix = "Dengesiz Fark:"
     override val txnNumberOptional = "Fiş / Dekont No (isteğe bağlı)"
     override val recordTransaction = "İşlemi Kaydet"
@@ -709,6 +711,8 @@ object TurkishStrings : AppStrings {
     override val noMatchingAccounts = "Eşleşen hesap bulunamadı"
     override val clearFiltersButton = "Filtreyi Temizle"
     override val filterCategoriesPlaceholder = "Kategori veya hesap ara..."
+    override val flowOutShort = "Çıkış"
+    override val flowInShort = "Hedef"
 }
 
 @Immutable
@@ -770,8 +774,8 @@ object EnglishStrings : AppStrings {
     override val originalVoiceLabel = "Spoken:"
     override val aiReasoningLabel = "AI Reasoning:"
     override val confidenceLabel = "Confidence"
-    override val fromAccountLabel = "From Account (Credit / Source)"
-    override val toAccountLabel = "To Account (Debit / Category)"
+    override val fromAccountLabel = "From Account (Money Out)"
+    override val toAccountLabel = "To Account (Money In)"
     override val amountLabel = "Amount"
     override val currencyLabel = "Currency"
     override val titlePayeeLabel = "Title / Payee"
@@ -823,20 +827,20 @@ object EnglishStrings : AppStrings {
     override val noTransactionsFound = "No transactions found"
     override val balancedLabel = "Balanced"
     override val unbalancedLabel = "Unbalanced"
-    override val doubleEntrySplitsHeader = "DOUBLE-ENTRY SPLITS"
+    override val doubleEntrySplitsHeader = "ACCOUNT MONEY FLOW"
     override val deleteTransactionTitle = "Delete Transaction"
     override val deleteTransactionConfirm = "Are you sure you want to delete this transaction?"
     override val newTransactionTitle = "New Transaction"
     override val transferMode = "Transfer Mode"
     override val multiSplitMode = "Multi-Split Mode"
     override val calcButton = "Calc"
-    override val doubleEntryAccountsTitle = "Double-Entry Accounts"
-    override val fromCreditLabel = "From (Credit source account)"
-    override val toDebitLabel = "To (Debit destination / category)"
+    override val doubleEntryAccountsTitle = "Money Flow (From → To)"
+    override val fromCreditLabel = "From (Money leaves this account)"
+    override val toDebitLabel = "To (Money enters this account)"
     override val addSplit = "Add Split"
-    override val debitChip = "Debit (+)"
-    override val creditChip = "Credit (-)"
-    override val balancedLedgerStatus = "Balanced Ledger (Δ = 0)"
+    override val debitChip = "Inflow (→)"
+    override val creditChip = "Outflow (←)"
+    override val balancedLedgerStatus = "Balanced Flow (Out = In)"
     override val unbalancedLedgerPrefix = "Unbalanced by:"
     override val txnNumberOptional = "Transaction / Check # (optional)"
     override val recordTransaction = "Record Transaction"
@@ -1033,6 +1037,8 @@ object EnglishStrings : AppStrings {
     override val noMatchingAccounts = "No matching accounts"
     override val clearFiltersButton = "Clear Filter"
     override val filterCategoriesPlaceholder = "Search categories or accounts..."
+    override val flowOutShort = "From"
+    override val flowInShort = "To"
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

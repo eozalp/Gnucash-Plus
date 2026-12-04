@@ -385,7 +385,7 @@ fun TransactionsScreen(
                                             }
 
                                             Text(
-                                                text = "${if (split.type == SplitType.DEBIT) "DR +" else "CR -"}${CurrencyUtils.formatCents(split.amountCents, split.currencyCode, strings.language.locale)}",
+                                                text = "${if (split.type == SplitType.DEBIT) "→ " else "← "}${CurrencyUtils.formatCents(split.amountCents, split.currencyCode, strings.language.locale)}",
                                                 fontFamily = JetBrainsMonoFontFamily,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,

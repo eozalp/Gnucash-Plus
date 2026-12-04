@@ -444,11 +444,11 @@ class ExampleUnitTest {
             accountUsageCounts = mapOf(cashGuid to 40, bakeryGuid to 15)
         )
 
-        // Strict context bounds for ekv1280 models
+        // Strict context bounds for ekv1280 models (tree-aware expanded budget up to 30 accounts)
         assertEquals(500, ctx.totalUsableAccounts)
-        assertTrue("Selected accounts should be capped <= 14", ctx.selectedAccountCount <= 14)
-        assertTrue("Prompt must stay <= 1550 chars (got ${ctx.prompt.length})", ctx.prompt.length <= 1550)
-        assertTrue("Estimated tokens must stay well under 1280", ctx.estimatedPromptTokens < 600)
+        assertTrue("Selected accounts should be capped <= 30 (got ${ctx.selectedAccountCount})", ctx.selectedAccountCount <= 30)
+        assertTrue("Prompt must stay <= 2400 chars (got ${ctx.prompt.length})", ctx.prompt.length <= 2400)
+        assertTrue("Estimated tokens must stay well under 1280 (got ${ctx.estimatedPromptTokens})", ctx.estimatedPromptTokens < 900)
         // Raw 32-char GUIDs must NOT bloat the prompt
         assertFalse(ctx.prompt.contains(cashGuid))
         assertFalse(ctx.prompt.contains(bakeryGuid))
@@ -473,6 +473,65 @@ class ExampleUnitTest {
         assertEquals(cashGuid, proposals.first().fromAccountId)
         assertEquals(bakeryGuid, proposals.first().toAccountId)
         assertEquals(50000L, proposals.first().amountCents)
+    }
+
+    @Test
+    fun llmContextOptimizer_buildsHierarchyTreeIncludesSiblingsAndMatchesLedgerHistory() {
+        val rootExp = Account(id = "p_exp", name = "Giderler", type = AccountType.EXPENSE, currency = "TRY", isPlaceholder = true)
+        val personalFolder = Account(id = "p_pers", name = "Kişisel", type = AccountType.EXPENSE, parentId = "p_exp", currency = "TRY", isPlaceholder = true)
+        val jewelryAcc = Account(id = "a_jewelry", name = "Aksesuar ve Takı", type = AccountType.EXPENSE, parentId = "p_pers", currency = "TRY")
+        val clothingSibling = Account(id = "a_clothing", name = "Giyim", type = AccountType.EXPENSE, parentId = "p_pers", currency = "TRY")
+        val obscureCustomAcc = Account(id = "a_special", name = "Özel Koleksiyon", type = AccountType.EXPENSE, parentId = "p_pers", currency = "TRY")
+        val cashFolder = Account(id = "p_cash", name = "Nakit Varlıklar", type = AccountType.ASSET, currency = "TRY", isPlaceholder = true)
+        val cashAcc = Account(id = "a_cash", name = "Ev Kasası", type = AccountType.ASSET, parentId = "p_cash", currency = "TRY")
+
+        val accounts = mutableListOf(rootExp, personalFolder, jewelryAcc, clothingSibling, obscureCustomAcc, cashFolder, cashAcc)
+        // Add 120 unrelated filler accounts so selection must genuinely understand the tree & history
+        for (i in 1..120) {
+            accounts.add(
+                Account(
+                    id = "filler_$i",
+                    name = "Diğer Kategori $i",
+                    type = AccountType.EXPENSE,
+                    parentId = "p_exp",
+                    currency = "TRY"
+                )
+            )
+        }
+
+        // 1. Verify full ancestor path + synonym/sibling branch inclusion for Turkish jewelry memo
+        val ctxTree = LlmPromptAndParser.buildPromptContext(
+            memoText = "50.000 lira nakit ile gümüş erkek yüzük",
+            accounts = accounts,
+            language = AppLanguage.TURKISH,
+            defaultCurrency = "TRY",
+            maxModelTokens = 1280
+        )
+        assertTrue("Prompt should render ancestor folder path 'Giderler > Kişisel'", ctxTree.prompt.contains("Giderler > Kişisel"))
+        assertTrue("Jewelry account must be selected via semantic cluster", ctxTree.indexToAccount.values.any { it.id == "a_jewelry" })
+        assertTrue("Sibling branch account should be included for disambiguation", ctxTree.indexToAccount.values.any { it.id == "a_clothing" })
+        assertTrue("Cash source account must be selected via parent folder 'Nakit Varlıklar'", ctxTree.indexToAccount.values.any { it.id == "a_cash" })
+
+        // 2. Verify HistoricalLedgerExample boosts an obscurely-named account and injects Past ledger matches
+        val history = listOf(
+            com.example.ai.HistoricalLedgerExample(
+                title = "Atasay Gümüş Yüzük",
+                fromAccountId = "a_cash",
+                toAccountId = "a_special",
+                currencyCode = "TRY"
+            )
+        )
+        val ctxHistory = LlmPromptAndParser.buildPromptContext(
+            memoText = "Atasay'dan 12.000 TL hediye aldım",
+            accounts = accounts,
+            language = AppLanguage.TURKISH,
+            defaultCurrency = "TRY",
+            maxModelTokens = 1280,
+            historicalExamples = history
+        )
+        assertTrue("Should match at least 1 historical ledger transaction", ctxHistory.matchedHistoryCount >= 1)
+        assertTrue("Prompt should inject Past ledger matches section", ctxHistory.prompt.contains("Past ledger matches:"))
+        assertTrue("Obscure account from past ledger must be pulled into Top-K", ctxHistory.indexToAccount.values.any { it.id == "a_special" })
     }
 
     @Test
