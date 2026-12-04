@@ -1,0 +1,6 @@
+{
+  "name": "GnuCash Pocket",
+  "description": "Mobile companion for GnuCash with double-entry accounting, hierarchical accounts, split transactions, and reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

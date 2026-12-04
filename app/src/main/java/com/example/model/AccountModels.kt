@@ -1,0 +1,178 @@
+package com.example.model
+
+enum class AccountType(val displayName: String, val normalBalance: BalanceSide) {
+    ASSET("Assets", BalanceSide.DEBIT),
+    LIABILITY("Liabilities", BalanceSide.CREDIT),
+    INCOME("Income", BalanceSide.CREDIT),
+    EXPENSE("Expenses", BalanceSide.DEBIT),
+    EQUITY("Equity", BalanceSide.CREDIT)
+}
+
+enum class BalanceSide {
+    DEBIT,
+    CREDIT
+}
+
+enum class SplitType {
+    DEBIT,
+    CREDIT
+}
+
+enum class RecurrenceFrequency(val displayName: String, val approxDays: Int) {
+    DAILY("Daily", 1),
+    WEEKLY("Weekly", 7),
+    BIWEEKLY("Bi-Weekly", 14),
+    MONTHLY("Monthly", 30),
+    YEARLY("Yearly", 365)
+}
+
+enum class VoiceMemoStatus {
+    PENDING,
+    PROCESSED,
+    FAILED
+}
+
+data class CurrencyInfo(
+    val code: String,
+    val symbol: String,
+    val nameTr: String,
+    val nameEn: String,
+    val defaultRateToTry: Double
+)
+
+object SupportedCurrencies {
+    val ALL: List<CurrencyInfo> = listOf(
+        CurrencyInfo("TRY", "₺", "Türk Lirası", "Turkish Lira", 1.0),
+        CurrencyInfo("USD", "$", "ABD Doları", "US Dollar", 34.50),
+        CurrencyInfo("EUR", "€", "Euro", "Euro", 37.20),
+        CurrencyInfo("GBP", "£", "İngiliz Sterlini", "British Pound", 43.80),
+        CurrencyInfo("CHF", "CHF ", "İsviçre Frangı", "Swiss Franc", 39.10),
+        CurrencyInfo("XAU", "gr ", "Gram Altın", "Gold (Gram)", 3050.00)
+    )
+
+    val DEFAULT_CODE = "TRY"
+
+    fun byCode(code: String?): CurrencyInfo =
+        ALL.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: ALL.first()
+
+    fun symbolFor(code: String?): String = byCode(code).symbol
+
+    fun normalizeCode(raw: String?): String {
+        val cleaned = raw?.trim()?.uppercase() ?: return DEFAULT_CODE
+        return when (cleaned) {
+            "TL", "₺", "TRY", "TURKISH LIRA", "TÜRK LİRASI", "LİRA", "LIRA" -> "TRY"
+            "$", "USD", "DOLLAR", "DOLAR", "US DOLLAR" -> "USD"
+            "€", "EUR", "EURO", "AVRO" -> "EUR"
+            "£", "GBP", "POUND", "STERLIN", "STERLİN" -> "GBP"
+            "CHF", "FRANC", "FRANK" -> "CHF"
+            "XAU", "GOLD", "ALTIN", "GR", "GRAM" -> "XAU"
+            else -> ALL.firstOrNull { it.code == cleaned }?.code ?: DEFAULT_CODE
+        }
+    }
+}
+
+data class ExchangeRate(
+    val currencyCode: String,
+    val rateToTry: Double,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+data class Account(
+    val id: String,
+    val name: String,
+    val type: AccountType,
+    val parentId: String? = null,
+    val currency: String = SupportedCurrencies.DEFAULT_CODE,
+    val colorHex: String? = null,
+    val description: String = "",
+    val isPlaceholder: Boolean = false,
+    val isHidden: Boolean = false,
+    val directBalanceCents: Long = 0L,
+    val totalBalanceCents: Long = 0L,
+    val totalBalanceBaseCents: Long = 0L,
+    val subAccounts: List<Account> = emptyList()
+)
+
+data class Split(
+    val id: String,
+    val transactionId: String,
+    val accountId: String,
+    val amountCents: Long,
+    val type: SplitType,
+    val currencyCode: String = SupportedCurrencies.DEFAULT_CODE,
+    val memo: String = "",
+    val reconciledState: String = "n" // 'n' = not reconciled, 'c' = cleared, 'y' = reconciled
+)
+
+data class TransactionWithSplits(
+    val id: String,
+    val title: String,
+    val timestamp: Long,
+    val note: String = "",
+    val transactionNumber: String = "",
+    val currencyCode: String = SupportedCurrencies.DEFAULT_CODE,
+    val isRecurring: Boolean = false,
+    val recurrenceRule: String? = null,
+    val splits: List<Split> = emptyList()
+) {
+    val totalAmountCents: Long
+        get() = splits.filter { it.type == SplitType.DEBIT }.sumOf { it.amountCents }
+
+    val primaryCurrencyCode: String
+        get() = splits.firstOrNull { it.type == SplitType.DEBIT }?.currencyCode ?: currencyCode
+
+    val isBalanced: Boolean
+        get() {
+            if (splits.size < 2) return false
+            val distinctCurrencies = splits.map { it.currencyCode }.distinct()
+            if (distinctCurrencies.size == 1) {
+                val debits = splits.filter { it.type == SplitType.DEBIT }.sumOf { it.amountCents }
+                val credits = splits.filter { it.type == SplitType.CREDIT }.sumOf { it.amountCents }
+                return debits == credits && debits > 0L
+            }
+            // Cross-currency transactions have both a debit and credit side > 0
+            val hasDebit = splits.any { it.type == SplitType.DEBIT && it.amountCents > 0L }
+            val hasCredit = splits.any { it.type == SplitType.CREDIT && it.amountCents > 0L }
+            return hasDebit && hasCredit
+        }
+}
+
+data class ScheduledTransaction(
+    val id: String,
+    val templateTitle: String,
+    val frequency: RecurrenceFrequency,
+    val startDate: Long,
+    val nextRunDate: Long,
+    val lastRunDate: Long? = null,
+    val fromAccountId: String,
+    val toAccountId: String,
+    val amountCents: Long,
+    val currencyCode: String = SupportedCurrencies.DEFAULT_CODE,
+    val isEnabled: Boolean = true,
+    val note: String = ""
+)
+
+data class VoiceMemo(
+    val id: String,
+    val text: String,
+    val languageCode: String = "tr",
+    val createdAt: Long = System.currentTimeMillis(),
+    val status: VoiceMemoStatus = VoiceMemoStatus.PENDING,
+    val errorMessage: String? = null
+)
+
+data class PendingAiProposal(
+    val id: String,
+    val sourceMemoId: String,
+    val sourceText: String,
+    val title: String,
+    val fromAccountId: String,
+    val toAccountId: String,
+    val amountCents: Long,
+    val currencyCode: String = SupportedCurrencies.DEFAULT_CODE,
+    val note: String = "",
+    val confidence: Float = 0.85f,
+    val reasoning: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val isSelected: Boolean = true
+)

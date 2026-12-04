@@ -1,0 +1,174 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Update
+import com.example.model.VoiceMemoStatus
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface GnuCashDao {
+
+    // --- Accounts ---
+    @Query("SELECT * FROM accounts ORDER BY type ASC, name ASC")
+    fun getAllAccountsFlow(): Flow<List<AccountEntity>>
+
+    @Query("SELECT * FROM accounts ORDER BY type ASC, name ASC")
+    suspend fun getAllAccounts(): List<AccountEntity>
+
+    @Query("SELECT * FROM accounts WHERE id = :id LIMIT 1")
+    suspend fun getAccountById(id: String): AccountEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAccount(account: AccountEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAccounts(accounts: List<AccountEntity>)
+
+    @Update
+    suspend fun updateAccount(account: AccountEntity)
+
+    @Delete
+    suspend fun deleteAccount(account: AccountEntity)
+
+    @Query("SELECT COUNT(*) FROM accounts")
+    suspend fun getAccountCount(): Int
+
+    // --- Transactions ---
+    @Query("SELECT * FROM transactions ORDER BY timestamp DESC")
+    fun getAllTransactionsFlow(): Flow<List<TransactionEntity>>
+
+    @Query("SELECT * FROM transactions ORDER BY timestamp DESC")
+    suspend fun getAllTransactions(): List<TransactionEntity>
+
+    @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
+    suspend fun getTransactionById(id: String): TransactionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTransaction(transaction: TransactionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTransactions(transactions: List<TransactionEntity>)
+
+    @Query("DELETE FROM transactions WHERE id = :id")
+    suspend fun deleteTransactionById(id: String)
+
+    // --- Splits ---
+    @Query("SELECT * FROM splits")
+    fun getAllSplitsFlow(): Flow<List<SplitEntity>>
+
+    @Query("SELECT * FROM splits")
+    suspend fun getAllSplits(): List<SplitEntity>
+
+    @Query("SELECT * FROM splits WHERE transactionId = :transactionId")
+    suspend fun getSplitsForTransaction(transactionId: String): List<SplitEntity>
+
+    @Query("SELECT * FROM splits WHERE accountId = :accountId")
+    fun getSplitsForAccountFlow(accountId: String): Flow<List<SplitEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSplits(splits: List<SplitEntity>)
+
+    @Query("DELETE FROM splits WHERE transactionId = :transactionId")
+    suspend fun deleteSplitsForTransaction(transactionId: String)
+
+    @Query("UPDATE splits SET reconciledState = :state WHERE id = :splitId")
+    suspend fun updateSplitReconciledState(splitId: String, state: String)
+
+    @Transaction
+    suspend fun insertTransactionWithSplits(
+        transaction: TransactionEntity,
+        splits: List<SplitEntity>
+    ) {
+        deleteSplitsForTransaction(transaction.id)
+        insertTransaction(transaction)
+        insertSplits(splits)
+    }
+
+    // --- Scheduled Transactions ---
+    @Query("SELECT * FROM scheduled_transactions ORDER BY nextRunDate ASC")
+    fun getScheduledTransactionsFlow(): Flow<List<ScheduledTransactionEntity>>
+
+    @Query("SELECT * FROM scheduled_transactions")
+    suspend fun getAllScheduledTransactions(): List<ScheduledTransactionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertScheduledTransaction(scheduled: ScheduledTransactionEntity)
+
+    @Update
+    suspend fun updateScheduledTransaction(scheduled: ScheduledTransactionEntity)
+
+    @Query("DELETE FROM scheduled_transactions WHERE id = :id")
+    suspend fun deleteScheduledTransaction(id: String)
+
+    // --- Exchange Rates ---
+    @Query("SELECT * FROM exchange_rates ORDER BY currencyCode ASC")
+    fun getExchangeRatesFlow(): Flow<List<ExchangeRateEntity>>
+
+    @Query("SELECT * FROM exchange_rates")
+    suspend fun getAllExchangeRates(): List<ExchangeRateEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertExchangeRates(rates: List<ExchangeRateEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertExchangeRate(rate: ExchangeRateEntity)
+
+    // --- Voice Memos (Daily Queue) ---
+    @Query("SELECT * FROM voice_memos ORDER BY createdAt DESC")
+    fun getVoiceMemosFlow(): Flow<List<VoiceMemoEntity>>
+
+    @Query("SELECT * FROM voice_memos WHERE status = :status ORDER BY createdAt ASC")
+    suspend fun getVoiceMemosByStatus(status: VoiceMemoStatus): List<VoiceMemoEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVoiceMemo(memo: VoiceMemoEntity)
+
+    @Update
+    suspend fun updateVoiceMemo(memo: VoiceMemoEntity)
+
+    @Query("DELETE FROM voice_memos WHERE id = :id")
+    suspend fun deleteVoiceMemo(id: String)
+
+    @Query("DELETE FROM voice_memos WHERE status = :status")
+    suspend fun deleteVoiceMemosByStatus(status: VoiceMemoStatus)
+
+    // --- Pending AI Proposals (Confirm Widgets) ---
+    @Query("SELECT * FROM pending_ai_proposals ORDER BY createdAt ASC")
+    fun getPendingProposalsFlow(): Flow<List<PendingAiProposalEntity>>
+
+    @Query("SELECT * FROM pending_ai_proposals ORDER BY createdAt ASC")
+    suspend fun getAllPendingProposals(): List<PendingAiProposalEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPendingProposal(proposal: PendingAiProposalEntity)
+
+    @Update
+    suspend fun updatePendingProposal(proposal: PendingAiProposalEntity)
+
+    @Query("DELETE FROM pending_ai_proposals WHERE id = :id")
+    suspend fun deletePendingProposal(id: String)
+
+    @Query("DELETE FROM pending_ai_proposals")
+    suspend fun deleteAllPendingProposals()
+
+    // --- Reset ---
+    @Query("DELETE FROM splits")
+    suspend fun deleteAllSplits()
+
+    @Query("DELETE FROM transactions")
+    suspend fun deleteAllTransactions()
+
+    @Query("DELETE FROM accounts")
+    suspend fun deleteAllAccounts()
+
+    @Query("DELETE FROM scheduled_transactions")
+    suspend fun deleteAllScheduledTransactions()
+
+    @Query("DELETE FROM voice_memos")
+    suspend fun deleteAllVoiceMemos()
+}

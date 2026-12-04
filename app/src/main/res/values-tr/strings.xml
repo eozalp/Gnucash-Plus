@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">GnuCash Pocket</string>
+    <string name="voice_ai_tab">Sesli AI</string>
+    <string name="accounts_tab">Hesaplar</string>
+    <string name="transactions_tab">Defter</string>
+    <string name="reports_tab">Raporlar</string>
+    <string name="scheduled_tab">Planlı</string>
+    <string name="settings_tab">Ayarlar</string>
+    <string name="widget_description">Tek dokunuşla sesli harcama girişi ve Yerel AI kısayolu</string>
+    <string name="widget_speak_action">Dokun &amp; Konuş</string>
+    <string name="widget_wake_ai_action">AI Uyandır</string>
+</resources>

@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">GnuCash Pocket</string>
+    <string name="voice_ai_tab">Voice AI</string>
+    <string name="accounts_tab">Accounts</string>
+    <string name="transactions_tab">Ledger</string>
+    <string name="reports_tab">Reports</string>
+    <string name="scheduled_tab">Scheduled</string>
+    <string name="settings_tab">Settings</string>
+    <string name="widget_description">1-tap voice expense entry and Local AI launcher</string>
+    <string name="widget_speak_action">Tap &amp; Speak</string>
+    <string name="widget_wake_ai_action">Wake AI</string>
+</resources>
