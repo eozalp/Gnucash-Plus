@@ -309,22 +309,36 @@ class GnuCashRepository(
         dao.getAllMerchantRules()
     }
 
+    data class LedgerGroundingBundle(
+        val examples: List<HistoricalLedgerExample>,
+        val accountKeywords: Map<String, List<String>>
+    )
+
     /**
-     * Builds a deduplicated, newest-first list of real historical money-flow examples
-     * (title -> fromAccountId -> toAccountId) from the user's ledger so the local LLM
-     * can ground its Chart of Accounts choices in actual past bookkeeping behavior.
+     * Single-pass scan over the user's ledger building BOTH:
+     * 1. Deduplicated newest-first [HistoricalLedgerExample] pairs (title -> from -> to)
+     * 2. Per-account top recurring payee tokens ([accountKeywords]) so even generically named
+     *    accounts (e.g. "Özel", "Diğer") ground cleanly to real payees in the user's history.
      */
-    suspend fun getRecentLedgerExamples(limit: Int = 800): List<HistoricalLedgerExample> = withContext(Dispatchers.IO) {
+    suspend fun getLedgerGroundingBundle(
+        exampleLimit: Int = 800,
+        maxKeywordsPerAccount: Int = 6
+    ): LedgerGroundingBundle = withContext(Dispatchers.IO) {
         val txns = dao.getAllTransactions()
-        if (txns.isEmpty()) return@withContext emptyList()
+        if (txns.isEmpty()) return@withContext LedgerGroundingBundle(emptyList(), emptyMap())
         val splitsByTxn = dao.getAllSplits().groupBy { it.transactionId }
         val trLocale = Locale("tr", "TR")
-        val seenPairs = HashSet<String>(limit * 2)
+        val seenPairs = HashSet<String>(exampleLimit * 2)
         val titleCounts = HashMap<String, Int>()
-        val results = ArrayList<HistoricalLedgerExample>(limit.coerceAtMost(txns.size))
+        val examples = ArrayList<HistoricalLedgerExample>(exampleLimit.coerceAtMost(txns.size))
+        val accTokenFreq = HashMap<String, HashMap<String, Int>>()
+        val stopWords = setOf(
+            "tl", "try", "lira", "usd", "eur", "ile", "icin", "bir", "ve", "bu", "odeme",
+            "harcama", "islem", "transfer", "havale", "eft", "nakit", "kart", "kredi", "banka",
+            "payment", "expense", "transfer", "cash", "card", "the", "and", "for"
+        )
 
         for (txn in txns) {
-            if (results.size >= limit) break
             val cleanTitle = txn.title.trim()
             if (cleanTitle.length < 2) continue
             val splits = splitsByTxn[txn.id] ?: continue
@@ -334,25 +348,47 @@ class GnuCashRepository(
             val toSplit = splits.filter { it.type == SplitType.DEBIT }.maxByOrNull { it.amountCents } ?: continue
             if (fromSplit.accountId == toSplit.accountId) continue
 
-            val normTitle = cleanTitle.lowercase(trLocale)
-            val pairKey = "$normTitle|${fromSplit.accountId}|${toSplit.accountId}"
-            if (!seenPairs.add(pairKey)) continue
+            // Accumulate recurring payee tokens for the destination account
+            val normTitleAscii = com.example.ai.LlmPromptAndParser.normalizeForMatch(cleanTitle)
+            val tokens = normTitleAscii.split(Regex("[^a-z]+")).filter { it.length >= 4 && it !in stopWords }.distinct()
+            if (tokens.isNotEmpty()) {
+                val freqMap = accTokenFreq.getOrPut(toSplit.accountId) { HashMap() }
+                for (tok in tokens) {
+                    freqMap[tok] = (freqMap[tok] ?: 0) + 1
+                }
+            }
 
-            val currentTitleCount = titleCounts[normTitle] ?: 0
-            if (currentTitleCount >= 2) continue
-            titleCounts[normTitle] = currentTitleCount + 1
-
-            results.add(
-                HistoricalLedgerExample(
-                    title = cleanTitle,
-                    fromAccountId = fromSplit.accountId,
-                    toAccountId = toSplit.accountId,
-                    currencyCode = toSplit.currencyCode.ifBlank { fromSplit.currencyCode }
-                )
-            )
+            if (examples.size < exampleLimit) {
+                val normTitle = cleanTitle.lowercase(trLocale)
+                val pairKey = "$normTitle|${fromSplit.accountId}|${toSplit.accountId}"
+                if (seenPairs.add(pairKey)) {
+                    val currentTitleCount = titleCounts[normTitle] ?: 0
+                    if (currentTitleCount < 2) {
+                        titleCounts[normTitle] = currentTitleCount + 1
+                        examples.add(
+                            HistoricalLedgerExample(
+                                title = cleanTitle,
+                                fromAccountId = fromSplit.accountId,
+                                toAccountId = toSplit.accountId,
+                                currencyCode = toSplit.currencyCode.ifBlank { fromSplit.currencyCode }
+                            )
+                        )
+                    }
+                }
+            }
         }
-        results
+
+        val keywordsByAccount = accTokenFreq.mapValues { (_, freqs) ->
+            freqs.entries
+                .sortedByDescending { it.value }
+                .take(maxKeywordsPerAccount)
+                .map { it.key }
+        }
+        LedgerGroundingBundle(examples = examples, accountKeywords = keywordsByAccount)
     }
+
+    suspend fun getRecentLedgerExamples(limit: Int = 800): List<HistoricalLedgerExample> =
+        getLedgerGroundingBundle(exampleLimit = limit).examples
 
     suspend fun clearMerchantRules() = withContext(Dispatchers.IO) {
         dao.deleteAllMerchantRules()

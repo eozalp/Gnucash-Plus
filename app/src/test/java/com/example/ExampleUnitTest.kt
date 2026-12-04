@@ -444,23 +444,26 @@ class ExampleUnitTest {
             accountUsageCounts = mapOf(cashGuid to 40, bakeryGuid to 15)
         )
 
-        // Strict context bounds for ekv1280 models (tree-aware expanded budget up to 30 accounts)
+        // Strict context bounds for ekv1280 models (ultra-dense compression packs far more accounts safely!)
         assertEquals(500, ctx.totalUsableAccounts)
-        assertTrue("Selected accounts should be capped <= 30 (got ${ctx.selectedAccountCount})", ctx.selectedAccountCount <= 30)
-        assertTrue("Prompt must stay <= 2400 chars (got ${ctx.prompt.length})", ctx.prompt.length <= 2400)
-        assertTrue("Estimated tokens must stay well under 1280 (got ${ctx.estimatedPromptTokens})", ctx.estimatedPromptTokens < 900)
-        // Raw 32-char GUIDs must NOT bloat the prompt
+        assertTrue("Selected accounts must stay safely bounded (got ${ctx.selectedAccountCount})", ctx.selectedAccountCount in 40..220)
+        assertTrue("Prompt must stay <= 2550 chars (got ${ctx.prompt.length})", ctx.prompt.length <= 2550)
+        assertTrue("Estimated tokens must leave safe generation margin under 1280 (got ${ctx.estimatedPromptTokens})", ctx.estimatedPromptTokens < 980)
+        // Raw 32-char GUIDs and redundant default currency "(TRY)" must NOT bloat the prompt
         assertFalse(ctx.prompt.contains(cashGuid))
         assertFalse(ctx.prompt.contains(bakeryGuid))
+        assertFalse(ctx.prompt.contains("(TRY)"))
+        // Deterministic single-amount anchor hint should be injected
+        assertTrue("Prompt should include Hint:amt=500 cur=TRY", ctx.prompt.contains("Hint:amt=500 cur=TRY"))
 
-        // Both semantically relevant accounts must be selected in Top-K
+        // Both semantically relevant accounts must be selected
         val cashAlias = ctx.indexToAccount.entries.firstOrNull { it.value.id == cashGuid }?.key
         val bakeryAlias = ctx.indexToAccount.entries.firstOrNull { it.value.id == bakeryGuid }?.key
-        assertTrue("Cash account must be in Top-K", cashAlias != null)
-        assertTrue("Bakery/Market account must be in Top-K", bakeryAlias != null)
+        assertTrue("Cash account must be in context", cashAlias != null)
+        assertTrue("Bakery/Market account must be in context", bakeryAlias != null)
 
-        // Verify numeric alias JSON resolves straight back to exact 32-char GnuCash GUIDs
-        val llmJson = """{"title":"Ekmek","amount":500,"currency":"TRY","from":$cashAlias,"to":$bakeryAlias,"reasoning":"Nakit ekmek"}"""
+        // Verify compact JSON keys (amt, cur, why) + numeric alias resolve straight back to exact 32-char GUIDs
+        val llmJson = """{"title":"Ekmek","amt":500,"cur":"TRY","from":$cashAlias,"to":$bakeryAlias,"why":"Nakit ekmek"}"""
         val proposals = LlmPromptAndParser.parseProposals(
             rawLlmOutput = llmJson,
             sourceMemoId = "memo_500",
@@ -473,6 +476,7 @@ class ExampleUnitTest {
         assertEquals(cashGuid, proposals.first().fromAccountId)
         assertEquals(bakeryGuid, proposals.first().toAccountId)
         assertEquals(50000L, proposals.first().amountCents)
+        assertEquals("Nakit ekmek", proposals.first().reasoning)
     }
 
     @Test
@@ -484,14 +488,15 @@ class ExampleUnitTest {
         val obscureCustomAcc = Account(id = "a_special", name = "Özel Koleksiyon", type = AccountType.EXPENSE, parentId = "p_pers", currency = "TRY")
         val cashFolder = Account(id = "p_cash", name = "Nakit Varlıklar", type = AccountType.ASSET, currency = "TRY", isPlaceholder = true)
         val cashAcc = Account(id = "a_cash", name = "Ev Kasası", type = AccountType.ASSET, parentId = "p_cash", currency = "TRY")
+        val usdAcc = Account(id = "a_usd", name = "Dolar Kasası", type = AccountType.ASSET, parentId = "p_cash", currency = "USD")
 
-        val accounts = mutableListOf(rootExp, personalFolder, jewelryAcc, clothingSibling, obscureCustomAcc, cashFolder, cashAcc)
-        // Add 120 unrelated filler accounts so selection must genuinely understand the tree & history
-        for (i in 1..120) {
+        val accounts = mutableListOf(rootExp, personalFolder, jewelryAcc, clothingSibling, obscureCustomAcc, cashFolder, cashAcc, usdAcc)
+        // Add 121 unrelated filler accounts -> 126 usable accounts total (matches real GnuCash book!)
+        for (i in 1..121) {
             accounts.add(
                 Account(
                     id = "filler_$i",
-                    name = "Diğer Kategori $i",
+                    name = "Kalem $i",
                     type = AccountType.EXPENSE,
                     parentId = "p_exp",
                     currency = "TRY"
@@ -499,7 +504,7 @@ class ExampleUnitTest {
             )
         }
 
-        // 1. Verify full ancestor path + synonym/sibling branch inclusion for Turkish jewelry memo
+        // 1. ALL 126 usable accounts fit 100% inside ekv1280 with ultra-dense compression!
         val ctxTree = LlmPromptAndParser.buildPromptContext(
             memoText = "50.000 lira nakit ile gümüş erkek yüzük",
             accounts = accounts,
@@ -507,12 +512,16 @@ class ExampleUnitTest {
             defaultCurrency = "TRY",
             maxModelTokens = 1280
         )
-        assertTrue("Prompt should render ancestor folder path 'Giderler > Kişisel'", ctxTree.prompt.contains("Giderler > Kişisel"))
-        assertTrue("Jewelry account must be selected via semantic cluster", ctxTree.indexToAccount.values.any { it.id == "a_jewelry" })
-        assertTrue("Sibling branch account should be included for disambiguation", ctxTree.indexToAccount.values.any { it.id == "a_clothing" })
-        assertTrue("Cash source account must be selected via parent folder 'Nakit Varlıklar'", ctxTree.indexToAccount.values.any { it.id == "a_cash" })
+        assertEquals(com.example.ai.PromptCoverageMode.FULL_TREE, ctxTree.coverageMode)
+        assertEquals(100, ctxTree.coveragePercent)
+        assertTrue("Compact tree strips redundant 'Giderler>' and keeps 'Kişisel:'", ctxTree.prompt.contains("Kişisel:"))
+        assertTrue("Foreign currency account keeps [USD] tag", ctxTree.prompt.contains("[USD]"))
+        assertTrue("Single Turkish thousands number normalized in Hint", ctxTree.prompt.contains("Hint:amt=50000 cur=TRY"))
+        assertTrue("Jewelry account present", ctxTree.indexToAccount.values.any { it.id == "a_jewelry" })
+        assertTrue("Sibling branch account present", ctxTree.indexToAccount.values.any { it.id == "a_clothing" })
+        assertTrue("Cash source account present", ctxTree.indexToAccount.values.any { it.id == "a_cash" })
 
-        // 2. Verify HistoricalLedgerExample boosts an obscurely-named account and injects Past ledger matches
+        // 2. Verify HistoricalLedgerExample injects compact Hist: line
         val history = listOf(
             com.example.ai.HistoricalLedgerExample(
                 title = "Atasay Gümüş Yüzük",
@@ -530,8 +539,85 @@ class ExampleUnitTest {
             historicalExamples = history
         )
         assertTrue("Should match at least 1 historical ledger transaction", ctxHistory.matchedHistoryCount >= 1)
-        assertTrue("Prompt should inject Past ledger matches section", ctxHistory.prompt.contains("Past ledger matches:"))
-        assertTrue("Obscure account from past ledger must be pulled into Top-K", ctxHistory.indexToAccount.values.any { it.id == "a_special" })
+        assertTrue("Prompt should inject compact Hist: section", ctxHistory.prompt.contains("Hist:"))
+        assertTrue("Obscure account from past ledger must be present", ctxHistory.indexToAccount.values.any { it.id == "a_special" })
+    }
+
+    @Test
+    fun llmTwoStageRouter_coversMassive350AccountTreeAndRepairsInvertedFlow() {
+        val accounts = mutableListOf<Account>()
+        val cashAcc = Account(id = "a_cash", name = "Cüzdan", type = AccountType.ASSET, currency = "TRY")
+        accounts.add(cashAcc)
+
+        // Create 18 distinct expense folders with ~19 leaves each (~343 accounts total > single-pass ekv1280)
+        val secretFolder = Account(id = "f_ziynet", name = "Ziynet", type = AccountType.EXPENSE, isPlaceholder = true, currency = "TRY")
+        val secretLeaf = Account(id = "a_gumus", name = "Erkek Aksesuar", type = AccountType.EXPENSE, parentId = "f_ziynet", currency = "TRY")
+        accounts.add(secretFolder)
+        accounts.add(secretLeaf)
+
+        for (f in 1..18) {
+            val folderId = "f_$f"
+            accounts.add(Account(id = folderId, name = "Kategori Dalı $f", type = AccountType.EXPENSE, isPlaceholder = true, currency = "TRY"))
+            for (l in 1..19) {
+                accounts.add(
+                    Account(
+                        id = "leaf_${f}_$l",
+                        name = "Alt Hesap ${f}_$l",
+                        type = AccountType.EXPENSE,
+                        parentId = folderId,
+                        currency = "TRY"
+                    )
+                )
+            }
+        }
+
+        assertTrue(
+            "344-account book must trigger 2-stage coarse-to-fine routing on ekv1280",
+            LlmPromptAndParser.shouldUseTwoStageRouting(accounts, "TRY", 1280)
+        )
+
+        // Stage 1: Branch Router includes the obscure "Ziynet" folder inside tight budget
+        val routerCtx = LlmPromptAndParser.buildBranchRouterContext(
+            memoText = "50.000 lira nakit ile gümüş erkek yüzük",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            maxModelTokens = 1280
+        )
+        assertTrue("Router prompt should stay compact (< 700 tokens, got ${routerCtx.estimatedPromptTokens})", routerCtx.estimatedPromptTokens < 700)
+        val ziynetBranchId = routerCtx.branchIdToFolderKey.entries.firstOrNull { it.value.contains("Ziynet") }?.key
+        assertTrue("Obscure 'Ziynet' branch must be visible in Stage-1 router", ziynetBranchId != null)
+
+        // Simulate LLM picking Ziynet branch in Stage 1
+        val routedKeys = LlmPromptAndParser.parseRoutedBranchKeys("""{"b":[$ziynetBranchId]}""", routerCtx.branchIdToFolderKey)
+        assertTrue(routedKeys.any { it.contains("Ziynet") })
+
+        // Stage 2: Leaf grounding expands the routed branch and includes secretLeaf
+        val leafCtx = LlmPromptAndParser.buildPromptContext(
+            memoText = "50.000 lira nakit ile gümüş erkek yüzük",
+            accounts = accounts,
+            language = AppLanguage.TURKISH,
+            defaultCurrency = "TRY",
+            maxModelTokens = 1280,
+            prioritizedFolderKeys = routedKeys
+        )
+        assertEquals(com.example.ai.PromptCoverageMode.ROUTED_TWO_STAGE, leafCtx.coverageMode)
+        val cashIdx = leafCtx.indexToAccount.entries.first { it.value.id == "a_cash" }.key
+        val leafIdx = leafCtx.indexToAccount.entries.first { it.value.id == "a_gumus" }.key
+
+        // Verify flow-direction sanity repair when a 1.5B model accidentally swaps from/to on an expense
+        val invertedJson = """{"title":"Gümüş erkek yüzük","amt":50000,"cur":"TRY","from":$leafIdx,"to":$cashIdx,"why":"Nakit"}"""
+        val repaired = LlmPromptAndParser.parseProposals(
+            rawLlmOutput = invertedJson,
+            sourceMemoId = "m_inv",
+            sourceText = "50.000 lira nakit ile gümüş erkek yüzük",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            indexToAccount = leafCtx.indexToAccount
+        )
+        assertEquals(1, repaired.size)
+        assertEquals("a_cash", repaired.first().fromAccountId)
+        assertEquals("a_gumus", repaired.first().toAccountId)
+        assertEquals(5_000_000L, repaired.first().amountCents)
     }
 
     @Test

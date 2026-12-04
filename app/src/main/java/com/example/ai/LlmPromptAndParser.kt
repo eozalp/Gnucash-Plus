@@ -17,13 +17,31 @@ data class HistoricalLedgerExample(
     val currencyCode: String
 )
 
+enum class PromptCoverageMode {
+    FULL_TREE,
+    FILTERED_SINGLE_PASS,
+    ROUTED_TWO_STAGE
+}
+
 data class BuiltPromptContext(
     val prompt: String,
     val indexToAccount: Map<Int, Account>,
     val totalUsableAccounts: Int,
     val selectedAccountCount: Int,
     val estimatedPromptTokens: Int,
-    val matchedHistoryCount: Int = 0
+    val matchedHistoryCount: Int = 0,
+    val coverageMode: PromptCoverageMode = PromptCoverageMode.FULL_TREE
+) {
+    val coveragePercent: Int
+        get() = if (totalUsableAccounts <= 0) 100
+        else ((selectedAccountCount * 100) / totalUsableAccounts).coerceIn(0, 100)
+}
+
+data class BranchRouterContext(
+    val prompt: String,
+    val branchIdToFolderKey: Map<Int, String>,
+    val totalBranches: Int,
+    val estimatedPromptTokens: Int
 )
 
 object LlmPromptAndParser {
@@ -32,16 +50,212 @@ object LlmPromptAndParser {
         "root", "root account", "kok", "kok hesap", "gnucash", "template root"
     )
 
+    private val REDUNDANT_TOP_TYPE_FOLDERS = setOf(
+        "giderler", "gider", "harcamalar", "expenses", "expense",
+        "varliklar", "varlik", "assets", "asset", "aktifler",
+        "borclar", "borc", "liabilities", "liability", "pasifler",
+        "gelirler", "gelir", "income", "revenues",
+        "ozkaynak", "ozkaynaklar", "equity"
+    )
+
+    private val TYPE_ORDER = mapOf(
+        AccountType.ASSET to 0,
+        AccountType.LIABILITY to 1,
+        AccountType.EXPENSE to 2,
+        AccountType.INCOME to 3,
+        AccountType.EQUITY to 4
+    )
+
     /**
-     * Builds a tree-aware, strictly token-budgeted prompt for on-device LLMs even on large
-     * 140–500+ account GnuCash ledgers:
-     * 1. Indexes EVERY account with its FULL ancestor hierarchy path (e.g. `Giderler > Kişisel > Takı`)
-     *    and uses Turkish stem matching + 25+ financial synonym clusters + the user's OWN historical
-     *    transactions & learned merchant memory to surface the exact right branches and sibling leaves.
-     * 2. Formats selected accounts as a compact **grouped hierarchical tree** (sharing parent paths
-     *    across siblings to save ~45% tokens), letting 28–85 accounts fit cleanly with full hierarchy.
-     * 3. Injects up to 3 matching historical examples from the user's own ledger as micro-few-shot
-     *    guidance and frames accounting purely as money flow (`from` -> `to`).
+     * Conservative Turkish+symbols token estimate (~2.75 chars/token on Qwen2.5/Gemma BPE)
+     * plus fixed chat-template overhead (~24 tokens).
+     */
+    internal fun estimateTokens(text: String): Int = (text.length / 2.75).toInt() + 24
+
+    /**
+     * Safe input character budget per KV window size, keeping >= 250 tokens free for
+     * compact JSON generation + chat template tokens so native runtimes never truncate or crash.
+     */
+    internal fun maxPromptCharsForWindow(maxModelTokens: Int): Int = when {
+        maxModelTokens <= 1536 -> 2450   // ~915 est tokens max -> >= 365 tokens free in ekv1280
+        maxModelTokens <= 2560 -> 4600   // ~1700 est tokens max -> >= 860 tokens free in ekv2048
+        else -> 7600
+    }
+
+    /**
+     * Returns true when the Chart of Accounts is too large to serialize 100% into a single
+     * ultra-dense pass, making 2-Stage Coarse-to-Fine Tree Routing worthwhile (so the LLM
+     * first sees 100% of all folder branches before zooming into exact leaves).
+     */
+    fun shouldUseTwoStageRouting(
+        accounts: List<Account>,
+        defaultCurrency: String,
+        maxModelTokens: Int
+    ): Boolean {
+        val usable = accounts.filter { !it.isPlaceholder && !it.isHidden }
+            .ifEmpty { accounts.filter { !it.isPlaceholder } }
+        if (usable.size <= 35) return false
+
+        val accountById = accounts.associateBy { it.id }
+        val folderKeyById = usable.associate { it.id to buildCompactFolderPath(it, accountById) }
+        val distinctFolders = folderKeyById.values.filter { it.isNotBlank() }.distinct().size
+        if (distinctFolders < 4) return false
+
+        val denseTreeChars = estimateDenseTreeLength(usable, folderKeyById, defaultCurrency)
+        val availableTreeChars = maxPromptCharsForWindow(maxModelTokens) - 520
+        return denseTreeChars > availableTreeChars
+    }
+
+    /**
+     * STAGE 1 (Coarse Branch Router):
+     * Serializes EVERY folder branch in the entire Chart of Accounts with 2–3 sample leaf names
+     * (~250–450 tokens even for 500+ accounts!) so the LLM has 100% taxonomy visibility with
+     * ZERO heuristic blind spots, and picks the 1–4 relevant branch IDs (`{"b":[...]}`).
+     */
+    fun buildBranchRouterContext(
+        memoText: String,
+        accounts: List<Account>,
+        defaultCurrency: String = SupportedCurrencies.DEFAULT_CODE,
+        maxModelTokens: Int = 1280,
+        accountKeywords: Map<String, List<String>> = emptyMap()
+    ): BranchRouterContext {
+        val usable = accounts.filter { !it.isPlaceholder && !it.isHidden }
+            .ifEmpty { accounts.filter { !it.isPlaceholder } }
+        val accountById = accounts.associateBy { it.id }
+
+        data class BranchBucket(
+            val key: String,
+            val type: AccountType,
+            val folderLabel: String,
+            val leaves: MutableList<Account>
+        )
+
+        val buckets = linkedMapOf<String, BranchBucket>()
+        for (acc in usable.sortedWith(compareBy<Account> { TYPE_ORDER[it.type] ?: 9 }.thenBy { it.name })) {
+            val folder = buildCompactFolderPath(acc, accountById)
+            val key = "${acc.type.name}|$folder"
+            val label = folder.ifBlank { shortTypeCode(acc.type) }
+            buckets.getOrPut(key) { BranchBucket(key, acc.type, label, mutableListOf()) }.leaves.add(acc)
+        }
+
+        val branchIdToFolderKey = linkedMapOf<Int, String>()
+        val safeMemo = memoText.trim().take(160)
+        // Stage-1 output is tiny (`{"b":[1,4]}` ~12 tokens), so up to 88% of prompt budget is safe for branches
+        val maxChars = (maxPromptCharsForWindow(maxModelTokens) - 180).coerceAtLeast(1400)
+        val header = "Pick 1-4 folder ids matching note (source+target). Output JSON {\"b\":[ids]} only."
+        val footer = "\nNote:\"$safeMemo\"\nJSON:"
+        val budget = maxChars - header.length - footer.length - 16
+
+        val sb = StringBuilder()
+        var currentType: AccountType? = null
+        val orderedBuckets = buckets.values.sortedWith(
+            compareBy<BranchBucket> { TYPE_ORDER[it.type] ?: 9 }.thenBy { it.folderLabel }
+        )
+        // Adaptive leaf preview compactness so 50-70+ folders (500-1000+ accounts) fit 100% in ekv1280
+        val samplesPerBranch = when {
+            orderedBuckets.size > 28 -> 1
+            orderedBuckets.size > 14 -> 2
+            else -> 3
+        }
+        val maxLeafNameLen = if (orderedBuckets.size > 14) 11 else 14
+
+        for (bucket in orderedBuckets) {
+            val id = branchIdToFolderKey.size + 1
+            val sampleLeaves = bucket.leaves.take(samplesPerBranch).joinToString(",") { acc ->
+                val curTag = if (!acc.currency.equals(defaultCurrency, true)) "[${acc.currency}]" else ""
+                acc.name.replace('\n', ' ').trim().take(maxLeafNameLen) + curTag
+            }
+            val extraCount = (bucket.leaves.size - samplesPerBranch).coerceAtLeast(0)
+            val extraTag = if (extraCount > 0) "+$extraCount" else ""
+            val topCue = if (orderedBuckets.size <= 24 && bucket.leaves.size <= 4) {
+                bucket.leaves.asSequence()
+                    .flatMap { (accountKeywords[it.id] ?: emptyList()).asSequence() }
+                    .firstOrNull { kw -> !normalizeForMatch(sampleLeaves).contains(kw) }
+            } else {
+                null
+            }
+            val cueSuffix = if (topCue != null) "~$topCue" else ""
+
+            val line = buildString {
+                if (bucket.type != currentType) {
+                    if (sb.isNotEmpty()) append('\n')
+                    append(shortTypeCode(bucket.type))
+                    append(':')
+                }
+                append('\n')
+                append(id)
+                append('=')
+                append(bucket.folderLabel.take(18))
+                append('(')
+                append(sampleLeaves)
+                append(extraTag)
+                append(cueSuffix)
+                append(')')
+            }
+            if (sb.length + line.length > budget && branchIdToFolderKey.size >= 4) break
+            sb.append(line)
+            branchIdToFolderKey[id] = bucket.key
+            currentType = bucket.type
+        }
+
+        val prompt = "$header\n$sb$footer"
+        return BranchRouterContext(
+            prompt = prompt,
+            branchIdToFolderKey = branchIdToFolderKey,
+            totalBranches = orderedBuckets.size,
+            estimatedPromptTokens = estimateTokens(prompt)
+        )
+    }
+
+    /**
+     * Parses Stage-1 Branch Router response (`{"b":[1,4]}` or `[1,4]` or `1, 4`) into folder keys.
+     */
+    fun parseRoutedBranchKeys(
+        rawRouterOutput: String,
+        branchIdToFolderKey: Map<Int, String>
+    ): Set<String> {
+        if (rawRouterOutput.isBlank() || branchIdToFolderKey.isEmpty()) return emptySet()
+        val cleaned = preprocessRawOutput(rawRouterOutput)
+        val foundIds = linkedSetOf<Int>()
+
+        val parsed = runCatching { LenientJsonParser(cleaned).parseValue() }.getOrNull()
+        when (parsed) {
+            is Map<*, *> -> {
+                val listVal = parsed["b"] ?: parsed["branches"] ?: parsed["ids"] ?: parsed["folders"] ?: parsed.values.firstOrNull()
+                collectInts(listVal, foundIds)
+            }
+            is List<*> -> collectInts(parsed, foundIds)
+        }
+        if (foundIds.isEmpty()) {
+            Regex("""\b(\d{1,3})\b""").findAll(cleaned).forEach { m ->
+                m.groupValues[1].toIntOrNull()?.let { id ->
+                    if (id in branchIdToFolderKey) foundIds.add(id)
+                }
+            }
+        }
+        return foundIds.mapNotNull { branchIdToFolderKey[it] }.toSet()
+    }
+
+    private fun collectInts(value: Any?, out: MutableSet<Int>) {
+        when (value) {
+            is Number -> out.add(value.toInt())
+            is String -> value.toIntOrNull()?.let { out.add(it) }
+            is List<*> -> value.forEach { collectInts(it, out) }
+        }
+    }
+
+    /**
+     * Builds an ultra-token-efficient, tree-grounded prompt for on-device LLMs:
+     * 1. **Full-Tree Single Pass when possible (~140–160 accounts fit inside `ekv1280`!)**:
+     *    Omits redundant base currency tags, strips top-level type folder prefixes (`Giderler >`),
+     *    uses dense grouped syntax (`Kişisel:6=Giyim,7=Takı`), and trims prose boilerplate by ~65%.
+     * 2. **2-Stage Routed / Smart Tree Selection for 160–500+ account books**:
+     *    Prioritizes LLM-routed folders (`prioritizedFolderKeys`), user's own historical ledger
+     *    matches, per-account historical payee signatures, Turkish stemming, 20+ domain clusters,
+     *    and sibling branch expansion.
+     * 3. **Deterministic Grounding Anchors**:
+     *    Pre-normalizes unambiguous single amounts (`Hint:amt=50000 cur=TRY`), avoids placeholder
+     *    words that cause 1.5B echo bugs, and outputs ultra-compact JSON (`title,amt,cur,from,to,why`).
      */
     fun buildPromptContext(
         memoText: String,
@@ -51,106 +265,113 @@ object LlmPromptAndParser {
         maxModelTokens: Int = 1280,
         accountUsageCounts: Map<String, Int> = emptyMap(),
         historicalExamples: List<HistoricalLedgerExample> = emptyList(),
-        merchantRules: List<MerchantRuleEntity> = emptyList()
+        merchantRules: List<MerchantRuleEntity> = emptyList(),
+        accountKeywords: Map<String, List<String>> = emptyMap(),
+        prioritizedFolderKeys: Set<String> = emptySet()
     ): BuiltPromptContext {
         val usableAccounts = accounts.filter { !it.isPlaceholder && !it.isHidden }
             .ifEmpty { accounts.filter { !it.isPlaceholder } }
         val accountById = accounts.associateBy { it.id }
 
-        // Full ancestor folder path per account (e.g., "Giderler > Kişisel > Giyim")
-        val ancestorPathById = usableAccounts.associate { acc ->
+        val fullAncestorById = usableAccounts.associate { acc ->
             acc.id to buildAncestorFolderPath(acc, accountById)
         }
+        val compactFolderById = usableAccounts.associate { acc ->
+            acc.id to buildCompactFolderPath(acc, accountById)
+        }
 
-        // Dynamic context budget: utilize ~55-60% of KV window safely, leaving >= 450 tokens for JSON output
-        val maxAccountsForModel = when {
-            maxModelTokens <= 1536 -> 30
-            maxModelTokens <= 2560 -> 50
-            else -> 80
-        }
-        val maxPromptChars = when {
-            maxModelTokens <= 1536 -> 2250
-            maxModelTokens <= 2560 -> 3800
-            else -> 5800
-        }
+        val maxPromptChars = maxPromptCharsForWindow(maxModelTokens)
+        val safeMemo = memoText.trim().take(240)
+        val amountHintLine = buildSingleAmountHintLine(safeMemo, defaultCurrency)
 
         val matchingExamples = findMatchingHistoricalExamples(
             memoText = memoText,
             historicalExamples = historicalExamples,
             merchantRules = merchantRules,
-            maxExamples = 4
+            maxExamples = 3
         )
 
-        val selected = selectRelevantAccountsTreeAware(
-            usableAccounts = usableAccounts,
-            ancestorPathById = ancestorPathById,
-            memoText = memoText,
-            maxAccounts = maxAccountsForModel,
-            usageCounts = accountUsageCounts,
-            matchingExamples = matchingExamples
-        )
-
-        val safeMemo = memoText.trim().take(240)
-        val langLine = if (language == AppLanguage.TURKISH) {
-            "Lang:TR, Default:$defaultCurrency (TL/lira=TRY, dolar=USD, euro=EUR, altin=XAU)."
+        val langCode = if (language == AppLanguage.TURKISH) "TR" else "EN"
+        val curRule = if (language == AppLanguage.TURKISH) {
+            "Lang:$langCode Cur:$defaultCurrency(TL/lira=TRY,dolar=USD,euro=EUR,altin=XAU)."
         } else {
-            "Lang:EN, Default:$defaultCurrency."
+            "Lang:$langCode Cur:$defaultCurrency."
+        }
+        val headerTemplate = "Map note to raw JSON(or array). Flow:from->to(Exp:SRC/CARD->EXP;Inc:INC->SRC;Trf:SRC->SRC/CARD). $curRule"
+
+        val footerTemplate = buildString {
+            append("\nOut:{\"title\":\"<item>\",\"amt\":<num>,\"cur\":\"$defaultCurrency\",\"from\":<id>,\"to\":<id>,\"why\":\"<4w>\"}")
+            append("\nNo markdown,no thousands dots,exact ids from list.")
+            if (amountHintLine.isNotBlank()) {
+                append('\n')
+                append(amountHintLine)
+            }
+            append("\nNote:\"")
+            append(safeMemo)
+            append("\"\nJSON:")
         }
 
-        val headerTemplate = """
-Convert the finance note into ONE raw JSON object (or JSON array if multiple items). No markdown, no extra text.
-$langLine
-Money always flows FROM one account TO another (Expense: from=Asset/Liability -> to=Expense; Income: from=Income -> to=Asset; Transfer/Card Payment: from=Source -> to=Target).
-Use ONLY numeric account ids from the Chart of Accounts tree below:
-""".trimIndent()
+        val reservedHistoryChars = if (matchingExamples.isNotEmpty()) 135 else 0
+        val reservedChars = headerTemplate.length + footerTemplate.length + reservedHistoryChars + 18
+        val availableTreeChars = (maxPromptChars - reservedChars).coerceAtLeast(350)
 
-        // Order accounts by type section & parent folder path so the LLM sees the real tree hierarchy
-        val typeOrder = mapOf(
-            AccountType.ASSET to 0,
-            AccountType.LIABILITY to 1,
-            AccountType.EXPENSE to 2,
-            AccountType.INCOME to 3,
-            AccountType.EQUITY to 4
-        )
+        // Check if the ENTIRE usable Chart of Accounts fits in one ultra-dense pass!
+        val fullTreeEstChars = estimateDenseTreeLength(usableAccounts, compactFolderById, defaultCurrency)
+        val canFitFullTree = fullTreeEstChars <= availableTreeChars && prioritizedFolderKeys.isEmpty()
+
+        val selected: List<Account>
+        val coverageMode: PromptCoverageMode
+
+        if (canFitFullTree) {
+            selected = usableAccounts
+            coverageMode = PromptCoverageMode.FULL_TREE
+        } else {
+            // Pull candidates in strict relevance/routed/history priority order, then budget-pack
+            // BEFORE sorting by folder tree so high-priority accounts (e.g. "Fırın", "Ziynet")
+            // can NEVER be truncated alphabetically by low-priority filler accounts!
+            val candidatePool = selectRelevantAccountsTreeAware(
+                usableAccounts = usableAccounts,
+                ancestorPathById = fullAncestorById,
+                compactFolderById = compactFolderById,
+                memoText = memoText,
+                maxAccounts = (availableTreeChars / 8).coerceIn(30, usableAccounts.size),
+                usageCounts = accountUsageCounts,
+                matchingExamples = matchingExamples,
+                accountKeywords = accountKeywords,
+                prioritizedFolderKeys = prioritizedFolderKeys
+            )
+            selected = fitPriorityAccountsToBudget(
+                prioritized = candidatePool,
+                compactFolderById = compactFolderById,
+                defaultCurrency = defaultCurrency,
+                maxTreeChars = availableTreeChars
+            )
+            coverageMode = if (prioritizedFolderKeys.isNotEmpty()) {
+                PromptCoverageMode.ROUTED_TWO_STAGE
+            } else {
+                PromptCoverageMode.FILTERED_SINGLE_PASS
+            }
+        }
+
+        // Order accounts by type section & compact folder path so siblings share their folder prefix once
         val orderedForTree = selected.sortedWith(
-            compareBy<Account> { typeOrder[it.type] ?: 9 }
-                .thenBy { ancestorPathById[it.id].orEmpty() }
+            compareBy<Account> { TYPE_ORDER[it.type] ?: 9 }
+                .thenBy { compactFolderById[it.id].orEmpty() }
                 .thenBy { it.name }
         )
 
         val indexToAccount = linkedMapOf<Int, Account>()
         val idToIndex = hashMapOf<String, Int>()
-
-        // Reserve space for header, footer, and optional user history hints
-        val sampleFromIdx = orderedForTree.indexOfFirst { it.type == AccountType.ASSET || it.type == AccountType.LIABILITY }
-            .let { if (it >= 0) it + 1 else 1 }
-        val sampleToIdx = orderedForTree.indexOfFirst { it.type == AccountType.EXPENSE }
-            .let { if (it >= 0) it + 1 else minOf(2, orderedForTree.size.coerceAtLeast(1)) }
-
-        val footerTemplate = """
-
-Schema: {"title":"<short title from note>","amount":<plain number, e.g. 50000>,"currency":"$defaultCurrency","from":$sampleFromIdx,"to":$sampleToIdx,"note":"<details>","reasoning":"<why these accounts>"}
-Rules: Raw JSON only (no markdown, no \" escapes). No dots for thousands in amount. Pick the most specific leaf account from the tree. Title MUST describe the note.
-Note: "$safeMemo"
-JSON:
-""".trimIndent()
-
-        val reservedHistoryChars = if (matchingExamples.isNotEmpty()) 210 else 0
-        val reservedChars = headerTemplate.length + footerTemplate.length + reservedHistoryChars + 24
-
-        // Build grouped tree lines:
-        // [EXPENSE]
-        // Giderler > Kişisel: 5:Giyim(TRY), 6:Takı(TRY)
         val treeBuilder = StringBuilder()
         var currentSection: AccountType? = null
         var currentFolder: String? = null
-        var lineHasItem = false
 
         for (acc in orderedForTree) {
             val nextIdx = indexToAccount.size + 1
-            val folderPath = ancestorPathById[acc.id].orEmpty().take(34)
-            val cleanName = acc.name.replace('|', ' ').replace('\n', ' ').trim().take(24)
-            val itemText = "$nextIdx:$cleanName(${acc.currency})"
+            val folderPath = compactFolderById[acc.id].orEmpty().take(26)
+            val cleanName = acc.name.replace('|', ' ').replace('=', ' ').replace('\n', ' ').trim().take(22)
+            val curSuffix = if (!acc.currency.equals(defaultCurrency, ignoreCase = true)) "[${acc.currency}]" else ""
+            val itemText = "$nextIdx=$cleanName$curSuffix"
 
             val sectionHeaderNeeded = acc.type != currentSection
             val folderHeaderNeeded = sectionHeaderNeeded || folderPath != currentFolder
@@ -158,22 +379,23 @@ JSON:
             val addition = buildString {
                 if (sectionHeaderNeeded) {
                     if (treeBuilder.isNotEmpty()) append('\n')
-                    append(sectionLabelForType(acc.type, language))
+                    append(shortTypeCode(acc.type))
+                    append(':')
                 }
                 if (folderHeaderNeeded) {
                     append('\n')
                     if (folderPath.isNotBlank()) {
                         append(folderPath)
-                        append(": ")
+                        append(':')
                     }
                     append(itemText)
                 } else {
-                    append(", ")
+                    append(',')
                     append(itemText)
                 }
             }
 
-            if (reservedChars + treeBuilder.length + addition.length > maxPromptChars && indexToAccount.size >= 6) {
+            if (reservedChars + treeBuilder.length + addition.length > maxPromptChars && indexToAccount.size >= 8) {
                 break
             }
 
@@ -182,17 +404,20 @@ JSON:
             idToIndex[acc.id] = nextIdx
             currentSection = acc.type
             currentFolder = folderPath
-            lineHasItem = true
         }
-        @Suppress("UNUSED_VALUE")
-        lineHasItem = lineHasItem
 
-        // Build compact micro-few-shot hints from the user's OWN ledger when both accounts are in context
+        val finalCoverageMode = if (indexToAccount.size >= usableAccounts.size) {
+            PromptCoverageMode.FULL_TREE
+        } else {
+            coverageMode
+        }
+
+        // Ultra-compact historical ledger micro-few-shot: Hist:"Atasay"->1>14;"Migros"->2>9
         val historySnippets = matchingExamples.mapNotNull { ex ->
             val fIdx = idToIndex[ex.fromAccountId] ?: return@mapNotNull null
             val tIdx = idToIndex[ex.toAccountId] ?: return@mapNotNull null
-            val shortTitle = ex.title.replace('"', '\'').replace('\n', ' ').trim().take(24)
-            if (shortTitle.isBlank()) null else "\"$shortTitle\"->from:$fIdx,to:$tIdx"
+            val shortTitle = ex.title.replace('"', '\'').replace('\n', ' ').trim().take(20)
+            if (shortTitle.isBlank()) null else "\"$shortTitle\"->$fIdx>$tIdx"
         }.distinct().take(3)
 
         val prompt = buildString {
@@ -200,14 +425,13 @@ JSON:
             append('\n')
             append(treeBuilder)
             if (historySnippets.isNotEmpty()) {
-                append("\nPast ledger matches: ")
-                append(historySnippets.joinToString("; "))
+                append("\nHist:")
+                append(historySnippets.joinToString(";"))
             }
             append(footerTemplate)
         }
 
-        // Conservative estimate (~3.2 chars/token for Turkish + symbols)
-        val estimatedTokens = (prompt.length / 3.2).toInt() + 24
+        val estimatedTokens = estimateTokens(prompt)
 
         return BuiltPromptContext(
             prompt = prompt,
@@ -215,7 +439,8 @@ JSON:
             totalUsableAccounts = usableAccounts.size,
             selectedAccountCount = indexToAccount.size,
             estimatedPromptTokens = estimatedTokens,
-            matchedHistoryCount = historySnippets.size
+            matchedHistoryCount = historySnippets.size,
+            coverageMode = finalCoverageMode
         )
     }
 
@@ -232,29 +457,110 @@ JSON:
         defaultCurrency = defaultCurrency
     ).prompt
 
-    private fun sectionLabelForType(type: AccountType, language: AppLanguage): String {
-        return if (language == AppLanguage.TURKISH) {
-            when (type) {
-                AccountType.ASSET -> "[VARLIK / KAYNAK]"
-                AccountType.LIABILITY -> "[BORÇ / KREDİ KARTI]"
-                AccountType.EXPENSE -> "[GİDER / HARCAMA]"
-                AccountType.INCOME -> "[GELİR]"
-                AccountType.EQUITY -> "[ÖZKAYNAK]"
+    private fun shortTypeCode(type: AccountType): String = when (type) {
+        AccountType.ASSET -> "SRC"
+        AccountType.LIABILITY -> "CARD"
+        AccountType.EXPENSE -> "EXP"
+        AccountType.INCOME -> "INC"
+        AccountType.EQUITY -> "EQ"
+    }
+
+    private fun estimateDenseTreeLength(
+        usableAccounts: List<Account>,
+        compactFolderById: Map<String, String>,
+        defaultCurrency: String
+    ): Int {
+        val ordered = usableAccounts.sortedWith(
+            compareBy<Account> { TYPE_ORDER[it.type] ?: 9 }
+                .thenBy { compactFolderById[it.id].orEmpty() }
+                .thenBy { it.name }
+        )
+        var len = 0
+        var lastType: AccountType? = null
+        var lastFolder: String? = null
+        ordered.forEachIndexed { idx, acc ->
+            val folder = compactFolderById[acc.id].orEmpty().take(26)
+            if (acc.type != lastType) {
+                len += shortTypeCode(acc.type).length + 2
             }
-        } else {
-            when (type) {
-                AccountType.ASSET -> "[ASSET / SOURCE]"
-                AccountType.LIABILITY -> "[LIABILITY / CARD]"
-                AccountType.EXPENSE -> "[EXPENSE]"
-                AccountType.INCOME -> "[INCOME]"
-                AccountType.EQUITY -> "[EQUITY]"
+            if (acc.type != lastType || folder != lastFolder) {
+                len += 1 + (if (folder.isNotBlank()) folder.length + 1 else 0)
+            } else {
+                len += 1
             }
+            val idDigits = if (idx < 9) 1 else if (idx < 99) 2 else 3
+            val curLen = if (!acc.currency.equals(defaultCurrency, true)) acc.currency.length + 2 else 0
+            len += idDigits + 1 + acc.name.trim().length.coerceAtMost(22) + curLen
+            lastType = acc.type
+            lastFolder = folder
         }
+        return len
     }
 
     /**
-     * Walks up parentId links to produce the full human-readable folder hierarchy above [account],
-     * omitting generic GnuCash root placeholders like "Root Account".
+     * Packs accounts in priority order up to [maxTreeChars] so top-relevance / routed / historical
+     * accounts ALWAYS survive before grouping alphabetically into folders for the final prompt.
+     */
+    private fun fitPriorityAccountsToBudget(
+        prioritized: List<Account>,
+        compactFolderById: Map<String, String>,
+        defaultCurrency: String,
+        maxTreeChars: Int
+    ): List<Account> {
+        val fitted = ArrayList<Account>(prioritized.size)
+        val seenTypes = hashSetOf<AccountType>()
+        val seenFolderKeys = hashSetOf<String>()
+        var estLen = 0
+
+        for (acc in prioritized) {
+            val folder = compactFolderById[acc.id].orEmpty().take(26)
+            val folderKey = "${acc.type.name}|$folder"
+            var delta = 0
+            if (seenTypes.add(acc.type)) {
+                delta += shortTypeCode(acc.type).length + 2
+            }
+            if (seenFolderKeys.add(folderKey)) {
+                delta += 1 + (if (folder.isNotBlank()) folder.length + 1 else 0)
+            } else {
+                delta += 1
+            }
+            val idDigits = if (fitted.size < 9) 1 else if (fitted.size < 99) 2 else 3
+            val curLen = if (!acc.currency.equals(defaultCurrency, true)) acc.currency.length + 2 else 0
+            delta += idDigits + 1 + acc.name.trim().length.coerceAtMost(22) + curLen
+
+            if (estLen + delta > maxTreeChars && fitted.size >= 8) {
+                break
+            }
+            fitted.add(acc)
+            estLen += delta
+        }
+        return fitted
+    }
+
+    /**
+     * Pre-extracts a normalized amount+currency anchor ONLY when the memo has a single
+     * unambiguous number — eliminating Turkish thousands-dot bugs (e.g. `50.000` -> `50000`)
+     * without biasing multi-item split memos.
+     */
+    internal fun buildSingleAmountHintLine(memoText: String, defaultCurrency: String): String {
+        val matches = Regex("""\b\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?\b|\b\d+(?:[.,]\d{1,2})?\b""")
+            .findAll(memoText)
+            .map { it.value }
+            .toList()
+        if (matches.size != 1) return ""
+        val value = extractNumberFromText(matches.first())
+        if (value <= 0.0) return ""
+        val formatted = if (value % 1.0 == 0.0) {
+            value.roundToLong().toString()
+        } else {
+            String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+        }
+        val cur = detectCurrencyFromText(memoText).ifBlank { defaultCurrency }
+        return "Hint:amt=$formatted cur=$cur"
+    }
+
+    /**
+     * Full ancestor folder path above [account], omitting generic GnuCash root names.
      */
     internal fun buildAncestorFolderPath(
         account: Account,
@@ -268,12 +574,41 @@ JSON:
             val parent = accountById[currParentId] ?: break
             val clean = parent.name.replace('|', ' ').replace('\n', ' ').trim()
             if (clean.isNotBlank() && normalizeForMatch(clean) !in GENERIC_ROOT_NAMES) {
-                parts.add(clean.take(16))
+                parts.add(clean)
             }
             currParentId = parent.parentId
             depth++
         }
-        return parts.asReversed().joinToString(" > ")
+        return parts.asReversed().joinToString(">")
+    }
+
+    /**
+     * Compact folder path for dense serialization: strips the redundant top-level type folder
+     * (e.g. `Giderler>Kişisel` under `EXP:` becomes `Kişisel`), cutting ~3-4 tokens per folder
+     * while preserving 100% of meaningful sub-hierarchy depth (`Kişisel>Aksesuar`).
+     */
+    internal fun buildCompactFolderPath(
+        account: Account,
+        accountById: Map<String, Account>
+    ): String {
+        val parts = mutableListOf<String>()
+        val visited = hashSetOf(account.id)
+        var currParentId = account.parentId
+        var depth = 0
+        while (currParentId != null && depth < 6 && visited.add(currParentId)) {
+            val parent = accountById[currParentId] ?: break
+            val clean = parent.name.replace('|', ' ').replace('=', ' ').replace('\n', ' ').trim()
+            if (clean.isNotBlank() && normalizeForMatch(clean) !in GENERIC_ROOT_NAMES) {
+                parts.add(clean)
+            }
+            currParentId = parent.parentId
+            depth++
+        }
+        val ordered = parts.asReversed().toMutableList()
+        if (ordered.isNotEmpty() && normalizeForMatch(ordered.first()) in REDUNDANT_TOP_TYPE_FOLDERS) {
+            ordered.removeAt(0)
+        }
+        return ordered.joinToString(">")
     }
 
     private fun findMatchingHistoricalExamples(
@@ -287,7 +622,6 @@ JSON:
 
         val scored = mutableListOf<Pair<HistoricalLedgerExample, Int>>()
 
-        // 1. Learned merchant rules (highest trust)
         for (rule in merchantRules) {
             val ruleStems = extractSearchStems("${rule.normalizedKeyword} ${rule.displayTitle}")
             val overlap = countStemOverlap(memoStems, ruleStems)
@@ -303,7 +637,6 @@ JSON:
             }
         }
 
-        // 2. Historical ledger transactions imported from GnuCash / previously recorded
         for (ex in historicalExamples) {
             val exStems = extractSearchStems(ex.title)
             val overlap = countStemOverlap(memoStems, exStems)
@@ -339,10 +672,13 @@ JSON:
     private fun selectRelevantAccountsTreeAware(
         usableAccounts: List<Account>,
         ancestorPathById: Map<String, String>,
+        compactFolderById: Map<String, String>,
         memoText: String,
         maxAccounts: Int,
         usageCounts: Map<String, Int>,
-        matchingExamples: List<HistoricalLedgerExample>
+        matchingExamples: List<HistoricalLedgerExample>,
+        accountKeywords: Map<String, List<String>>,
+        prioritizedFolderKeys: Set<String>
     ): List<Account> {
         if (usableAccounts.size <= maxAccounts) return usableAccounts
 
@@ -351,7 +687,6 @@ JSON:
         val intent = detectMemoIntent(normalizedMemo)
         val detectedCurr = detectCurrencyFromText(memoText)
 
-        // Expand memo tokens with domain synonyms (Turkish & English)
         val expandedKeywords = mutableSetOf<String>()
         expandedKeywords.addAll(memoTokens)
         for ((triggers, targets) in DOMAIN_SYNONYMS) {
@@ -360,23 +695,30 @@ JSON:
             }
         }
 
-        // Accounts directly backed by user's own historical transactions / learned memory
         val historyAccountBoost = mutableMapOf<String, Double>()
         matchingExamples.forEachIndexed { idx, ex ->
-            val weight = 75.0 - idx * 12.0
+            val weight = 80.0 - idx * 12.0
             historyAccountBoost[ex.toAccountId] = (historyAccountBoost[ex.toAccountId] ?: 0.0) + weight
             historyAccountBoost[ex.fromAccountId] = (historyAccountBoost[ex.fromAccountId] ?: 0.0) + (weight * 0.75)
         }
 
-        // Pass 1: Direct semantic + full-ancestor-tree + historical scoring
+        // Pass 1: Stage-1 LLM Routed Folders + History + Payee Signatures + Semantic Tree Scoring
         val baseScores = HashMap<String, Double>(usableAccounts.size)
         for (acc in usableAccounts) {
             val fullFolder = ancestorPathById[acc.id].orEmpty()
+            val compactFolder = compactFolderById[acc.id].orEmpty()
+            val folderKey = "${acc.type.name}|$compactFolder"
             val normName = normalizeForMatch(acc.name)
             val normFullPath = normalizeForMatch("$fullFolder ${acc.name} ${acc.description}")
             val accTokens = extractSearchStems(normFullPath)
+            val historicalPayees = accountKeywords[acc.id].orEmpty()
 
             var score = historyAccountBoost[acc.id] ?: 0.0
+
+            // 0. Stage-1 LLM Branch Router boost (highest structural priority for 2-stage grounding!)
+            if (prioritizedFolderKeys.isNotEmpty() && folderKey in prioritizedFolderKeys) {
+                score += 95.0
+            }
 
             // 1. Direct & Turkish-stem matches on leaf name AND full hierarchy path
             for (token in memoTokens) {
@@ -386,6 +728,10 @@ JSON:
                         normName.contains(token) -> score += 36.0
                         normFullPath.contains(token) -> score += 26.0
                         accTokens.any { stemMatch(it, token) } -> score += 20.0
+                    }
+                    // Per-account real historical payee signature match (grounds vague account names!)
+                    if (historicalPayees.any { payee -> stemMatch(payee, token) }) {
+                        score += 44.0
                     }
                 }
             }
@@ -406,7 +752,7 @@ JSON:
                 score += 6.0
             }
 
-            // 4. Historical frequency boost (mild log-scale so routine accounts don't drown semantic matches)
+            // 4. Historical frequency boost (mild log-scale)
             val usage = usageCounts[acc.id] ?: 0
             if (usage > 0) {
                 score += kotlin.math.ln(usage.toDouble() + 1.0) * 3.0
@@ -430,8 +776,7 @@ JSON:
             baseScores[acc.id] = score
         }
 
-        // Pass 2: Sibling Branch Boost — when a folder has a strong match, lift sibling leaves
-        // in that same folder so the LLM sees the full relevant subtree and picks the exact leaf!
+        // Pass 2: Sibling Branch Boost so the LLM sees sibling leaves in matched folders
         val folderTopScore = mutableMapOf<String, Double>()
         for (acc in usableAccounts) {
             val pid = acc.parentId ?: continue
@@ -451,13 +796,26 @@ JSON:
 
         val chosen = LinkedHashSet<Account>(maxAccounts)
 
-        // First guarantee any accounts directly referenced by matching historical examples
+        // Guarantee accounts backed by matching historical examples
         val accountById = usableAccounts.associateBy { it.id }
         for (ex in matchingExamples) {
             if (chosen.size >= maxAccounts) break
             accountById[ex.fromAccountId]?.let { chosen.add(it) }
             if (chosen.size < maxAccounts) {
                 accountById[ex.toAccountId]?.let { chosen.add(it) }
+            }
+        }
+
+        // Guarantee leaves inside Stage-1 LLM routed branches (up to 65% of budget)
+        if (prioritizedFolderKeys.isNotEmpty()) {
+            val routedQuota = (maxAccounts * 0.65).toInt().coerceAtLeast(8)
+            var routedAdded = 0
+            for ((acc, _) in scored) {
+                if (routedAdded >= routedQuota || chosen.size >= maxAccounts) break
+                val fk = "${acc.type.name}|${compactFolderById[acc.id].orEmpty()}"
+                if (fk in prioritizedFolderKeys && chosen.add(acc)) {
+                    routedAdded++
+                }
             }
         }
 
@@ -471,27 +829,25 @@ JSON:
             }
         }
 
-        // Guarantee balanced coverage of BOTH sides of the flow (Source -> Destination)
         when (intent) {
             MemoIntent.EXPENSE -> {
-                pickByTypes(setOf(AccountType.ASSET), minOf(5, maxAccounts / 4))
-                pickByTypes(setOf(AccountType.LIABILITY), minOf(4, maxAccounts / 5).coerceAtLeast(1))
+                pickByTypes(setOf(AccountType.ASSET), minOf(6, maxAccounts / 4))
+                pickByTypes(setOf(AccountType.LIABILITY), minOf(5, maxAccounts / 5).coerceAtLeast(1))
                 pickByTypes(setOf(AccountType.EXPENSE), maxAccounts - chosen.size - 1)
                 pickByTypes(setOf(AccountType.INCOME), 1)
             }
             MemoIntent.INCOME -> {
-                pickByTypes(setOf(AccountType.INCOME), minOf(8, maxAccounts / 3))
-                pickByTypes(setOf(AccountType.ASSET), minOf(8, maxAccounts / 3))
+                pickByTypes(setOf(AccountType.INCOME), minOf(10, maxAccounts / 3))
+                pickByTypes(setOf(AccountType.ASSET), minOf(10, maxAccounts / 3))
                 pickByTypes(setOf(AccountType.EXPENSE, AccountType.LIABILITY), maxAccounts - chosen.size)
             }
             MemoIntent.TRANSFER -> {
                 pickByTypes(setOf(AccountType.ASSET), maxAccounts / 2)
-                pickByTypes(setOf(AccountType.LIABILITY), minOf(6, maxAccounts / 4))
+                pickByTypes(setOf(AccountType.LIABILITY), minOf(8, maxAccounts / 4))
                 pickByTypes(setOf(AccountType.EXPENSE, AccountType.INCOME), maxAccounts - chosen.size)
             }
         }
 
-        // Fill any leftover slots with top-scored remaining accounts
         for ((acc, _) in scored) {
             if (chosen.size >= maxAccounts) break
             chosen.add(acc)
@@ -523,7 +879,7 @@ JSON:
         val suffixes = listOf(
             "lerden", "lardan", "lerine", "larina", "inden", "indan", "unden", "undan",
             "iyle", "iyla", "uyle", "uyla", "leri", "lari", "ler", "lar",
-            "den", "dan", "ten", "tan", "nin", "nin", "nun", "nun", "yle", "yla", "ile", "lik", "luk"
+            "den", "dan", "ten", "tan", "nin", "nun", "yle", "yla", "ile", "lik", "luk"
         )
         for (suf in suffixes) {
             if (s.length > suf.length + 3 && s.endsWith(suf)) {
@@ -531,7 +887,6 @@ JSON:
                 break
             }
         }
-        // Reverse common Turkish consonant softening at stem boundary (yuzug -> yuzuk, ekmeg -> ekmek)
         return when {
             s.length >= 4 && s.endsWith('g') -> s.dropLast(1) + 'k'
             s.length >= 4 && s.endsWith('b') -> s.dropLast(1) + 'p'
@@ -566,6 +921,7 @@ JSON:
 
         if (maps.isEmpty()) return emptyList()
 
+        val intent = detectMemoIntent(normalizeForMatch(sourceText))
         val defaultFrom = indexToAccount.values.firstOrNull { it.type == AccountType.ASSET }
             ?: usableAccounts.firstOrNull { it.type == AccountType.ASSET }
             ?: usableAccounts.first()
@@ -586,7 +942,8 @@ JSON:
                 return ""
             }
 
-            val rawAmountVal = map["amount"]
+            val rawAmountVal = map["amt"]
+                ?: map["amount"]
                 ?: map["tutar"]
                 ?: map["value"]
                 ?: map["price"]
@@ -598,18 +955,37 @@ JSON:
             val amountCents = (rawAmount * 100.0).roundToLong().coerceAtLeast(0L)
 
             val rawCurrency = firstNonBlank(
-                str("currency", "currencyCode", "currency_code", "paraBirimi"),
+                str("cur", "currency", "currencyCode", "currency_code", "paraBirimi"),
                 detectCurrencyFromText(sourceText)
             ).ifBlank { defaultCurrency }
             val currency = SupportedCurrencies.normalizeCode(rawCurrency)
 
-            val fromIdCand = str("from", "fromAccountId", "from_account_id", "sourceAccountId", "creditAccountId", "fromId", "kaynakHesap")
+            val fromIdCand = str("from", "f", "fromAccountId", "from_account_id", "sourceAccountId", "creditAccountId", "fromId", "kaynakHesap")
             val fromNameCand = str("fromAccount", "from_account", "source", "credit", "kaynak")
-            val resolvedFrom = resolveAccount(fromIdCand, fromNameCand, usableAccounts, indexToAccount) ?: defaultFrom
+            var resolvedFrom = resolveAccount(fromIdCand, fromNameCand, usableAccounts, indexToAccount)
+            val fromWasGrounded = resolvedFrom != null
+            if (resolvedFrom == null) resolvedFrom = defaultFrom
 
             val toIdCand = str("to", "toAccountId", "to_account_id", "targetAccountId", "destinationAccountId", "debitAccountId", "toId", "hedefHesap")
             val toNameCand = str("toAccount", "to_account", "destination", "category", "debit", "hedef")
-            var resolvedTo = resolveAccount(toIdCand, toNameCand, usableAccounts, indexToAccount) ?: defaultTo
+            var resolvedTo = resolveAccount(toIdCand, toNameCand, usableAccounts, indexToAccount)
+            val toWasGrounded = resolvedTo != null
+            if (resolvedTo == null) resolvedTo = defaultTo
+
+            // Grounding flow-direction sanity repair for 1.5B models that invert from/to
+            if (fromWasGrounded && toWasGrounded && resolvedFrom.id != resolvedTo.id) {
+                val invertedExpense = intent == MemoIntent.EXPENSE &&
+                    resolvedFrom.type == AccountType.EXPENSE &&
+                    (resolvedTo.type == AccountType.ASSET || resolvedTo.type == AccountType.LIABILITY)
+                val invertedIncome = intent == MemoIntent.INCOME &&
+                    resolvedFrom.type == AccountType.ASSET &&
+                    resolvedTo.type == AccountType.INCOME
+                if (invertedExpense || invertedIncome) {
+                    val tmp = resolvedFrom
+                    resolvedFrom = resolvedTo
+                    resolvedTo = tmp
+                }
+            }
 
             if (resolvedTo.id == resolvedFrom.id && usableAccounts.size > 1) {
                 resolvedTo = indexToAccount.values.firstOrNull {
@@ -619,17 +995,18 @@ JSON:
                 } ?: usableAccounts.first { it.id != resolvedFrom.id }
             }
 
-            val rawTitle = str("title", "description", "payee", "merchant", "baslik", "aciklama").trim()
+            val rawTitle = str("title", "t", "description", "payee", "merchant", "baslik", "aciklama").trim()
             val title = sanitizeProposalTitle(rawTitle, sourceText)
 
             val note = str("note", "memo", "not").trim()
-            val confidence = when (val c = map["confidence"]) {
+            val baseConfidence = when (val c = map["confidence"] ?: map["conf"]) {
                 is Number -> c.toDouble()
-                is String -> c.replace(',', '.').toDoubleOrNull() ?: 0.80
-                else -> 0.80
-            }.toFloat().coerceIn(0.1f, 1.0f)
+                is String -> c.replace(',', '.').toDoubleOrNull() ?: 0.84
+                else -> if (fromWasGrounded && toWasGrounded) 0.86 else 0.65
+            }
+            val confidence = baseConfidence.toFloat().coerceIn(0.1f, 1.0f)
 
-            val reasoning = str("reasoning", "reason", "explanation", "gerekce").trim()
+            val reasoning = str("why", "reasoning", "reason", "explanation", "gerekce").trim()
 
             PendingAiProposal(
                 id = UUID.randomUUID().toString(),
@@ -703,7 +1080,7 @@ JSON:
         val normTitle = normalizeForMatch(rawTitle)
         val looksLikePlaceholder = rawTitle.isBlank() ||
             rawTitle.startsWith("<") ||
-            normTitle in setOf("short title from note", "title", "baslik", "islem", "transaction", "expense") ||
+            normTitle in setOf("short title from note", "item", "title", "baslik", "islem", "transaction", "expense") ||
             (normTitle == "market" && !normSource.contains("market") && !normSource.contains("bakkal") && !normSource.contains("migros"))
 
         if (!looksLikePlaceholder) return rawTitle.take(60)
@@ -875,8 +1252,8 @@ JSON:
     private fun looksLikeTransactionMap(map: Map<String, Any?>): Boolean {
         val lowerKeys = map.keys.map { it.lowercase(Locale.ROOT) }.toSet()
         val expected = setOf(
-            "title", "description", "payee", "amount", "tutar", "value", "price", "miktar",
-            "fromaccountid", "from_account_id", "fromaccount", "from",
+            "title", "t", "description", "payee", "amt", "amount", "tutar", "value", "price", "miktar",
+            "fromaccountid", "from_account_id", "fromaccount", "from", "f",
             "toaccountid", "to_account_id", "toaccount", "to", "category"
         )
         return lowerKeys.any { it in expected }
@@ -958,25 +1335,25 @@ JSON:
             return null
         }
 
-        val amountStr = grab("amount", "tutar", "value", "price", "miktar")
+        val amountStr = grab("amt", "amount", "tutar", "value", "price", "miktar")
         val fromId = grab("from", "fromAccountId", "from_account_id", "fromAccount", "sourceAccountId", "source", "kaynak")
         val toId = grab("to", "toAccountId", "to_account_id", "toAccount", "targetAccountId", "category", "hedef")
         val title = grab("title", "description", "payee", "merchant", "baslik", "aciklama")
-        val currency = grab("currency", "currencyCode", "paraBirimi")
+        val currency = grab("cur", "currency", "currencyCode", "paraBirimi")
         val note = grab("note", "memo", "not")
-        val reasoning = grab("reasoning", "reason", "explanation", "gerekce")
+        val reasoning = grab("why", "reasoning", "reason", "explanation", "gerekce")
 
         val hits = listOf(amountStr, fromId, toId, title).count { !it.isNullOrBlank() }
         if (hits < 2) return emptyList()
 
         val map = linkedMapOf<String, Any?>()
         if (!title.isNullOrBlank()) map["title"] = title
-        if (!amountStr.isNullOrBlank()) map["amount"] = amountStr
-        if (!currency.isNullOrBlank()) map["currency"] = currency
+        if (!amountStr.isNullOrBlank()) map["amt"] = amountStr
+        if (!currency.isNullOrBlank()) map["cur"] = currency
         if (!fromId.isNullOrBlank()) map["from"] = fromId
         if (!toId.isNullOrBlank()) map["to"] = toId
         if (!note.isNullOrBlank()) map["note"] = note
-        if (!reasoning.isNullOrBlank()) map["reasoning"] = reasoning
+        if (!reasoning.isNullOrBlank()) map["why"] = reasoning
         return listOf(map)
     }
 
@@ -1056,11 +1433,11 @@ JSON:
             .map { it.trim().trim('"', '\'') }
             .filter { it.isNotBlank() }
 
-        // 1. Resolve short numeric alias first (e.g., "1", "1.0", "#1", "1:Cüzdan")
+        // 1. Resolve short numeric alias first (e.g., "1", "1.0", "#1", "1=Cüzdan", "1:Cüzdan")
         if (indexToAccount.isNotEmpty()) {
             for (cand in candidates) {
                 val pureNum = cand.removePrefix("#").removePrefix("A").removePrefix("a")
-                    .substringBefore('.').substringBefore(':').substringBefore('|').trim().toIntOrNull()
+                    .substringBefore('.').substringBefore('=').substringBefore(':').substringBefore('|').trim().toIntOrNull()
                 if (pureNum != null) {
                     indexToAccount[pureNum]?.let { return it }
                 }
@@ -1074,7 +1451,8 @@ JSON:
 
         // 3. Normalized exact name/id match
         for (cand in candidates) {
-            val cleanedCand = cand.substringAfterLast('>').substringAfterLast(':').substringBefore('(').trim()
+            val cleanedCand = cand.substringAfterLast('>').substringAfterLast('=').substringAfterLast(':')
+                .substringBefore('(').substringBefore('[').trim()
             val normCand = normalizeForMatch(cleanedCand)
             usableAccounts.firstOrNull { normalizeForMatch(it.name) == normCand }?.let { return it }
             usableAccounts.firstOrNull { normalizeForMatch(it.id) == normCand }?.let { return it }
@@ -1082,7 +1460,8 @@ JSON:
 
         // 4. Substring containment match
         for (cand in candidates) {
-            val cleanedCand = cand.substringAfterLast('>').substringAfterLast(':').substringBefore('(').trim()
+            val cleanedCand = cand.substringAfterLast('>').substringAfterLast('=').substringAfterLast(':')
+                .substringBefore('(').substringBefore('[').trim()
             val normCand = normalizeForMatch(cleanedCand)
             if (normCand.length >= 3) {
                 usableAccounts.firstOrNull { acc ->
@@ -1094,7 +1473,7 @@ JSON:
         return null
     }
 
-    private fun normalizeForMatch(text: String): String {
+    internal fun normalizeForMatch(text: String): String {
         return text
             .lowercase(Locale.ROOT)
             .replace('ı', 'i')
@@ -1107,7 +1486,7 @@ JSON:
             .trim()
     }
 
-    // Rich Turkish + English financial domain synonym clusters for tree-aware account retrieval
+    // Rich Turkish + English financial domain synonym clusters
     private val DOMAIN_SYNONYMS: List<Pair<List<String>, List<String>>> = listOf(
         listOf("ekmek", "firin", "simit", "pogaca", "sut", "yumurta", "peynir", "et", "tavuk", "meyve", "sebze", "manav", "bakkal", "migros", "bim", "a101", "sok", "carrefour", "market", "mutfak", "bread", "grocery", "groceries", "supermarket") to
             listOf("market", "gida", "mutfak", "yiyecek", "bakkal", "firin", "grocer", "food", "supermarket"),

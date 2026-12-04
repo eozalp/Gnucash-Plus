@@ -1038,7 +1038,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             if (pendingMemos.isEmpty()) return@launch
             val accountsSnapshot = repository.getAllAccountsSnapshot()
             val usageCounts = repository.getAccountUsageCounts()
-            val historicalExamples = repository.getRecentLedgerExamples(limit = 800)
+            val groundingBundle = repository.getLedgerGroundingBundle(exampleLimit = 800)
             val merchantRules = repository.getAllMerchantRules()
 
             localLlmEngine.wakeProcessAndSleep(
@@ -1047,8 +1047,9 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 language = _language.value,
                 defaultCurrency = _baseCurrency.value,
                 accountUsageCounts = usageCounts,
-                historicalExamples = historicalExamples,
+                historicalExamples = groundingBundle.examples,
                 merchantRules = merchantRules,
+                accountKeywords = groundingBundle.accountKeywords,
                 onMemoProcessed = { memo, proposals ->
                     for (proposal in proposals) {
                         repository.savePendingProposal(proposal)

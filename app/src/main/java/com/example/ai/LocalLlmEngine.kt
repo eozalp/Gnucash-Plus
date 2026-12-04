@@ -428,6 +428,7 @@ class LocalLlmEngine(context: Context) {
         accountUsageCounts: Map<String, Int> = emptyMap(),
         historicalExamples: List<HistoricalLedgerExample> = emptyList(),
         merchantRules: List<MerchantRuleEntity> = emptyList(),
+        accountKeywords: Map<String, List<String>> = emptyMap(),
         onMemoProcessed: suspend (VoiceMemo, List<PendingAiProposal>) -> Unit,
         onMemoFailed: suspend (VoiceMemo, String) -> Unit
     ) = withContext(Dispatchers.IO) {
@@ -464,6 +465,12 @@ class LocalLlmEngine(context: Context) {
                 AppDebugLog.i("LLM", "Engine awake in ${System.currentTimeMillis() - t0} ms")
 
                 val effectiveMaxTokens = inferSafeMaxTokens(info.fileName, defaultLimit = 2048)
+                val useTwoStage = LlmPromptAndParser.shouldUseTwoStageRouting(
+                    accounts = accounts,
+                    defaultCurrency = defaultCurrency,
+                    maxModelTokens = effectiveMaxTokens
+                )
+                val accountNameById = accounts.associate { it.id to it.name }
 
                 // 2. PROCESS ONE BY ONE with isolated session/conversation per voice memo
                 memos.forEachIndexed { index, memo ->
@@ -474,23 +481,47 @@ class LocalLlmEngine(context: Context) {
                         currentMemoText = memo.text
                     )
 
-                    val promptCtx = LlmPromptAndParser.buildPromptContext(
-                        memoText = memo.text,
-                        accounts = accounts,
-                        language = language,
-                        defaultCurrency = defaultCurrency,
-                        maxModelTokens = effectiveMaxTokens,
-                        accountUsageCounts = accountUsageCounts,
-                        historicalExamples = historicalExamples,
-                        merchantRules = merchantRules
-                    )
-
-                    AppDebugLog.i(
-                        "LLM",
-                        "Context optimized for memo ${index + 1}/${memos.size}: accounts=${promptCtx.totalUsableAccounts}->${promptCtx.selectedAccountCount}, historyMatches=${promptCtx.matchedHistoryCount}, promptChars=${promptCtx.prompt.length}, estTokens~${promptCtx.estimatedPromptTokens}/$effectiveMaxTokens"
-                    )
-
                     try {
+                        // Optional Stage 1 (only for massive 160-500+ account books that exceed 1 dense pass):
+                        // Show 100% of folder branches -> LLM selects exact relevant branches before leaf grounding.
+                        val routedFolders: Set<String> = if (useTwoStage) {
+                            val routerCtx = LlmPromptAndParser.buildBranchRouterContext(
+                                memoText = memo.text,
+                                accounts = accounts,
+                                defaultCurrency = defaultCurrency,
+                                maxModelTokens = effectiveMaxTokens,
+                                accountKeywords = accountKeywords
+                            )
+                            val rStart = System.currentTimeMillis()
+                            val rawBranches = activeRunner.generate(routerCtx.prompt)
+                            val picked = LlmPromptAndParser.parseRoutedBranchKeys(rawBranches, routerCtx.branchIdToFolderKey)
+                            AppDebugLog.i(
+                                "LLM",
+                                "Stage-1 Branch Router (${System.currentTimeMillis() - rStart}ms): branches=${routerCtx.totalBranches}, estTokens~${routerCtx.estimatedPromptTokens}/$effectiveMaxTokens, picked=${picked.size} (${picked.joinToString(",")})"
+                            )
+                            picked
+                        } else {
+                            emptySet()
+                        }
+
+                        val promptCtx = LlmPromptAndParser.buildPromptContext(
+                            memoText = memo.text,
+                            accounts = accounts,
+                            language = language,
+                            defaultCurrency = defaultCurrency,
+                            maxModelTokens = effectiveMaxTokens,
+                            accountUsageCounts = accountUsageCounts,
+                            historicalExamples = historicalExamples,
+                            merchantRules = merchantRules,
+                            accountKeywords = accountKeywords,
+                            prioritizedFolderKeys = routedFolders
+                        )
+
+                        AppDebugLog.i(
+                            "LLM",
+                            "Prompt ready [${promptCtx.coverageMode}] memo ${index + 1}/${memos.size}: coverage=${promptCtx.selectedAccountCount}/${promptCtx.totalUsableAccounts} (${promptCtx.coveragePercent}%), hist=${promptCtx.matchedHistoryCount}, chars=${promptCtx.prompt.length}, estTokens~${promptCtx.estimatedPromptTokens}/$effectiveMaxTokens"
+                        )
+
                         val inferStart = System.currentTimeMillis()
                         val rawResponse = activeRunner.generate(promptCtx.prompt)
                         val inferMs = System.currentTimeMillis() - inferStart
@@ -507,7 +538,12 @@ class LocalLlmEngine(context: Context) {
                             "Memo ${index + 1}/${memos.size} finished in ${inferMs}ms (outChars=${rawResponse.length}, proposals=${proposals.size})"
                         )
                         if (proposals.isNotEmpty()) {
-                            AppDebugLog.i("LLM", "Parsed OK preview: ${rawResponse.replace('\n', ' ').take(220)}")
+                            val summary = proposals.joinToString(" | ") { p ->
+                                val fName = accountNameById[p.fromAccountId] ?: p.fromAccountId
+                                val tName = accountNameById[p.toAccountId] ?: p.toAccountId
+                                "\"${p.title}\" ${p.amountCents / 100.0} ${p.currencyCode} ($fName -> $tName)"
+                            }
+                            AppDebugLog.i("LLM", "Grounded OK: $summary | raw=${rawResponse.replace('\n', ' ').take(180)}")
                             onMemoProcessed(memo, proposals)
                         } else {
                             val escapedRaw = rawResponse.replace("\r", "").replace("\n", "\\n")
@@ -616,9 +652,9 @@ class LocalLlmEngine(context: Context) {
         return ActivePromptRunner { prompt ->
             val conversationConfig = ConversationConfig(
                 samplerConfig = SamplerConfig(
-                    topK = 20,
-                    topP = 0.9,
-                    temperature = 0.15
+                    topK = 10,
+                    topP = 0.85,
+                    temperature = 0.05
                 )
             )
             engine.createConversation(conversationConfig).use { conversation ->
@@ -698,9 +734,9 @@ class LocalLlmEngine(context: Context) {
             var session: LlmInferenceSession? = null
             try {
                 val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
-                    .setTemperature(0.15f)
-                    .setTopK(20)
-                    .setTopP(0.9f)
+                    .setTemperature(0.05f)
+                    .setTopK(10)
+                    .setTopP(0.85f)
                     .build()
                 session = LlmInferenceSession.createFromOptions(inference, sessionOptions)
                 session.addQueryChunk(prompt)
