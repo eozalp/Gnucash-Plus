@@ -1,17 +1,22 @@
 package com.example.ui.reports
 
+import com.example.data.local.HistoricalRateEntity
 import com.example.model.Account
 import com.example.model.AccountType
 import com.example.model.BalanceSide
 import com.example.model.SplitType
+import com.example.model.SupportedCurrencies
 import com.example.model.TransactionWithSplits
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.util.CurrencyUtils
 import com.example.ui.viewmodel.ReportPeriod
 import java.util.Calendar
+import java.util.GregorianCalendar
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToLong
 
 data class CashFlowSummary(
     val incomeCents: Long,
@@ -137,6 +142,97 @@ data class CurrencyAllocationReport(
     val debtToAssetRatioPct: Float?
 )
 
+data class ReportsDashboardState(
+    val isReady: Boolean = false,
+    val period: ReportPeriod = ReportPeriod.THIS_MONTH,
+    val categoryMode: Int = 0,
+    val selectedCategoryId: String? = null,
+    val inspectedAccountId: String = "",
+    val inspectableAccounts: List<Account> = emptyList(),
+    val cashFlow: CashFlowSummary = CashFlowSummary(0L, 0L, 0L, null, 0L, 0, 1),
+    val netWorthSeries: NetWorthSeries = NetWorthSeries(emptyList(), 0L, 0L, 0L, null),
+    val monthlyFlow: List<MonthlyFlowPoint> = emptyList(),
+    val categoryItems: List<CategoryBreakdownItem> = emptyList(),
+    val topTransactions: List<TopTransactionItem> = emptyList(),
+    val accountReport: AccountTimeSeriesReport? = null,
+    val accountMovers: List<AccountMoverItem> = emptyList(),
+    val currencyReport: CurrencyAllocationReport = CurrencyAllocationReport(emptyList(), 0L, 0L, 0L, null),
+    val historicalRatesCount: Int = 0
+)
+
+/**
+ * Date-indexed historical FX lookup table.
+ * For any timestamp, binary-searches the latest rate snapshot on or before that date
+ * (or earliest snapshot if the transaction predates all snapshots), falling back to current ratesMap.
+ */
+class HistoricalRateLookup(
+    historicalRates: List<HistoricalRateEntity>,
+    private val fallbackRates: Map<String, Double>
+) {
+    private data class DatedRate(val timestampMs: Long, val rateToTry: Double)
+
+    private val seriesByCurrency: Map<String, List<DatedRate>> = buildMap {
+        if (historicalRates.isEmpty()) return@buildMap
+        val grouped = historicalRates.groupBy { it.currencyCode.uppercase(Locale.US) }
+        for ((code, list) in grouped) {
+            val sorted = list.mapNotNull { entry ->
+                val ts = parseIsoDateEndOfDay(entry.dateKey) ?: return@mapNotNull null
+                if (entry.rateToTry <= 0.0) return@mapNotNull null
+                DatedRate(ts, entry.rateToTry)
+            }.sortedBy { it.timestampMs }
+            if (sorted.isNotEmpty()) put(code, sorted)
+        }
+    }
+
+    fun rateToTryAt(currencyCode: String, timestampMs: Long): Double {
+        val code = currencyCode.uppercase(Locale.US)
+        if (code == "TRY") return 1.0
+        val series = seriesByCurrency[code]
+        if (series.isNullOrEmpty()) {
+            return fallbackRates[code] ?: SupportedCurrencies.byCode(code).defaultRateToTry
+        }
+        // Binary search for largest index with series[idx].timestampMs <= timestampMs
+        var low = 0
+        var high = series.lastIndex
+        var best = -1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            if (series[mid].timestampMs <= timestampMs) {
+                best = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        return if (best >= 0) series[best].rateToTry else series.first().rateToTry
+    }
+
+    fun convertCentsAt(
+        amountCents: Long,
+        fromCurrency: String,
+        toCurrency: String,
+        timestampMs: Long
+    ): Long {
+        if (amountCents == 0L) return 0L
+        val from = fromCurrency.uppercase(Locale.US)
+        val to = toCurrency.uppercase(Locale.US)
+        if (from == to) return amountCents
+        val fromRate = rateToTryAt(from, timestampMs)
+        val toRate = rateToTryAt(to, timestampMs)
+        if (toRate <= 0.0) return amountCents
+        return (amountCents.toDouble() * (fromRate / toRate)).roundToLong()
+    }
+
+    private fun parseIsoDateEndOfDay(dateKey: String): Long? {
+        if (dateKey.length < 10 || dateKey[4] != '-' || dateKey[7] != '-') return null
+        val y = dateKey.substring(0, 4).toIntOrNull() ?: return null
+        val m = dateKey.substring(5, 7).toIntOrNull() ?: return null
+        val d = dateKey.substring(8, 10).toIntOrNull() ?: return null
+        if (m !in 1..12 || d !in 1..31) return null
+        return GregorianCalendar(y, m - 1, d, 23, 59, 59).timeInMillis
+    }
+}
+
 /**
  * Pure-Kotlin financial analytics engine for GnuCash Pocket.
  * Computes multi-currency cash flow KPIs, historical net worth trajectories,
@@ -226,8 +322,10 @@ object ReportAnalytics {
         accounts: List<Account>,
         range: Pair<Long, Long>,
         ratesMap: Map<String, Double>,
-        baseCurrency: String
+        baseCurrency: String,
+        historicalRates: List<HistoricalRateEntity> = emptyList()
     ): CashFlowSummary {
+        val fx = HistoricalRateLookup(historicalRates, ratesMap)
         val accMap = accounts.associateBy { it.id }
         var income = 0L
         var expense = 0L
@@ -238,7 +336,7 @@ object ReportAnalytics {
             txnCount++
             for (split in txn.splits) {
                 val acc = accMap[split.accountId] ?: continue
-                val converted = CurrencyUtils.convertCents(split.amountCents, split.currencyCode, baseCurrency, ratesMap)
+                val converted = fx.convertCentsAt(split.amountCents, split.currencyCode, baseCurrency, txn.timestamp)
                 when (acc.type) {
                     AccountType.INCOME -> {
                         income += if (split.type == SplitType.CREDIT) converted else -converted
@@ -280,14 +378,16 @@ object ReportAnalytics {
         range: Pair<Long, Long>,
         ratesMap: Map<String, Double>,
         baseCurrency: String,
-        language: AppLanguage
+        language: AppLanguage,
+        historicalRates: List<HistoricalRateEntity> = emptyList()
     ): NetWorthSeries {
+        val fx = HistoricalRateLookup(historicalRates, ratesMap)
         val checkpoints = buildCheckpoints(period, range.first, range.second)
         val accMap = accounts.associateBy { it.id }
         val sortedTxns = transactions.sortedBy { it.timestamp }
 
-        var runningAssets = 0L
-        var runningLiabilities = 0L
+        // Track native balance per Asset/Liability account so each checkpoint is valued at that date's FX rate
+        val runningNativeByAcc = HashMap<String, Long>(accounts.size)
         var txnIndex = 0
         val points = ArrayList<NetWorthPoint>(checkpoints.size)
 
@@ -297,16 +397,20 @@ object ReportAnalytics {
                 for (split in txn.splits) {
                     val acc = accMap[split.accountId] ?: continue
                     if (acc.type != AccountType.ASSET && acc.type != AccountType.LIABILITY) continue
-                    val amountInAcc = CurrencyUtils.convertCents(split.amountCents, split.currencyCode, acc.currency, ratesMap)
+                    val amountInAcc = fx.convertCentsAt(split.amountCents, split.currencyCode, acc.currency, txn.timestamp)
                     val deltaInAcc = signedDelta(acc.type, split.type, amountInAcc)
-                    val deltaBase = CurrencyUtils.convertCents(deltaInAcc, acc.currency, baseCurrency, ratesMap)
-                    if (acc.type == AccountType.ASSET) {
-                        runningAssets += deltaBase
-                    } else {
-                        runningLiabilities += deltaBase
-                    }
+                    runningNativeByAcc[acc.id] = runningNativeByAcc.getOrDefault(acc.id, 0L) + deltaInAcc
                 }
                 txnIndex++
+            }
+
+            var assetsAtCp = 0L
+            var liabsAtCp = 0L
+            for ((accId, nativeBal) in runningNativeByAcc) {
+                if (nativeBal == 0L) continue
+                val acc = accMap[accId] ?: continue
+                val baseVal = fx.convertCentsAt(nativeBal, acc.currency, baseCurrency, cp)
+                if (acc.type == AccountType.ASSET) assetsAtCp += baseVal else liabsAtCp += baseVal
             }
 
             points.add(
@@ -314,9 +418,9 @@ object ReportAnalytics {
                     timestampMs = cp,
                     shortLabel = formatCheckpointShort(cp, period, language),
                     detailLabel = formatCheckpointDetail(cp, language),
-                    assetsCents = runningAssets,
-                    liabilitiesCents = runningLiabilities,
-                    netWorthCents = runningAssets - runningLiabilities
+                    assetsCents = assetsAtCp,
+                    liabilitiesCents = liabsAtCp,
+                    netWorthCents = assetsAtCp - liabsAtCp
                 )
             )
         }
@@ -346,8 +450,10 @@ object ReportAnalytics {
         ratesMap: Map<String, Double>,
         baseCurrency: String,
         language: AppLanguage,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        historicalRates: List<HistoricalRateEntity> = emptyList()
     ): List<MonthlyFlowPoint> {
+        val fx = HistoricalRateLookup(historicalRates, ratesMap)
         val monthCount = when (period) {
             ReportPeriod.THIS_MONTH, ReportPeriod.LAST_MONTH, ReportPeriod.LAST_3_MONTHS -> 6
             ReportPeriod.LAST_6_MONTHS -> 6
@@ -384,7 +490,7 @@ object ReportAnalytics {
             if (bIdx < 0) continue
             for (split in txn.splits) {
                 val acc = accMap[split.accountId] ?: continue
-                val converted = CurrencyUtils.convertCents(split.amountCents, split.currencyCode, baseCurrency, ratesMap)
+                val converted = fx.convertCentsAt(split.amountCents, split.currencyCode, baseCurrency, txn.timestamp)
                 if (acc.type == AccountType.INCOME) {
                     incomes[bIdx] += if (split.type == SplitType.CREDIT) converted else -converted
                 } else if (acc.type == AccountType.EXPENSE) {
@@ -415,8 +521,10 @@ object ReportAnalytics {
         targetType: AccountType,
         range: Pair<Long, Long>,
         ratesMap: Map<String, Double>,
-        baseCurrency: String
+        baseCurrency: String,
+        historicalRates: List<HistoricalRateEntity> = emptyList()
     ): List<CategoryBreakdownItem> {
+        val fx = HistoricalRateLookup(historicalRates, ratesMap)
         val accMap = accounts.associateBy { it.id }
         val sums = mutableMapOf<String, Long>()
         val counts = mutableMapOf<String, Int>()
@@ -428,7 +536,7 @@ object ReportAnalytics {
             for (split in txn.splits) {
                 val acc = accMap[split.accountId] ?: continue
                 if (acc.type != targetType) continue
-                val converted = CurrencyUtils.convertCents(split.amountCents, split.currencyCode, baseCurrency, ratesMap)
+                val converted = fx.convertCentsAt(split.amountCents, split.currencyCode, baseCurrency, txn.timestamp)
                 val signed = if (targetType == AccountType.EXPENSE) {
                     if (split.type == SplitType.DEBIT) converted else -converted
                 } else {
@@ -472,8 +580,10 @@ object ReportAnalytics {
         ratesMap: Map<String, Double>,
         baseCurrency: String,
         filterCategoryAccountId: String? = null,
-        limit: Int = 8
+        limit: Int = 8,
+        historicalRates: List<HistoricalRateEntity> = emptyList()
     ): List<TopTransactionItem> {
+        val fx = HistoricalRateLookup(historicalRates, ratesMap)
         val accMap = accounts.associateBy { it.id }
         val result = mutableListOf<TopTransactionItem>()
 
@@ -489,7 +599,7 @@ object ReportAnalytics {
             val primarySplit = matchingSplits.maxByOrNull { it.amountCents } ?: continue
             val primaryAcc = accMap[primarySplit.accountId] ?: continue
             val totalBase = matchingSplits.sumOf { s ->
-                CurrencyUtils.convertCents(s.amountCents, s.currencyCode, baseCurrency, ratesMap)
+                fx.convertCentsAt(s.amountCents, s.currencyCode, baseCurrency, txn.timestamp)
             }
             val totalNative = matchingSplits.sumOf { it.amountCents }
 
@@ -523,8 +633,10 @@ object ReportAnalytics {
         range: Pair<Long, Long>,
         ratesMap: Map<String, Double>,
         baseCurrency: String,
-        language: AppLanguage
+        language: AppLanguage,
+        historicalRates: List<HistoricalRateEntity> = emptyList()
     ): AccountTimeSeriesReport {
+        val fx = HistoricalRateLookup(historicalRates, ratesMap)
         val accMap = accounts.associateBy { it.id }
         val checkpoints = buildCheckpoints(period, range.first, range.second)
         val relevantTxns = transactions
@@ -546,7 +658,7 @@ object ReportAnalytics {
             var deltaForTxn = 0L
             for (split in txn.splits) {
                 if (split.accountId != account.id) continue
-                val inAccCurr = CurrencyUtils.convertCents(split.amountCents, split.currencyCode, account.currency, ratesMap)
+                val inAccCurr = fx.convertCentsAt(split.amountCents, split.currencyCode, account.currency, txn.timestamp)
                 deltaForTxn += signedDelta(account.type, split.type, inAccCurr)
             }
             activityRunning += deltaForTxn
@@ -573,12 +685,12 @@ object ReportAnalytics {
                 val txn = relevantTxns[txnIndex]
                 for (split in txn.splits) {
                     if (split.accountId != account.id) continue
-                    val inAccCurr = CurrencyUtils.convertCents(split.amountCents, split.currencyCode, account.currency, ratesMap)
+                    val inAccCurr = fx.convertCentsAt(split.amountCents, split.currencyCode, account.currency, txn.timestamp)
                     runningNative += signedDelta(account.type, split.type, inAccCurr)
                 }
                 txnIndex++
             }
-            val baseEq = CurrencyUtils.convertCents(runningNative, account.currency, baseCurrency, ratesMap)
+            val baseEq = fx.convertCentsAt(runningNative, account.currency, baseCurrency, cp)
             points.add(
                 AccountBalancePoint(
                     timestampMs = cp,
@@ -622,8 +734,10 @@ object ReportAnalytics {
         transactions: List<TransactionWithSplits>,
         range: Pair<Long, Long>,
         ratesMap: Map<String, Double>,
-        baseCurrency: String
+        baseCurrency: String,
+        historicalRates: List<HistoricalRateEntity> = emptyList()
     ): List<AccountMoverItem> {
+        val fx = HistoricalRateLookup(historicalRates, ratesMap)
         val eligible = accounts.filter { !it.isPlaceholder && !it.isHidden }
         val accMap = eligible.associateBy { it.id }
 
@@ -639,7 +753,7 @@ object ReportAnalytics {
             val seenAccs = mutableSetOf<String>()
             for (split in txn.splits) {
                 val acc = accMap[split.accountId] ?: continue
-                val inAccCurr = CurrencyUtils.convertCents(split.amountCents, split.currencyCode, acc.currency, ratesMap)
+                val inAccCurr = fx.convertCentsAt(split.amountCents, split.currencyCode, acc.currency, txn.timestamp)
                 val delta = signedDelta(acc.type, split.type, inAccCurr)
                 if (isBefore) {
                     startBalances[acc.id] = startBalances.getOrDefault(acc.id, 0L) + delta
@@ -659,7 +773,7 @@ object ReportAnalytics {
 
             val startNative = startBalances.getOrDefault(acc.id, 0L)
             val endNative = startNative + deltaNative
-            val deltaBase = CurrencyUtils.convertCents(deltaNative, acc.currency, baseCurrency, ratesMap)
+            val deltaBase = fx.convertCentsAt(deltaNative, acc.currency, baseCurrency, range.second)
             val deltaPct = if (startNative != 0L) (deltaNative.toFloat() / abs(startNative).toFloat()) * 100f else null
 
             AccountMoverItem(

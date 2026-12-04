@@ -1,6 +1,7 @@
 package com.example.data.importexport
 
 import com.example.data.local.AccountEntity
+import com.example.data.local.HistoricalRateEntity
 import com.example.data.local.SplitEntity
 import com.example.data.local.TransactionEntity
 import com.example.model.AccountType
@@ -48,7 +49,8 @@ data class ParsedGnuCashBook(
     val accounts: List<AccountEntity>,
     val transactions: List<TransactionEntity>,
     val splits: List<SplitEntity>,
-    val detectedCurrencies: Set<String>
+    val detectedCurrencies: Set<String>,
+    val historicalRates: List<HistoricalRateEntity> = emptyList()
 )
 
 data class GnuCashImportSummary(
@@ -146,8 +148,10 @@ object GnuCashImporter {
         val accounts = ArrayList<AccountEntity>(128)
         val transactions = ArrayList<TransactionEntity>(512)
         val splits = ArrayList<SplitEntity>(1024)
+        val historicalRates = ArrayList<HistoricalRateEntity>(64)
         val rootAccountIds = HashSet<String>(8)
         val dateParser = FastDateParser()
+        val isoDateFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
         val factory = SAXParserFactory.newInstance().apply {
             isNamespaceAware = false
@@ -217,6 +221,16 @@ object GnuCashImporter {
             private var inSlot = false
             private var slotKey = ""
 
+            private var inPrice = false
+            private var inPriceCommodity = false
+            private var inPriceCurrency = false
+            private var inPriceTime = false
+            private var priceCommodity = ""
+            private var priceCurrency = ""
+            private var priceDateKey = ""
+            private var priceValueStr = ""
+            private var priceSource = "GNUCASH"
+
             override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes?) {
                 textBuf.setLength(0)
                 val raw = qName ?: localName ?: ""
@@ -247,6 +261,20 @@ object GnuCashImporter {
                         inDatePosted = false
                         currentTxnSplits.clear()
                     }
+                    !inAccount && !inTransaction && tag == "price" -> {
+                        inPrice = true
+                        inPriceCommodity = false
+                        inPriceCurrency = false
+                        inPriceTime = false
+                        priceCommodity = ""
+                        priceCurrency = ""
+                        priceDateKey = ""
+                        priceValueStr = ""
+                        priceSource = "GNUCASH"
+                    }
+                    inPrice && tag == "commodity" -> inPriceCommodity = true
+                    inPrice && tag == "currency" -> inPriceCurrency = true
+                    inPrice && tag == "time" -> inPriceTime = true
                     inAccount && tag == "commodity" -> inCommodity = true
                     inTransaction && tag == "currency" -> inTxnCurrency = true
                     inTransaction && tag == "date-posted" -> inDatePosted = true
@@ -408,6 +436,58 @@ object GnuCashImporter {
                             "value" -> if (inSlot && slotKey == "notes") txnNote = text
                         }
                     }
+                    inPrice -> {
+                        when (tag) {
+                            "commodity" -> inPriceCommodity = false
+                            "currency" -> inPriceCurrency = false
+                            "time" -> inPriceTime = false
+                            "id" -> {
+                                if (inPriceCommodity && text.isNotBlank()) {
+                                    priceCommodity = normalizeImportedCurrency(text, "")
+                                } else if (inPriceCurrency && text.isNotBlank()) {
+                                    priceCurrency = normalizeImportedCurrency(text, "")
+                                }
+                            }
+                            "date" -> if (inPriceTime && text.isNotBlank()) {
+                                priceDateKey = if (text.length >= 10 && text[4] == '-' && text[7] == '-') {
+                                    text.substring(0, 10)
+                                } else {
+                                    isoDateFormatter.format(java.util.Date(dateParser.parse(text)))
+                                }
+                            }
+                            "source" -> if (text.isNotBlank()) priceSource = text.take(24)
+                            "value" -> priceValueStr = text
+                            "price" -> {
+                                val numericRate = parseGnuCashFractionToDouble(priceValueStr)
+                                if (numericRate > 0.0 && priceDateKey.length == 10 && priceCommodity.isNotBlank() && priceCurrency.isNotBlank()) {
+                                    when {
+                                        priceCurrency == "TRY" && priceCommodity != "TRY" -> {
+                                            historicalRates.add(
+                                                HistoricalRateEntity(
+                                                    dateKey = priceDateKey,
+                                                    currencyCode = priceCommodity,
+                                                    rateToTry = numericRate
+                                                )
+                                            )
+                                        }
+                                        priceCommodity == "TRY" && priceCurrency != "TRY" -> {
+                                            historicalRates.add(
+                                                HistoricalRateEntity(
+                                                    dateKey = priceDateKey,
+                                                    currencyCode = priceCurrency,
+                                                    rateToTry = 1.0 / numericRate
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                                inPrice = false
+                                inPriceCommodity = false
+                                inPriceCurrency = false
+                                inPriceTime = false
+                            }
+                        }
+                    }
                 }
                 textBuf.setLength(0)
             }
@@ -438,14 +518,29 @@ object GnuCashImporter {
         val currencies = HashSet<String>()
         normalizedAccounts.forEach { currencies.add(it.currency) }
         transactions.forEach { currencies.add(it.currencyCode) }
+        historicalRates.forEach { currencies.add(it.currencyCode) }
 
         return ParsedGnuCashBook(
             formatLabel = "GnuCash XML",
             accounts = normalizedAccounts,
             transactions = transactions,
             splits = validSplits,
-            detectedCurrencies = currencies
+            detectedCurrencies = currencies,
+            historicalRates = historicalRates
         )
+    }
+
+    private fun parseGnuCashFractionToDouble(raw: String): Double {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return 0.0
+        val slash = trimmed.indexOf('/')
+        return if (slash > 0) {
+            val num = trimmed.substring(0, slash).trim().toDoubleOrNull() ?: return 0.0
+            val den = trimmed.substring(slash + 1).trim().toDoubleOrNull() ?: return 0.0
+            if (den == 0.0) 0.0 else abs(num / den)
+        } else {
+            abs(trimmed.replace(",", ".").toDoubleOrNull() ?: 0.0)
+        }
     }
 
     internal fun parseQifStream(

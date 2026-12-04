@@ -6,22 +6,30 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AppDebugLog
+import com.example.ai.GiantWakePolicy
+import com.example.ai.HybridRouteDecision
+import com.example.ai.HybridVoiceRouter
 import com.example.ai.ImportedModelInfo
 import com.example.ai.LlmBackendChoice
 import com.example.ai.LlmEngineState
 import com.example.ai.LocalLlmEngine
 import android.provider.OpenableColumns
+import com.example.data.fx.ExchangeRateService
 import com.example.data.importexport.GnuCashImportSummary
 import com.example.data.importexport.GnuCashImporter
 import com.example.data.importexport.ImportMode
 import com.example.data.importexport.ImportPhase
 import com.example.data.local.AppDatabase
+import com.example.data.local.HistoricalRateEntity
 import com.example.data.repository.ExportFormat
 import com.example.data.repository.ExportPhase
 import com.example.data.repository.ExportPreviewResult
 import com.example.data.repository.GnuCashExportSummary
 import com.example.data.repository.GnuCashRepository
+import com.example.ui.reports.ReportAnalytics
+import com.example.ui.reports.ReportsDashboardState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import com.example.model.Account
 import com.example.model.AccountType
@@ -49,6 +57,7 @@ import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.abs
 
 enum class AppScreen {
     VOICE_AI,
@@ -56,8 +65,19 @@ enum class AppScreen {
     LEDGER,
     REPORTS,
     SETTINGS,
+    AI_DIAGNOSTICS,
     ACCOUNT_REGISTER
 }
+
+data class AutoRecordedToast(
+    val transactionId: String,
+    val title: String,
+    val amountCents: Long,
+    val currencyCode: String,
+    val fromAccountName: String,
+    val toAccountName: String,
+    val confidence: Float
+)
 
 enum class ReportPeriod {
     THIS_MONTH,
@@ -162,9 +182,49 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     private val _txnFilterAccount = MutableStateFlow<String?>(null)
     val txnFilterAccount: StateFlow<String?> = _txnFilterAccount.asStateFlow()
 
-    // Report Period
+    // Report Filters (driven by background analytics pipeline)
     private val _reportPeriod = MutableStateFlow(ReportPeriod.THIS_MONTH)
     val reportPeriod: StateFlow<ReportPeriod> = _reportPeriod.asStateFlow()
+
+    private val _reportCategoryMode = MutableStateFlow(0) // 0 = Expense, 1 = Income
+    private val _reportSelectedCategoryId = MutableStateFlow<String?>(null)
+    private val _reportInspectedAccountId = MutableStateFlow("")
+
+    // Hybrid Router & UX Preferences
+    private val _giantWakePolicy = MutableStateFlow(
+        runCatching {
+            GiantWakePolicy.valueOf(
+                sharedPrefs.getString("giant_wake_policy", GiantWakePolicy.MANUAL_BATCH.name)
+                    ?: GiantWakePolicy.MANUAL_BATCH.name
+            )
+        }.getOrDefault(GiantWakePolicy.MANUAL_BATCH)
+    )
+    val giantWakePolicy: StateFlow<GiantWakePolicy> = _giantWakePolicy.asStateFlow()
+
+    private val _autoRecordHighConfidence = MutableStateFlow(
+        sharedPrefs.getBoolean("auto_record_high_conf", false)
+    )
+    val autoRecordHighConfidence: StateFlow<Boolean> = _autoRecordHighConfidence.asStateFlow()
+
+    // Incremental Export Tracking
+    private val _lastExportTimestampMs = MutableStateFlow(
+        sharedPrefs.getLong("last_export_ts", 0L)
+    )
+    val lastExportTimestampMs: StateFlow<Long> = _lastExportTimestampMs.asStateFlow()
+
+    // Live FX Sync State
+    private val _lastFxSyncInfo = MutableStateFlow(sharedPrefs.getString("last_fx_sync_info", null))
+    val lastFxSyncInfo: StateFlow<String?> = _lastFxSyncInfo.asStateFlow()
+
+    private val _isFetchingLiveRates = MutableStateFlow(false)
+    val isFetchingLiveRates: StateFlow<Boolean> = _isFetchingLiveRates.asStateFlow()
+
+    private val _fxSyncError = MutableStateFlow<String?>(null)
+    val fxSyncError: StateFlow<String?> = _fxSyncError.asStateFlow()
+
+    // Instant Auto-Record Undo Banner
+    private val _lastAutoRecordedBanner = MutableStateFlow<AutoRecordedToast?>(null)
+    val lastAutoRecordedBanner: StateFlow<AutoRecordedToast?> = _lastAutoRecordedBanner.asStateFlow()
 
     // Local LLM Engine Flows
     val llmState: StateFlow<LlmEngineState> = localLlmEngine.state
@@ -172,6 +232,14 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     val llmBackend: StateFlow<LlmBackendChoice> = localLlmEngine.backend
     val savedHfToken: StateFlow<String> = localLlmEngine.savedHfToken
     val debugLogCount: StateFlow<Int> = AppDebugLog.entriesCount
+
+    // Learned Merchant Memory & Historical FX
+    val merchantRulesCount: StateFlow<Int> = repository.merchantRulesFlow
+        .map { it.size }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val historicalRates: StateFlow<List<HistoricalRateEntity>> = repository.historicalRatesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Exchange Rates
     val exchangeRates: StateFlow<List<ExchangeRate>> = repository.exchangeRatesFlow
@@ -198,6 +266,14 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     val allTransactions: StateFlow<List<TransactionWithSplits>> = repository.transactionsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val newTransactionsSinceLastExport: StateFlow<Int> = combine(
+        allTransactions,
+        _lastExportTimestampMs
+    ) { txns, lastExportTs ->
+        if (lastExportTs <= 0L) txns.size else txns.count { it.timestamp > lastExportTs }
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
     val scheduledTransactions: StateFlow<List<ScheduledTransaction>> = repository.scheduledTransactionsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -206,6 +282,97 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     val pendingProposals: StateFlow<List<PendingAiProposal>> = repository.pendingProposalsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Background-Computed Rich Reports Dashboard (0 main-thread math, uses historical FX snapshots)
+    private data class ReportFilterTuple(
+        val period: ReportPeriod,
+        val categoryMode: Int,
+        val selectedCategoryId: String?,
+        val inspectedAccountId: String,
+        val baseCurrency: String,
+        val language: AppLanguage
+    )
+
+    private val reportFilterFlow = combine(
+        _reportPeriod,
+        _reportCategoryMode,
+        _reportSelectedCategoryId,
+        _reportInspectedAccountId,
+        combine(_baseCurrency, _language) { bc, lang -> bc to lang }
+    ) { period, catMode, selCat, inspAcc, (bc, lang) ->
+        ReportFilterTuple(period, catMode, selCat, inspAcc, bc, lang)
+    }
+
+    val reportsDashboardState: StateFlow<ReportsDashboardState> = combine(
+        allTransactions,
+        flatAccounts,
+        ratesMap,
+        historicalRates,
+        reportFilterFlow
+    ) { txns, accounts, rates, histRates, filters ->
+        val inspectable = accounts
+            .filter { !it.isPlaceholder && !it.isHidden }
+            .sortedWith(compareBy<Account> { it.type.ordinal }.thenByDescending { abs(it.totalBalanceBaseCents) })
+
+        val resolvedInspectedId = filters.inspectedAccountId.takeIf { id ->
+            id.isNotBlank() && inspectable.any { it.id == id }
+        } ?: inspectable.firstOrNull { it.type == AccountType.ASSET }?.id
+            ?: inspectable.firstOrNull()?.id.orEmpty()
+
+        val inspectedAcc = inspectable.firstOrNull { it.id == resolvedInspectedId }
+        val range = ReportAnalytics.resolvePeriodRange(filters.period, txns)
+        val targetType = if (filters.categoryMode == 0) AccountType.EXPENSE else AccountType.INCOME
+
+        val cashFlow = ReportAnalytics.computeCashFlowSummary(txns, accounts, range, rates, filters.baseCurrency, histRates)
+        val netWorthSeries = ReportAnalytics.computeNetWorthSeries(txns, accounts, filters.period, range, rates, filters.baseCurrency, filters.language, histRates)
+        val monthlyFlow = ReportAnalytics.computeMonthlyCashFlow(txns, accounts, filters.period, rates, filters.baseCurrency, filters.language, historicalRates = histRates)
+        val categoryItems = ReportAnalytics.computeCategoryBreakdown(txns, accounts, targetType, range, rates, filters.baseCurrency, histRates)
+        val topTxns = ReportAnalytics.computeTopTransactions(
+            transactions = txns,
+            accounts = accounts,
+            targetType = targetType,
+            range = range,
+            ratesMap = rates,
+            baseCurrency = filters.baseCurrency,
+            filterCategoryAccountId = filters.selectedCategoryId,
+            limit = 8,
+            historicalRates = histRates
+        )
+        val accReport = inspectedAcc?.let { acc ->
+            ReportAnalytics.computeAccountTimeSeries(
+                account = acc,
+                transactions = txns,
+                accounts = accounts,
+                period = filters.period,
+                range = range,
+                ratesMap = rates,
+                baseCurrency = filters.baseCurrency,
+                language = filters.language,
+                historicalRates = histRates
+            )
+        }
+        val movers = ReportAnalytics.computeAccountMovers(accounts, txns, range, rates, filters.baseCurrency, histRates)
+        val currReport = ReportAnalytics.computeCurrencyAllocation(accounts, rates, filters.baseCurrency)
+
+        ReportsDashboardState(
+            isReady = true,
+            period = filters.period,
+            categoryMode = filters.categoryMode,
+            selectedCategoryId = filters.selectedCategoryId,
+            inspectedAccountId = resolvedInspectedId,
+            inspectableAccounts = inspectable,
+            cashFlow = cashFlow,
+            netWorthSeries = netWorthSeries,
+            monthlyFlow = monthlyFlow,
+            categoryItems = categoryItems,
+            topTransactions = topTxns,
+            accountReport = accReport,
+            accountMovers = movers,
+            currencyReport = currReport,
+            historicalRatesCount = histRates.size
+        )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ReportsDashboardState())
 
     // Filtered Transactions
     val filteredTransactions: StateFlow<List<TransactionWithSplits>> = combine(
@@ -410,7 +577,62 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateExchangeRates(rates: Map<String, Double>) {
         viewModelScope.launch {
-            repository.updateExchangeRates(rates)
+            repository.updateExchangeRates(rates, source = "MANUAL")
+        }
+    }
+
+    fun fetchLiveExchangeRates() {
+        if (_isFetchingLiveRates.value) return
+        viewModelScope.launch {
+            _isFetchingLiveRates.value = true
+            _fxSyncError.value = null
+            try {
+                val existing = repository.getRatesMap()
+                val fetched = ExchangeRateService.fetchLiveRatesToTry(existingRates = existing)
+                repository.updateExchangeRates(
+                    rates = fetched.ratesToTry,
+                    source = fetched.sourceLabel,
+                    dateKey = fetched.dateKey
+                )
+                val info = "${fetched.sourceLabel} · ${fetched.dateKey}"
+                _lastFxSyncInfo.value = info
+                sharedPrefs.edit().putString("last_fx_sync_info", info).apply()
+                AppDebugLog.i("FX", "Live rates updated from ${fetched.sourceLabel} (${fetched.dateKey}): ${fetched.ratesToTry.keys.joinToString()}")
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Failed to fetch live rates"
+                _fxSyncError.value = msg
+                AppDebugLog.e("FX", "Live rate fetch failed: $msg", e)
+            } finally {
+                _isFetchingLiveRates.value = false
+            }
+        }
+    }
+
+    fun setGiantWakePolicy(policy: GiantWakePolicy) {
+        _giantWakePolicy.value = policy
+        sharedPrefs.edit().putString("giant_wake_policy", policy.name).apply()
+    }
+
+    fun setAutoRecordHighConfidence(enabled: Boolean) {
+        _autoRecordHighConfidence.value = enabled
+        sharedPrefs.edit().putBoolean("auto_record_high_conf", enabled).apply()
+    }
+
+    fun clearMerchantMemory() {
+        viewModelScope.launch {
+            repository.clearMerchantRules()
+        }
+    }
+
+    fun dismissAutoRecordedBanner() {
+        _lastAutoRecordedBanner.value = null
+    }
+
+    fun undoLastAutoRecorded() {
+        val toast = _lastAutoRecordedBanner.value ?: return
+        _lastAutoRecordedBanner.value = null
+        viewModelScope.launch {
+            repository.deleteTransaction(toast.transactionId)
         }
     }
 
@@ -428,6 +650,20 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     fun setReportPeriod(period: ReportPeriod) {
         _reportPeriod.value = period
+        _reportSelectedCategoryId.value = null
+    }
+
+    fun setReportCategoryMode(mode: Int) {
+        _reportCategoryMode.value = mode
+        _reportSelectedCategoryId.value = null
+    }
+
+    fun setReportSelectedCategory(categoryId: String?) {
+        _reportSelectedCategoryId.value = categoryId
+    }
+
+    fun setReportInspectedAccount(accountId: String) {
+        _reportInspectedAccountId.value = accountId
     }
 
     // --- Passcode Lock ---
@@ -572,9 +808,14 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // --- Streaming File Export (.gnucash / .xml / .qif / .csv) ---
-    fun exportLedgerToUri(uri: Uri, format: ExportFormat) {
+    fun exportLedgerToUri(uri: Uri, format: ExportFormat, incrementalOnly: Boolean = false) {
         viewModelScope.launch {
             val startedAt = System.currentTimeMillis()
+            val sinceTs = if (incrementalOnly && _lastExportTimestampMs.value > 0L) {
+                _lastExportTimestampMs.value
+            } else {
+                null
+            }
             _ledgerExportState.value = LedgerExportState.Exporting(
                 format = format,
                 phase = ExportPhase.LOADING,
@@ -583,12 +824,13 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             )
             try {
                 val app = getApplication<Application>()
-                AppDebugLog.i("Export", "Starting streaming export: format=$format, uri=$uri")
+                AppDebugLog.i("Export", "Starting streaming export: format=$format, incremental=$incrementalOnly, sinceTs=$sinceTs, uri=$uri")
                 val summary = withContext(Dispatchers.IO) {
                     app.contentResolver.openOutputStream(uri)?.use { out ->
                         repository.exportToStream(
                             format = format,
                             outputStream = out,
+                            sinceTimestampMs = sinceTs,
                             onProgress = { update ->
                                 _ledgerExportState.value = LedgerExportState.Exporting(
                                     format = format,
@@ -602,6 +844,9 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         )
                     } ?: throw IllegalStateException("Cannot open destination file for writing.")
                 }
+                val finishedAt = System.currentTimeMillis()
+                _lastExportTimestampMs.value = finishedAt
+                sharedPrefs.edit().putLong("last_export_ts", finishedAt).apply()
                 AppDebugLog.i(
                     "Export",
                     "Export done in ${summary.durationMs}ms: ${summary.bytesWritten} bytes, ${summary.transactionsExported} txns"
@@ -620,8 +865,13 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         _ledgerExportState.value = LedgerExportState.Idle
     }
 
-    suspend fun getExportPreview(format: ExportFormat): ExportPreviewResult {
-        return repository.generateExportPreview(format, maxChars = 16_000)
+    suspend fun getExportPreview(format: ExportFormat, incrementalOnly: Boolean = false): ExportPreviewResult {
+        val sinceTs = if (incrementalOnly && _lastExportTimestampMs.value > 0L) {
+            _lastExportTimestampMs.value
+        } else {
+            null
+        }
+        return repository.generateExportPreview(format, maxChars = 16_000, sinceTimestampMs = sinceTs)
     }
 
     private fun queryFileMetadata(context: Context, uri: Uri): Pair<String?, Long> {
@@ -638,9 +888,89 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         return name to size
     }
 
+    /**
+     * Two-Tier Hybrid Router entry point:
+     * Tier 1 ("Fast Brain" — 0 MB RAM, ~2ms) tries to parse clear single transactions using
+     * Learned Merchant Memory + Chart-of-Accounts scoring.
+     * Tier 2 ("The Giant" — Local LLM) is only called when the note is complex/ambiguous,
+     * governed by the user's [giantWakePolicy].
+     */
     fun addVoiceMemo(text: String) {
         viewModelScope.launch {
-            repository.addVoiceMemo(text, _language.value.code)
+            val lang = _language.value
+            val createdMemo = repository.addVoiceMemo(text, lang.code) ?: return@launch
+            val accountsSnapshot = repository.getAllAccountsSnapshot()
+            val merchantRules = repository.getAllMerchantRules()
+            val usageCounts = repository.getAccountUsageCounts()
+
+            val decision = withContext(Dispatchers.Default) {
+                HybridVoiceRouter.route(
+                    memoId = createdMemo.id,
+                    text = createdMemo.text,
+                    accounts = accountsSnapshot,
+                    merchantRules = merchantRules,
+                    accountUsageCounts = usageCounts,
+                    defaultCurrency = _baseCurrency.value,
+                    language = lang
+                )
+            }
+
+            when (decision) {
+                is HybridRouteDecision.InstantProposal -> {
+                    val p = decision.proposal
+                    AppDebugLog.i(
+                        "HybridRouter",
+                        "Fast Brain handled '${createdMemo.text.take(40)}' (conf=${"%.2f".format(p.confidence)}, memory=${decision.matchedMemory})"
+                    )
+                    if (_autoRecordHighConfidence.value && decision.isHighConfidence) {
+                        val txnId = UUID.randomUUID().toString()
+                        repository.saveSimpleTransfer(
+                            id = txnId,
+                            title = p.title,
+                            timestamp = p.createdAt,
+                            note = p.note.ifBlank { p.sourceText },
+                            fromAccountId = p.fromAccountId,
+                            toAccountId = p.toAccountId,
+                            amountCents = p.amountCents,
+                            currencyCode = p.currencyCode
+                        )
+                        repository.updateVoiceMemo(
+                            createdMemo.copy(status = VoiceMemoStatus.PROCESSED, errorMessage = null)
+                        )
+                        val accById = accountsSnapshot.associateBy { it.id }
+                        _lastAutoRecordedBanner.value = AutoRecordedToast(
+                            transactionId = txnId,
+                            title = p.title,
+                            amountCents = p.amountCents,
+                            currencyCode = p.currencyCode,
+                            fromAccountName = accById[p.fromAccountId]?.name ?: "",
+                            toAccountName = accById[p.toAccountId]?.name ?: "",
+                            confidence = p.confidence
+                        )
+                    } else {
+                        repository.savePendingProposal(p)
+                        repository.updateVoiceMemo(
+                            createdMemo.copy(status = VoiceMemoStatus.PROCESSED, errorMessage = null)
+                        )
+                    }
+                }
+                is HybridRouteDecision.EscalateToGiant -> {
+                    val reasonText = decision.explanation(lang)
+                    AppDebugLog.i(
+                        "HybridRouter",
+                        "Escalated '${createdMemo.text.take(40)}' to Giant LLM: ${decision.reason.name}"
+                    )
+                    repository.updateVoiceMemo(
+                        createdMemo.copy(
+                            status = VoiceMemoStatus.PENDING,
+                            errorMessage = reasonText
+                        )
+                    )
+                    if (_giantWakePolicy.value == GiantWakePolicy.AUTO_WAKE_ON_COMPLEX && importedModel.value != null) {
+                        wakeAndProcessVoiceQueue()
+                    }
+                }
+            }
             GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
         }
     }

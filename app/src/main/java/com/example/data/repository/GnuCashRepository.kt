@@ -1,8 +1,11 @@
 package com.example.data.repository
 
+import com.example.ai.HybridVoiceRouter
 import com.example.data.local.AccountEntity
 import com.example.data.local.ExchangeRateEntity
 import com.example.data.local.GnuCashDao
+import com.example.data.local.HistoricalRateEntity
+import com.example.data.local.MerchantRuleEntity
 import com.example.data.local.PendingAiProposalEntity
 import com.example.data.local.ScheduledTransactionEntity
 import com.example.data.local.SplitEntity
@@ -238,6 +241,11 @@ class GnuCashRepository(
                         reportSaveChunk(it.size)
                     }
                 }
+                if (book.historicalRates.isNotEmpty()) {
+                    book.historicalRates.chunked(500).forEach {
+                        dao.insertHistoricalRates(it)
+                    }
+                }
             }
         } else {
             dao.importBookAtomic(
@@ -247,6 +255,9 @@ class GnuCashRepository(
                 transactions = txnsWithSplits,
                 splits = book.splits
             )
+            if (book.historicalRates.isNotEmpty()) {
+                dao.insertHistoricalRates(book.historicalRates)
+            }
         }
 
         onProgress?.invoke(
@@ -289,16 +300,67 @@ class GnuCashRepository(
         }
     }
 
-    suspend fun updateExchangeRates(rates: Map<String, Double>) = withContext(Dispatchers.IO) {
+    val historicalRatesFlow: Flow<List<HistoricalRateEntity>> = dao.getHistoricalRatesFlow()
+
+    val merchantRulesFlow: Flow<List<MerchantRuleEntity>> = dao.getMerchantRulesFlow()
+
+    suspend fun getAllMerchantRules(): List<MerchantRuleEntity> = withContext(Dispatchers.IO) {
+        dao.getAllMerchantRules()
+    }
+
+    suspend fun clearMerchantRules() = withContext(Dispatchers.IO) {
+        dao.deleteAllMerchantRules()
+    }
+
+    suspend fun learnMerchantRule(
+        title: String,
+        fromAccountId: String,
+        toAccountId: String,
+        currencyCode: String
+    ) = withContext(Dispatchers.IO) {
+        val keyword = HybridVoiceRouter.extractMerchantKeyword(title) ?: return@withContext
+        val existing = dao.getMerchantRule(keyword)
+        val now = System.currentTimeMillis()
+        dao.insertMerchantRule(
+            MerchantRuleEntity(
+                normalizedKeyword = keyword,
+                displayTitle = title.trim().ifBlank { keyword },
+                fromAccountId = fromAccountId,
+                toAccountId = toAccountId,
+                currencyCode = currencyCode.uppercase(Locale.US),
+                hitCount = (existing?.hitCount ?: 0) + 1,
+                updatedAt = now
+            )
+        )
+    }
+
+    suspend fun updateExchangeRates(
+        rates: Map<String, Double>,
+        source: String = "MANUAL",
+        dateKey: String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    ) = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val entities = rates.map { (code, rate) ->
             ExchangeRateEntity(
-                currencyCode = code.uppercase(),
+                currencyCode = code.uppercase(Locale.US),
                 rateToTry = if (code.equals("TRY", true)) 1.0 else rate.coerceAtLeast(0.0001),
                 updatedAt = now
             )
         }
         dao.insertExchangeRates(entities)
+
+        val historySnapshots = entities
+            .filter { it.currencyCode != "TRY" }
+            .map {
+                HistoricalRateEntity(
+                    dateKey = dateKey,
+                    currencyCode = it.currencyCode,
+                    rateToTry = it.rateToTry
+                )
+            }
+        if (historySnapshots.isNotEmpty()) {
+            dao.insertHistoricalRates(historySnapshots)
+        }
     }
 
     // --- Observable Accounts with Multi-Currency Rollup ---
@@ -538,17 +600,24 @@ class GnuCashRepository(
         }
     }
 
-    suspend fun addVoiceMemo(text: String, languageCode: String) = withContext(Dispatchers.IO) {
+    suspend fun addVoiceMemo(text: String, languageCode: String): VoiceMemo? = withContext(Dispatchers.IO) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return@withContext
-        dao.insertVoiceMemo(
-            VoiceMemoEntity(
-                id = UUID.randomUUID().toString(),
-                text = trimmed,
-                languageCode = languageCode,
-                createdAt = System.currentTimeMillis(),
-                status = VoiceMemoStatus.PENDING
-            )
+        if (trimmed.isEmpty()) return@withContext null
+        val entity = VoiceMemoEntity(
+            id = UUID.randomUUID().toString(),
+            text = trimmed,
+            languageCode = languageCode,
+            createdAt = System.currentTimeMillis(),
+            status = VoiceMemoStatus.PENDING
+        )
+        dao.insertVoiceMemo(entity)
+        VoiceMemo(
+            id = entity.id,
+            text = entity.text,
+            languageCode = entity.languageCode,
+            createdAt = entity.createdAt,
+            status = entity.status,
+            errorMessage = entity.errorMessage
         )
     }
 
@@ -597,6 +666,12 @@ class GnuCashRepository(
             fromAccountId = proposal.fromAccountId,
             toAccountId = proposal.toAccountId,
             amountCents = proposal.amountCents,
+            currencyCode = proposal.currencyCode
+        )
+        learnMerchantRule(
+            title = proposal.sourceText.ifBlank { proposal.title },
+            fromAccountId = proposal.fromAccountId,
+            toAccountId = proposal.toAccountId,
             currencyCode = proposal.currencyCode
         )
         dao.deletePendingProposal(proposal.id)
@@ -661,6 +736,12 @@ class GnuCashRepository(
                 currencyCode = currencyCode,
                 splits = splits
             )
+        )
+        learnMerchantRule(
+            title = title,
+            fromAccountId = fromAccountId,
+            toAccountId = toAccountId,
+            currencyCode = currencyCode
         )
     }
 
@@ -789,6 +870,7 @@ class GnuCashRepository(
     suspend fun exportToStream(
         format: ExportFormat,
         outputStream: OutputStream,
+        sinceTimestampMs: Long? = null,
         onProgress: ((ExportProgressUpdate) -> Unit)? = null
     ): GnuCashExportSummary = withContext(Dispatchers.IO) {
         val startedAt = System.currentTimeMillis()
@@ -796,9 +878,16 @@ class GnuCashRepository(
 
         val accountsList = dao.getAllAccounts()
         val accountsById = accountsList.associateBy { it.id }
-        val transactions = dao.getAllTransactions()
-        val allSplits = dao.getAllSplits()
+        val allTransactions = dao.getAllTransactions()
+        val transactions = if (sinceTimestampMs != null && sinceTimestampMs > 0L) {
+            allTransactions.filter { it.timestamp > sinceTimestampMs }
+        } else {
+            allTransactions
+        }
+        val txnIds = transactions.map { it.id }.toHashSet()
+        val allSplits = dao.getAllSplits().filter { it.transactionId in txnIds }
         val splitsByTxn = allSplits.groupBy { it.transactionId }
+        val priceEntries = resolveExportPrices()
 
         val totalWorkItems = (
             (if (format == ExportFormat.GNUCASH_XML || format == ExportFormat.GNUCASH_GZIP) accountsList.size else 0) +
@@ -829,6 +918,7 @@ class GnuCashRepository(
                 accountsById = accountsById,
                 transactions = transactions,
                 splitsByTxn = splitsByTxn,
+                historicalPrices = priceEntries,
                 maxChars = Int.MAX_VALUE,
                 onItemProgress = { written ->
                     val frac = (written.toFloat() / totalWorkItems.toFloat()).coerceIn(0f, 1f)
@@ -878,13 +968,21 @@ class GnuCashRepository(
      */
     suspend fun generateExportPreview(
         format: ExportFormat,
-        maxChars: Int = 16_000
+        maxChars: Int = 16_000,
+        sinceTimestampMs: Long? = null
     ): ExportPreviewResult = withContext(Dispatchers.IO) {
         val accountsList = dao.getAllAccounts()
         val accountsById = accountsList.associateBy { it.id }
-        val transactions = dao.getAllTransactions()
-        val allSplits = dao.getAllSplits()
+        val allTransactions = dao.getAllTransactions()
+        val transactions = if (sinceTimestampMs != null && sinceTimestampMs > 0L) {
+            allTransactions.filter { it.timestamp > sinceTimestampMs }
+        } else {
+            allTransactions
+        }
+        val txnIds = transactions.map { it.id }.toHashSet()
+        val allSplits = dao.getAllSplits().filter { it.transactionId in txnIds }
         val splitsByTxn = allSplits.groupBy { it.transactionId }
+        val priceEntries = resolveExportPrices()
 
         val sb = StringBuilder(minOf(maxChars + 512, 20_000))
         val previewFormat = if (format == ExportFormat.GNUCASH_GZIP) ExportFormat.GNUCASH_XML else format
@@ -904,6 +1002,7 @@ class GnuCashRepository(
             accountsById = accountsById,
             transactions = transactions,
             splitsByTxn = splitsByTxn,
+            historicalPrices = priceEntries,
             maxChars = maxChars,
             currentLength = { sb.length },
             onItemProgress = null
@@ -922,6 +1021,21 @@ class GnuCashRepository(
         generateExportPreview(format, maxChars = 250_000).text
     }
 
+    private suspend fun resolveExportPrices(): List<HistoricalRateEntity> {
+        val history = dao.getAllHistoricalRates()
+        if (history.isNotEmpty()) return history
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        return dao.getAllExchangeRates()
+            .filter { it.currencyCode != "TRY" && it.rateToTry > 0.0 }
+            .map {
+                HistoricalRateEntity(
+                    dateKey = today,
+                    currencyCode = it.currencyCode,
+                    rateToTry = it.rateToTry
+                )
+            }
+    }
+
     /**
      * Writes formatted ledger data incrementally to [writer].
      * Returns true if output was truncated at [maxChars].
@@ -933,6 +1047,7 @@ class GnuCashRepository(
         accountsById: Map<String, AccountEntity>,
         transactions: List<TransactionEntity>,
         splitsByTxn: Map<String, List<SplitEntity>>,
+        historicalPrices: List<HistoricalRateEntity> = emptyList(),
         maxChars: Int,
         currentLength: (() -> Int)? = null,
         onItemProgress: ((Int) -> Unit)? = null
@@ -1045,12 +1160,30 @@ class GnuCashRepository(
                         "xmlns:split=\"http://www.gnucash.org/XML/split\" " +
                         "xmlns:cmdty=\"http://www.gnucash.org/XML/cmdty\" " +
                         "xmlns:cd=\"http://www.gnucash.org/XML/cd\" " +
+                        "xmlns:price=\"http://www.gnucash.org/XML/price\" " +
                         "xmlns:ts=\"http://www.gnucash.org/XML/ts\" " +
                         "xmlns:slot=\"http://www.gnucash.org/XML/slot\">\n"
                 )
                 writer.write("  <gnc:book version=\"2.0.0\">\n")
                 writer.write("    <gnc:count-data cd:type=\"account\">${accountsList.size}</gnc:count-data>\n")
                 writer.write("    <gnc:count-data cd:type=\"transaction\">${transactions.size}</gnc:count-data>\n")
+                if (historicalPrices.isNotEmpty()) {
+                    writer.write("    <gnc:pricedb version=\"1\">\n")
+                    for (price in historicalPrices) {
+                        if (hitLimit()) return true
+                        val scaledNum = kotlin.math.round(price.rateToTry * 10000.0).toLong().coerceAtLeast(1L)
+                        val priceGuid = UUID.nameUUIDFromBytes("${price.dateKey}_${price.currencyCode}".toByteArray()).toString()
+                        writer.write("      <price>\n")
+                        writer.write("        <price:id type=\"guid\">$priceGuid</price:id>\n")
+                        writer.write("        <price:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>${xmlEscape(price.currencyCode)}</cmdty:id></price:commodity>\n")
+                        writer.write("        <price:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></price:currency>\n")
+                        writer.write("        <price:time><ts:date>${xmlEscape(price.dateKey)} 00:00:00 +0000</ts:date></price:time>\n")
+                        writer.write("        <price:source>user:price</price:source>\n")
+                        writer.write("        <price:value>$scaledNum/10000</price:value>\n")
+                        writer.write("      </price>\n")
+                    }
+                    writer.write("    </gnc:pricedb>\n")
+                }
 
                 for (acc in accountsList) {
                     if (hitLimit()) return true

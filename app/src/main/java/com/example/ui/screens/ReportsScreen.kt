@@ -77,6 +77,7 @@ import com.example.ui.reports.LineChartSeries
 import com.example.ui.reports.MonthlyFlowPoint
 import com.example.ui.reports.NetWorthSeries
 import com.example.ui.reports.ReportAnalytics
+import com.example.ui.reports.ReportsDashboardState
 import com.example.ui.reports.TopTransactionItem
 import com.example.ui.reports.parseColorSafe
 import com.example.ui.theme.DeepVaultBright
@@ -105,11 +106,12 @@ private enum class ReportTab {
 
 @Composable
 fun ReportsScreen(
+    dashboardState: ReportsDashboardState,
     currentPeriod: ReportPeriod,
     onPeriodSelected: (ReportPeriod) -> Unit,
-    flatAccounts: List<Account>,
-    allTransactions: List<TransactionWithSplits>,
-    ratesMap: Map<String, Double>,
+    onCategoryModeChange: (Int) -> Unit,
+    onSelectCategory: (String?) -> Unit,
+    onSelectInspectedAccount: (String) -> Unit,
     baseCurrency: String,
     onOpenAccountRegister: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -118,79 +120,19 @@ fun ReportsScreen(
     val locale = strings.language.locale
 
     var selectedTab by remember { mutableStateOf(ReportTab.OVERVIEW) }
-    var categoryMode by remember { mutableIntStateOf(0) } // 0 = Expense, 1 = Income
-    var selectedCategoryId by remember(currentPeriod, categoryMode) { mutableStateOf<String?>(null) }
 
-    val inspectableAccounts = remember(flatAccounts) {
-        flatAccounts.filter { !it.isPlaceholder && !it.isHidden }
-            .sortedWith(compareBy<Account> { it.type.ordinal }.thenByDescending { abs(it.totalBalanceBaseCents) })
-    }
-    var inspectedAccountId by remember(inspectableAccounts) {
-        mutableStateOf(
-            inspectableAccounts.firstOrNull { it.type == AccountType.ASSET }?.id
-                ?: inspectableAccounts.firstOrNull()?.id.orEmpty()
-        )
-    }
-
-    val periodRange = remember(currentPeriod, allTransactions) {
-        ReportAnalytics.resolvePeriodRange(currentPeriod, allTransactions)
-    }
-
-    // Overview analytics
-    val cashFlow = remember(allTransactions, flatAccounts, periodRange, ratesMap, baseCurrency) {
-        ReportAnalytics.computeCashFlowSummary(allTransactions, flatAccounts, periodRange, ratesMap, baseCurrency)
-    }
-    val netWorthSeries = remember(allTransactions, flatAccounts, currentPeriod, periodRange, ratesMap, baseCurrency, strings.language) {
-        ReportAnalytics.computeNetWorthSeries(allTransactions, flatAccounts, currentPeriod, periodRange, ratesMap, baseCurrency, strings.language)
-    }
-    val monthlyFlow = remember(allTransactions, flatAccounts, currentPeriod, ratesMap, baseCurrency, strings.language) {
-        ReportAnalytics.computeMonthlyCashFlow(allTransactions, flatAccounts, currentPeriod, ratesMap, baseCurrency, strings.language)
-    }
-
-    // Categories analytics
-    val targetCategoryType = if (categoryMode == 0) AccountType.EXPENSE else AccountType.INCOME
-    val categoryItems = remember(allTransactions, flatAccounts, targetCategoryType, periodRange, ratesMap, baseCurrency) {
-        ReportAnalytics.computeCategoryBreakdown(allTransactions, flatAccounts, targetCategoryType, periodRange, ratesMap, baseCurrency)
-    }
-    val topTransactions = remember(allTransactions, flatAccounts, targetCategoryType, periodRange, ratesMap, baseCurrency, selectedCategoryId) {
-        ReportAnalytics.computeTopTransactions(
-            transactions = allTransactions,
-            accounts = flatAccounts,
-            targetType = targetCategoryType,
-            range = periodRange,
-            ratesMap = ratesMap,
-            baseCurrency = baseCurrency,
-            filterCategoryAccountId = selectedCategoryId,
-            limit = 8
-        )
-    }
-
-    // Account explorer analytics
-    val inspectedAccount = remember(inspectableAccounts, inspectedAccountId) {
-        inspectableAccounts.firstOrNull { it.id == inspectedAccountId } ?: inspectableAccounts.firstOrNull()
-    }
-    val accountReport = remember(inspectedAccount, allTransactions, flatAccounts, currentPeriod, periodRange, ratesMap, baseCurrency, strings.language) {
-        inspectedAccount?.let { acc ->
-            ReportAnalytics.computeAccountTimeSeries(
-                account = acc,
-                transactions = allTransactions,
-                accounts = flatAccounts,
-                period = currentPeriod,
-                range = periodRange,
-                ratesMap = ratesMap,
-                baseCurrency = baseCurrency,
-                language = strings.language
-            )
-        }
-    }
-    val accountMovers = remember(flatAccounts, allTransactions, periodRange, ratesMap, baseCurrency) {
-        ReportAnalytics.computeAccountMovers(flatAccounts, allTransactions, periodRange, ratesMap, baseCurrency)
-    }
-
-    // Currency & Wealth allocation
-    val currencyReport = remember(flatAccounts, ratesMap, baseCurrency) {
-        ReportAnalytics.computeCurrencyAllocation(flatAccounts, ratesMap, baseCurrency)
-    }
+    val categoryMode = dashboardState.categoryMode
+    val selectedCategoryId = dashboardState.selectedCategoryId
+    val inspectableAccounts = dashboardState.inspectableAccounts
+    val inspectedAccountId = dashboardState.inspectedAccountId
+    val cashFlow = dashboardState.cashFlow
+    val netWorthSeries = dashboardState.netWorthSeries
+    val monthlyFlow = dashboardState.monthlyFlow
+    val categoryItems = dashboardState.categoryItems
+    val topTransactions = dashboardState.topTransactions
+    val accountReport = dashboardState.accountReport
+    val accountMovers = dashboardState.accountMovers
+    val currencyReport = dashboardState.currencyReport
 
     val periods = remember(strings) {
         listOf(
@@ -282,7 +224,7 @@ fun ReportsScreen(
                 item {
                     CategoryModeSwitch(
                         mode = categoryMode,
-                        onModeChange = { categoryMode = it },
+                        onModeChange = onCategoryModeChange,
                         strings = strings,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
@@ -291,7 +233,7 @@ fun ReportsScreen(
                     CategoryDonutCard(
                         items = categoryItems,
                         selectedCategoryId = selectedCategoryId,
-                        onSelectCategory = { selectedCategoryId = it },
+                        onSelectCategory = onSelectCategory,
                         onOpenRegister = onOpenAccountRegister,
                         baseCurrency = baseCurrency,
                         locale = locale,
@@ -304,7 +246,7 @@ fun ReportsScreen(
                         TopTransactionsCard(
                             transactions = topTransactions,
                             selectedCategoryName = categoryItems.firstOrNull { it.accountId == selectedCategoryId }?.accountName,
-                            onClearFilter = { selectedCategoryId = null },
+                            onClearFilter = { onSelectCategory(null) },
                             onOpenAccount = onOpenAccountRegister,
                             baseCurrency = baseCurrency,
                             locale = locale,
@@ -319,12 +261,12 @@ fun ReportsScreen(
                 item {
                     AccountInspectorCard(
                         inspectableAccounts = inspectableAccounts,
-                        selectedAccountId = inspectedAccount?.id.orEmpty(),
+                        selectedAccountId = inspectedAccountId,
                         report = accountReport,
                         baseCurrency = baseCurrency,
                         locale = locale,
                         strings = strings,
-                        onSelectAccount = { inspectedAccountId = it },
+                        onSelectAccount = onSelectInspectedAccount,
                         onOpenRegister = onOpenAccountRegister,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
@@ -333,11 +275,11 @@ fun ReportsScreen(
                     item {
                         AccountMoversCard(
                             movers = accountMovers.take(12),
-                            selectedAccountId = inspectedAccount?.id.orEmpty(),
+                            selectedAccountId = inspectedAccountId,
                             baseCurrency = baseCurrency,
                             locale = locale,
                             strings = strings,
-                            onInspectAccount = { inspectedAccountId = it },
+                            onInspectAccount = onSelectInspectedAccount,
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     }

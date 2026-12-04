@@ -312,6 +312,44 @@ interface AppStrings {
     val noDataInPeriod: String
     val noAccountActivityInPeriod: String
 
+    // Hybrid Router, Giant Wake Policy & Memory
+    val titleAiDiagnostics: String
+    val aiDiagnosticsNavTitle: String
+    val aiDiagnosticsNavDesc: String
+    val hybridBrainHeader: String
+    val fastBrainBadge: String
+    val learnedMemoryBadgePrefix: String
+    val giantWakePolicyTitle: String
+    val giantWakeManualLabel: String
+    val giantWakeManualDesc: String
+    val giantWakeAutoLabel: String
+    val giantWakeAutoDesc: String
+    val giantWakeRulesTitle: String
+    val giantWakeRulesBody: String
+    val autoRecordTitle: String
+    val autoRecordDesc: String
+    val autoRecordedBannerPrefix: String
+    val undoButton: String
+    val learnedMemoryTitle: String
+    val learnedMemoryDesc: String
+    val clearMemoryButton: String
+    val memoryClearedToast: String
+    val waitingForGiantBadge: String
+
+    // Live FX & Historical Snapshots
+    val updateLiveRatesButton: String
+    val updatingLiveRatesLabel: String
+    val historicalFxActiveBadge: String
+
+    // Incremental Sync Export
+    val exportScopeFull: String
+    val exportScopeIncremental: String
+    val exportNoNewTxnsHint: String
+
+    // Ledger Pagination
+    val loadMoreTransactions: String
+    val showingRecordsFormat: String
+
     fun accountTypeName(type: AccountType): String = when (language) {
         AppLanguage.TURKISH -> when (type) {
             AccountType.ASSET -> "Varlıklar"
@@ -621,6 +659,40 @@ object TurkishStrings : AppStrings {
     override val debtToAssetRatioLabel = "Borç / Varlık Oranı"
     override val noDataInPeriod = "Seçili dönem için veri bulunamadı"
     override val noAccountActivityInPeriod = "Bu hesapta seçili dönemde hareket yok"
+
+    override val titleAiDiagnostics = "Yapay Zeka & Tanılama"
+    override val aiDiagnosticsNavTitle = "Yerel Yapay Zeka, Modeller ve Tanılama"
+    override val aiDiagnosticsNavDesc = "Hızlı Beyin / Dev LLM uyanma kuralları, hafıza, Hugging Face modelleri ve debug log"
+    override val hybridBrainHeader = "HİBRİT SES YÖNLENDİRİCİ (HIZLI BEYİN + DEV LLM)"
+    override val fastBrainBadge = "Hızlı Beyin Aktif"
+    override val learnedMemoryBadgePrefix = "Öğrenilen:"
+    override val giantWakePolicyTitle = "Dev LLM Uyanma Politikası"
+    override val giantWakeManualLabel = "Manuel Toplu İşlem (Önerilen)"
+    override val giantWakeManualDesc = "Karmaşık notları bekletir; sen 'Uykudan Uyandır' dediğinde hepsini tek seferde işler (0 pil tüketimi)."
+    override val giantWakeAutoLabel = "Karmaşık Notta Otomatik Uyan"
+    override val giantWakeAutoDesc = "Hızlı Beyin çözemediğinde yerel modeli otomatik uyandırır, işleyip hemen geri uyutur."
+    override val giantWakeRulesTitle = "Dev LLM Ne Zaman Uyanır?"
+    override val giantWakeRulesBody = "Tek tutarlı net kayıtlar (örn. '500 lira ekmek') 2ms'de Hızlı Beyin + Öğrenilen Hafıza ile çözülür. Dev LLM yalnızca çoklu tutar, bölünmüş ödeme ('yarısı kart kalanı nakit'), uzun/karmaşık cümle, belirsiz transfer veya düşük güven (< %78) durumlarında devreye girer."
+    override val autoRecordTitle = "Yüksek Güvende Anında Kaydet (≥ %90)"
+    override val autoRecordDesc = "Hızlı Beyin veya Öğrenilen Hafıza %90+ eminse onay beklemeden deftere işler (Tek tıkla Geri Al)."
+    override val autoRecordedBannerPrefix = "Anında kaydedildi"
+    override val undoButton = "Geri Al"
+    override val learnedMemoryTitle = "Öğrenilen İşyeri Hafızası"
+    override val learnedMemoryDesc = "Onayladığın her işlem yerel hafızayı eğitir; aynı kelimeyi tekrar söylediğinde LLM uyanmadan eşleşir."
+    override val clearMemoryButton = "Hafızayı Temizle"
+    override val memoryClearedToast = "Öğrenilen işyeri hafızası temizlendi"
+    override val waitingForGiantBadge = "Dev LLM Bekliyor"
+
+    override val updateLiveRatesButton = "Canlı Kurları Çek (TCMB)"
+    override val updatingLiveRatesLabel = "Kurlar güncelleniyor..."
+    override val historicalFxActiveBadge = "Tarihsel Kur Korumalı"
+
+    override val exportScopeFull = "Tüm Defter"
+    override val exportScopeIncremental = "Sadece Yeniler (Sync)"
+    override val exportNoNewTxnsHint = "Son dışa aktarımdan bu yana yeni işlem yok."
+
+    override val loadMoreTransactions = "Daha Fazla Göster"
+    override val showingRecordsFormat = "%d / %d kayıt gösteriliyor"
 }
 
 @Immutable
@@ -903,6 +975,40 @@ object EnglishStrings : AppStrings {
     override val debtToAssetRatioLabel = "Debt-to-Asset Ratio"
     override val noDataInPeriod = "No data recorded for this period"
     override val noAccountActivityInPeriod = "No activity for this account in this period"
+
+    override val titleAiDiagnostics = "AI & Diagnostics"
+    override val aiDiagnosticsNavTitle = "Local AI, Models & Diagnostics"
+    override val aiDiagnosticsNavDesc = "Fast Brain / Giant LLM wake policy, learned memory, Hugging Face models & debug log"
+    override val hybridBrainHeader = "HYBRID VOICE ROUTER (FAST BRAIN + GIANT LLM)"
+    override val fastBrainBadge = "Fast Brain Active"
+    override val learnedMemoryBadgePrefix = "Learned:"
+    override val giantWakePolicyTitle = "Giant LLM Wake Policy"
+    override val giantWakeManualLabel = "Manual Batch (Recommended)"
+    override val giantWakeManualDesc = "Queues complex notes until you tap 'Wake & Process' so battery and RAM stay untouched."
+    override val giantWakeAutoLabel = "Auto-Wake on Complex Note"
+    override val giantWakeAutoDesc = "Automatically wakes the local LLM when a complex note arrives, then sleeps immediately."
+    override val giantWakeRulesTitle = "When Does the Giant Wake Up?"
+    override val giantWakeRulesBody = "Clear single transactions (e.g. '500 lira bread') resolve in ~2ms via Fast Brain + Learned Memory (0 MB RAM). The Giant LLM only activates for multiple amounts, split/compound phrasing, long narratives, ambiguous transfers, or confidence < 78%."
+    override val autoRecordTitle = "Auto-Record High Confidence (≥ 90%)"
+    override val autoRecordDesc = "Records directly to your ledger when Fast Brain or Learned Memory is ≥ 90% confident (with 1-tap Undo)."
+    override val autoRecordedBannerPrefix = "Recorded instantly"
+    override val undoButton = "Undo"
+    override val learnedMemoryTitle = "Learned Merchant Memory"
+    override val learnedMemoryDesc = "Every transaction you approve teaches local memory so repeat merchants match instantly without the LLM."
+    override val clearMemoryButton = "Clear Memory"
+    override val memoryClearedToast = "Learned merchant memory cleared"
+    override val waitingForGiantBadge = "Waiting for Giant LLM"
+
+    override val updateLiveRatesButton = "Fetch Live Rates (TCMB)"
+    override val updatingLiveRatesLabel = "Fetching live rates..."
+    override val historicalFxActiveBadge = "Historical FX Indexed"
+
+    override val exportScopeFull = "Full Book"
+    override val exportScopeIncremental = "New Only (Sync)"
+    override val exportNoNewTxnsHint = "No new transactions added since your last export."
+
+    override val loadMoreTransactions = "Load More"
+    override val showingRecordsFormat = "Showing %d of %d records"
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

@@ -85,8 +85,8 @@ Accounts (id|name|type|cur):
 
         val footerTemplate = """
 
-Example:
-{"title":"Market","amount":125.5,"currency":"$defaultCurrency","from":$sampleFromIdx,"to":$sampleToIdx,"note":"","reasoning":"Cash expense"}
+Schema: {"title":"<short title from note>","amount":<plain number, e.g. 50000>,"currency":"$defaultCurrency","from":$sampleFromIdx,"to":$sampleToIdx,"note":"<details>","reasoning":"<why>"}
+Rules: Raw JSON only (no markdown, no \" escapes). No dots for thousands in amount. Title MUST describe the note.
 Note: "$safeMemo"
 JSON:
 """.trimIndent()
@@ -364,9 +364,8 @@ JSON:
                 } ?: usableAccounts.first { it.id != resolvedFrom.id }
             }
 
-            val title = str("title", "description", "payee", "merchant", "baslik", "aciklama")
-                .ifBlank { sourceText.take(40) }
-                .trim()
+            val rawTitle = str("title", "description", "payee", "merchant", "baslik", "aciklama").trim()
+            val title = sanitizeProposalTitle(rawTitle, sourceText)
 
             val note = str("note", "memo", "not").trim()
             val confidence = when (val c = map["confidence"]) {
@@ -405,8 +404,91 @@ JSON:
         return openFenceRegex.replace(input, "").replace("```", "")
     }
 
+    private val ESCAPED_JSON_KEY_REGEX = Regex("""\\"[a-zA-Z_][a-zA-Z0-9_]*\\"\s*:""")
+    private val TURKISH_THOUSANDS_REGEX = Regex("""^[1-9]\d{0,2}(?:\.\d{3})+$""")
+
+    internal fun unescapeEscapedJsonText(input: String): String {
+        var text = input.trim()
+        // Case 1: Entire response is wrapped as a JSON string literal ("...")
+        if (text.length >= 2 && text.startsWith("\"") && text.endsWith("\"") &&
+            (text.contains("\\\"") || text.contains("\\n"))
+        ) {
+            val unwrapped = runCatching { LenientJsonParser(text).parseValue() as? String }.getOrNull()
+            if (!unwrapped.isNullOrBlank()) {
+                text = unwrapped.trim()
+            }
+        }
+
+        // Case 2: Model emitted literal backslash-escaped quotes/newlines (common in Qwen2.5 .task MediaPipe builds)
+        // Example: ```json\n{\n  \"title\": \"Market\",\n  \"amount\": 50.000\n}\n```
+        if (ESCAPED_JSON_KEY_REGEX.containsMatchIn(text)) {
+            val sb = StringBuilder(text.length)
+            var i = 0
+            while (i < text.length) {
+                val c = text[i]
+                if (c == '\\' && i + 1 < text.length) {
+                    when (val next = text[i + 1]) {
+                        'n' -> { sb.append('\n'); i += 2; continue }
+                        'r' -> { sb.append('\r'); i += 2; continue }
+                        't' -> { sb.append('\t'); i += 2; continue }
+                        '"' -> { sb.append('"'); i += 2; continue }
+                        '\\' -> { sb.append('\\'); i += 2; continue }
+                        else -> { sb.append(c); sb.append(next); i += 2; continue }
+                    }
+                }
+                sb.append(c)
+                i++
+            }
+            text = sb.toString()
+        } else if (text.contains("\\n") && !text.contains('\n')) {
+            // Even without escaped quotes, some tokenizers emit literal \n instead of real line breaks
+            text = text.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", "\t")
+        }
+        return text
+    }
+
+    private fun sanitizeProposalTitle(rawTitle: String, sourceText: String): String {
+        val normSource = normalizeForMatch(sourceText)
+        val normTitle = normalizeForMatch(rawTitle)
+        val looksLikePlaceholder = rawTitle.isBlank() ||
+            rawTitle.startsWith("<") ||
+            normTitle in setOf("short title from note", "title", "baslik", "islem", "transaction", "expense") ||
+            // Guard against small models echoing an example word like "Market" when it's not in the user's note
+            (normTitle == "market" && !normSource.contains("market") && !normSource.contains("bakkal") && !normSource.contains("migros"))
+
+        if (!looksLikePlaceholder) return rawTitle.take(60)
+
+        val cleaned = sourceText
+            .replace(Regex("""\b\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?\b|\b\d+(?:[.,]\d+)?\b"""), " ")
+            .replace(Regex("""[₺$€£]"""), " ")
+            .split(Regex("""\s+"""))
+            .map { it.trim(',', '.', ';', ':', '-', '!', '?') }
+            .filter { tok ->
+                val n = normalizeForMatch(tok)
+                n.isNotBlank() && n !in TITLE_STOP_WORDS
+            }
+            .take(5)
+            .joinToString(" ")
+            .trim()
+
+        return if (cleaned.isNotBlank()) {
+            cleaned.replaceFirstChar { ch ->
+                if (ch.isLowerCase()) ch.titlecase(Locale("tr", "TR")) else ch.toString()
+            }.take(60)
+        } else {
+            sourceText.trim().take(40)
+        }
+    }
+
+    private val TITLE_STOP_WORDS = setOf(
+        "tl", "try", "lira", "liralik", "kurus", "usd", "dolar", "eur", "euro", "gbp", "sterlin",
+        "nakit", "kart", "kartla", "karttan", "kredi", "kartiyla", "banka", "bankadan", "cuzdan",
+        "ile", "icin", "aldim", "odedim", "harcadim", "verdim", "yaptim", "bugun", "dun",
+        "paid", "spent", "bought", "with", "cash", "card", "for", "from"
+    )
+
     private fun preprocessRawOutput(raw: String): String {
-        var text = raw.trim()
+        var text = unescapeEscapedJsonText(raw).trim()
         text = Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE).replace(text, "").trim()
         if (text.startsWith("<think>", ignoreCase = true)) {
             val jsonStart = listOf(text.indexOf('{'), text.indexOf('['))
@@ -417,6 +499,10 @@ JSON:
             }
         }
         text = stripMarkdownFences(text).trim()
+        // Run unescape once more in case fences hid escaped content
+        if (ESCAPED_JSON_KEY_REGEX.containsMatchIn(text)) {
+            text = unescapeEscapedJsonText(text).trim()
+        }
         text = text.replace('“', '"').replace('”', '"').replace('„', '"')
         return text
     }
@@ -780,8 +866,8 @@ JSON:
             listOf("kira", "konut", "ev", "rent", "hous"),
         listOf("eczane", "ilac", "doktor", "hastane", "dis", "muayene", "saglik", "pharmacy", "doctor", "hospital", "health") to
             listOf("saglik", "eczane", "hastane", "health", "medical", "pharmacy"),
-        listOf("kiyafet", "ayakkabi", "giyim", "pantolon", "tisort", "magaza", "zara", "lcw", "trendyol", "hepsiburada", "amazon", "clothes", "shoes", "shopping") to
-            listOf("giyim", "alisveris", "kisisel", "cloth", "shop"),
+        listOf("kiyafet", "ayakkabi", "giyim", "pantolon", "tisort", "magaza", "zara", "lcw", "trendyol", "hepsiburada", "amazon", "clothes", "shoes", "shopping", "yuzuk", "gumus", "taki", "mucevher", "kolye", "bileklik", "saat", "aksesuar", "hediye", "ring", "jewelry", "gift") to
+            listOf("giyim", "alisveris", "kisisel", "hediye", "aksesuar", "taki", "cloth", "shop", "gift", "personal"),
         listOf("maas", "ucret", "prim", "ikramiye", "gelir", "serbest", "danismanlik", "salary", "payroll", "income", "freelance") to
             listOf("maas", "gelir", "salary", "income"),
         listOf("kredi kart", "kartla", "visa", "mastercard", "troy", "taksit", "card", "credit") to
@@ -913,6 +999,9 @@ JSON:
                 token.equals("null", ignoreCase = true) -> null
                 token.equals("true", ignoreCase = true) -> true
                 token.equals("false", ignoreCase = true) -> false
+                // Handle Turkish/European thousands separator in bare JSON numbers (e.g. 50.000 or 1.250.000 -> 50000.0)
+                // Does NOT alter decimals like 125.5, 125.50, or 0.125 (leading 0)
+                TURKISH_THOUSANDS_REGEX.matches(token) -> token.replace(".", "").toDoubleOrNull() ?: token
                 else -> token.toDoubleOrNull() ?: token
             }
         }

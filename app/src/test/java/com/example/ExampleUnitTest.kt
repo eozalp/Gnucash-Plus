@@ -402,6 +402,24 @@ class ExampleUnitTest {
         assertEquals("Ekmek", p3.first().title)
         assertEquals(50000L, p3.first().amountCents)
         assertEquals("acc_exp_market", p3.first().toAccountId)
+
+        // 4. Exact MediaPipe Qwen2.5-1.5B escaped output (literal \n and \" + Turkish thousands dot 50.000 + copied "Market" title)
+        val escapedMediaPipeRaw = "```json\\n{\\n  \\\"title\\\": \\\"Market\\\",\\n  \\\"amount\\\": 50.000,\\n  \\\"currency\\\": \\\"TRY\\\",\\n  \\\"from\\\": 1,\\n  \\\"to\\\": 6,\\n  \\\"note\\\": \\\"50.000 lira nakit ile gümüş erkek yüzük\\\",\\n  \\\"reasoning\\\": \\\"Cash expense\\\"\\n}\\n```"
+        val indexMap = mapOf(1 to accounts[0], 6 to accounts[2])
+        val p4 = LlmPromptAndParser.parseProposals(
+            rawLlmOutput = escapedMediaPipeRaw,
+            sourceMemoId = "m4",
+            sourceText = "50.000 lira nakit ile gümüş erkek yüzük",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            indexToAccount = indexMap
+        )
+        assertEquals(1, p4.size)
+        assertEquals("Gümüş erkek yüzük", p4.first().title)
+        assertEquals(5_000_000L, p4.first().amountCents) // 50,000.00 TRY, not 50.00!
+        assertEquals("TRY", p4.first().currencyCode)
+        assertEquals("acc_cash_try", p4.first().fromAccountId)
+        assertEquals("acc_exp_market", p4.first().toAccountId)
     }
 
     @Test
@@ -592,5 +610,222 @@ class ExampleUnitTest {
         assertEquals(200_000L, currencyAlloc.totalLiabilitiesBaseCents)
         assertEquals(950_000L, currencyAlloc.netWorthBaseCents)
         assertEquals(2, currencyAlloc.slices.size)
+    }
+
+    @Test
+    fun hybridVoiceRouter_fastBrainHandlesSimpleAndEscalatesComplexToGiant() {
+        val accounts = listOf(
+            Account(id = "acc_cash", name = "Cüzdan (TL)", type = AccountType.ASSET, currency = "TRY"),
+            Account(id = "acc_card", name = "Kredi Kartı", type = AccountType.LIABILITY, currency = "TRY"),
+            Account(id = "acc_market", name = "Market ve Gıda", type = AccountType.EXPENSE, currency = "TRY"),
+            Account(id = "acc_coffee", name = "Kafe ve Restoran", type = AccountType.EXPENSE, currency = "TRY"),
+            Account(id = "acc_salary", name = "Maaş Geliri", type = AccountType.INCOME, currency = "TRY")
+        )
+
+        // 1. Simple single expense -> Fast Brain handles instantly without waking Giant
+        val simpleRes = com.example.ai.HybridVoiceRouter.route(
+            memoId = "m1",
+            text = "500 lira ekmek",
+            accounts = accounts,
+            merchantRules = emptyList(),
+            accountUsageCounts = mapOf("acc_cash" to 10),
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue("Simple bread note should be InstantProposal, got $simpleRes", simpleRes is com.example.ai.HybridRouteDecision.InstantProposal)
+        val simpleProp = (simpleRes as com.example.ai.HybridRouteDecision.InstantProposal).proposal
+        assertEquals(50000L, simpleProp.amountCents)
+        assertEquals("TRY", simpleProp.currencyCode)
+        assertEquals("acc_market", simpleProp.toAccountId)
+
+        // 2. Learned Merchant Memory -> High confidence (>= 0.90) InstantProposal
+        val learnedRules = listOf(
+            com.example.data.local.MerchantRuleEntity(
+                normalizedKeyword = "starbucks",
+                displayTitle = "Starbucks",
+                fromAccountId = "acc_card",
+                toAccountId = "acc_coffee",
+                currencyCode = "TRY",
+                hitCount = 4,
+                updatedAt = 999L
+            )
+        )
+        val memoryRes = com.example.ai.HybridVoiceRouter.route(
+            memoId = "m2",
+            text = "Starbucks 185 TL",
+            accounts = accounts,
+            merchantRules = learnedRules,
+            accountUsageCounts = emptyMap(),
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(memoryRes is com.example.ai.HybridRouteDecision.InstantProposal)
+        val memInstant = memoryRes as com.example.ai.HybridRouteDecision.InstantProposal
+        assertTrue(memInstant.isHighConfidence)
+        assertTrue(memInstant.matchedMemory)
+        assertEquals("acc_card", memInstant.proposal.fromAccountId)
+        assertEquals("acc_coffee", memInstant.proposal.toAccountId)
+
+        // 3. Multiple amounts -> Escalate to Giant (MULTIPLE_AMOUNTS)
+        val multiRes = com.example.ai.HybridVoiceRouter.route(
+            memoId = "m3",
+            text = "600 lira market 150 lira taksi",
+            accounts = accounts,
+            merchantRules = emptyList(),
+            accountUsageCounts = emptyMap(),
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(multiRes is com.example.ai.HybridRouteDecision.EscalateToGiant)
+        assertEquals(
+            com.example.ai.EscalationReason.MULTIPLE_AMOUNTS,
+            (multiRes as com.example.ai.HybridRouteDecision.EscalateToGiant).reason
+        )
+
+        // 4. Split / compound phrasing -> Escalate to Giant (SPLIT_OR_COMPOUND)
+        val splitRes = com.example.ai.HybridVoiceRouter.route(
+            memoId = "m4",
+            text = "1000 TL market yarısı kart kalanı nakit",
+            accounts = accounts,
+            merchantRules = emptyList(),
+            accountUsageCounts = emptyMap(),
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(splitRes is com.example.ai.HybridRouteDecision.EscalateToGiant)
+        assertEquals(
+            com.example.ai.EscalationReason.SPLIT_OR_COMPOUND,
+            (splitRes as com.example.ai.HybridRouteDecision.EscalateToGiant).reason
+        )
+
+        // 5. No amount -> Escalate to Giant (NO_AMOUNT_DETECTED)
+        val noAmtRes = com.example.ai.HybridVoiceRouter.route(
+            memoId = "m5",
+            text = "Bugün arkadaşımla yemek yedik",
+            accounts = accounts,
+            merchantRules = emptyList(),
+            accountUsageCounts = emptyMap(),
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(noAmtRes is com.example.ai.HybridRouteDecision.EscalateToGiant)
+        assertEquals(
+            com.example.ai.EscalationReason.NO_AMOUNT_DETECTED,
+            (noAmtRes as com.example.ai.HybridRouteDecision.EscalateToGiant).reason
+        )
+    }
+
+    @Test
+    fun exchangeRateService_parsesTcmbXmlAndFrankfurterJson() {
+        val sampleTcmbXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <Tarih_Date Date="12/04/2026">
+              <Currency CurrencyCode="USD">
+                <Unit>1</Unit>
+                <ForexBuying>35.1000</ForexBuying>
+                <ForexSelling>35.2500</ForexSelling>
+              </Currency>
+              <Currency CurrencyCode="EUR">
+                <Unit>1</Unit>
+                <ForexBuying>38.4000</ForexBuying>
+                <ForexSelling>38.6000</ForexSelling>
+              </Currency>
+              <Currency CurrencyCode="JPY">
+                <Unit>100</Unit>
+                <ForexBuying>23.0000</ForexBuying>
+                <ForexSelling>23.5000</ForexSelling>
+              </Currency>
+            </Tarih_Date>
+        """.trimIndent()
+
+        val tcmb = com.example.data.fx.ExchangeRateService.parseTcmbXml(sampleTcmbXml)
+        assertEquals(35.25, tcmb["USD"]!!, 0.001)
+        assertEquals(38.60, tcmb["EUR"]!!, 0.001)
+        assertEquals(0.235, tcmb["JPY"]!!, 0.001)
+
+        val sampleFrankfurter = """{"amount":1.0,"base":"TRY","date":"2026-12-04","rates":{"USD":0.025,"EUR":0.02}}"""
+        val ecb = com.example.data.fx.ExchangeRateService.parseFrankfurterJson(sampleFrankfurter)
+        assertEquals(40.0, ecb["USD"]!!, 0.01)
+        assertEquals(50.0, ecb["EUR"]!!, 0.01)
+    }
+
+    @Test
+    fun reportAnalytics_usesDateIndexedHistoricalFxRates() {
+        val accounts = listOf(
+            Account(id = "a_usd", name = "USD Bank", type = AccountType.ASSET, currency = "USD"),
+            Account(id = "a_exp", name = "Travel", type = AccountType.EXPENSE, currency = "USD")
+        )
+        val cal2024 = java.util.GregorianCalendar(2024, java.util.Calendar.JUNE, 15, 12, 0).timeInMillis
+        val cal2026 = java.util.GregorianCalendar(2026, java.util.Calendar.JUNE, 15, 12, 0).timeInMillis
+        val txns = listOf(
+            TransactionWithSplits(
+                id = "t_2024", title = "2024 Flight", timestamp = cal2024, currencyCode = "USD",
+                splits = listOf(
+                    Split("s1", "t_2024", "a_exp", 10_000L, SplitType.DEBIT, "USD"), // $100 @ 30 TRY = 3,000 TRY
+                    Split("s2", "t_2024", "a_usd", 10_000L, SplitType.CREDIT, "USD")
+                )
+            ),
+            TransactionWithSplits(
+                id = "t_2026", title = "2026 Flight", timestamp = cal2026, currencyCode = "USD",
+                splits = listOf(
+                    Split("s3", "t_2026", "a_exp", 10_000L, SplitType.DEBIT, "USD"), // $100 @ 40 TRY = 4,000 TRY
+                    Split("s4", "t_2026", "a_usd", 10_000L, SplitType.CREDIT, "USD")
+                )
+            )
+        )
+        val historical = listOf(
+            com.example.data.local.HistoricalRateEntity(dateKey = "2024-01-01", currencyCode = "USD", rateToTry = 30.0),
+            com.example.data.local.HistoricalRateEntity(dateKey = "2026-01-01", currencyCode = "USD", rateToTry = 40.0)
+        )
+        val currentRates = mapOf("TRY" to 1.0, "USD" to 45.0)
+
+        val summary = com.example.ui.reports.ReportAnalytics.computeCashFlowSummary(
+            transactions = txns,
+            accounts = accounts,
+            range = (cal2024 - 86_400_000L) to (cal2026 + 86_400_000L),
+            ratesMap = currentRates,
+            baseCurrency = "TRY",
+            historicalRates = historical
+        )
+        // Must be 3,000 TRY + 4,000 TRY = 7,000 TRY (700,000 kuruş), NOT 9,000 TRY using today's 45.0 rate!
+        assertEquals(700_000L, summary.expenseCents)
+    }
+
+    @Test
+    fun gnuCashImporter_parsesPricedbHistoricalRates() {
+        val xml = """
+            <?xml version="1.0" encoding="utf-8" ?>
+            <gnc-v2 xmlns:gnc="http://www.gnucash.org/XML/gnc" xmlns:act="http://www.gnucash.org/XML/act" xmlns:cmdty="http://www.gnucash.org/XML/cmdty" xmlns:price="http://www.gnucash.org/XML/price" xmlns:ts="http://www.gnucash.org/XML/ts">
+              <gnc:book version="2.0.0">
+                <gnc:pricedb version="1">
+                  <price>
+                    <price:id type="guid">p-1</price:id>
+                    <price:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></price:commodity>
+                    <price:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></price:currency>
+                    <price:time><ts:date>2025-05-10 00:00:00 +0000</ts:date></price:time>
+                    <price:source>TCMB</price:source>
+                    <price:value>385000/10000</price:value>
+                  </price>
+                </gnc:pricedb>
+                <gnc:account version="2.0.0">
+                  <act:name>Banka</act:name>
+                  <act:id type="guid">a1</act:id>
+                  <act:type>BANK</act:type>
+                  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></act:commodity>
+                </gnc:account>
+              </gnc:book>
+            </gnc-v2>
+        """.trimIndent()
+
+        val book = com.example.data.importexport.GnuCashImporter.parseStream(
+            xml.byteInputStream(),
+            "book_with_prices.xml",
+            "TRY"
+        )
+        assertEquals(1, book.historicalRates.size)
+        val price = book.historicalRates.first()
+        assertEquals("2025-05-10", price.dateKey)
+        assertEquals("USD", price.currencyCode)
+        assertEquals(38.5, price.rateToTry, 0.0001)
     }
 }

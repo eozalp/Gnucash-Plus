@@ -207,4 +207,33 @@ interface GnuCashDao {
 
     @Query("DELETE FROM voice_memos")
     suspend fun deleteAllVoiceMemos()
+
+    // --- Learned Merchant Memory (Fast Brain) ---
+    @Query("SELECT * FROM merchant_rules ORDER BY hitCount DESC, updatedAt DESC")
+    fun getMerchantRulesFlow(): Flow<List<MerchantRuleEntity>>
+
+    @Query("SELECT * FROM merchant_rules ORDER BY hitCount DESC, updatedAt DESC")
+    suspend fun getAllMerchantRules(): List<MerchantRuleEntity>
+
+    @Query("SELECT * FROM merchant_rules WHERE normalizedKeyword = :keyword LIMIT 1")
+    suspend fun getMerchantRule(keyword: String): MerchantRuleEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMerchantRule(rule: MerchantRuleEntity)
+
+    @Query("DELETE FROM merchant_rules")
+    suspend fun deleteAllMerchantRules()
+
+    // --- Historical Exchange Rates (Date-Indexed FX Snapshots) ---
+    @Query("SELECT * FROM historical_rates ORDER BY dateKey ASC")
+    fun getHistoricalRatesFlow(): Flow<List<HistoricalRateEntity>>
+
+    @Query("SELECT * FROM historical_rates ORDER BY dateKey ASC")
+    suspend fun getAllHistoricalRates(): List<HistoricalRateEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertHistoricalRates(rates: List<HistoricalRateEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertHistoricalRate(rate: HistoricalRateEntity)
 }

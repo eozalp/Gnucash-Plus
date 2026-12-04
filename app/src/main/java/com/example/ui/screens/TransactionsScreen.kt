@@ -40,10 +40,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,6 +92,10 @@ fun TransactionsScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var txnToDelete by remember { mutableStateOf<TransactionWithSplits?>(null) }
     val expandedTxns = remember { mutableStateMapOf<String, Boolean>() }
+    var visibleCount by remember(searchQuery, filterAccountId) { mutableIntStateOf(100) }
+    val displayedTransactions = remember(transactions, visibleCount) {
+        if (transactions.size <= visibleCount) transactions else transactions.take(visibleCount)
+    }
 
     val accountMap = remember(flatAccounts) { flatAccounts.associateBy { it.id } }
 
@@ -192,7 +198,7 @@ fun TransactionsScreen(
                     }
                 }
             } else {
-                items(transactions, key = { it.id }) { txn ->
+                items(displayedTransactions, key = { it.id }) { txn ->
                     val isExpanded = expandedTxns[txn.id] == true
 
                     Card(
@@ -398,6 +404,35 @@ fun TransactionsScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            if (displayedTransactions.size < transactions.size) {
+                item(key = "load_more_txns") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = String.format(
+                                strings.showingRecordsFormat,
+                                displayedTransactions.size,
+                                transactions.size
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FilledTonalButton(
+                            onClick = { visibleCount += 100 },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.testTag("load_more_transactions_button")
+                        ) {
+                            Text("${strings.loadMoreTransactions} (+100)")
                         }
                     }
                 }

@@ -125,3 +125,28 @@ data class PendingAiProposalEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val isSelected: Boolean = true
 )
+
+@Entity(
+    tableName = "merchant_rules",
+    indices = [Index("hitCount")]
+)
+data class MerchantRuleEntity(
+    @PrimaryKey val normalizedKeyword: String,
+    val displayTitle: String,
+    val fromAccountId: String,
+    val toAccountId: String,
+    val currencyCode: String = SupportedCurrencies.DEFAULT_CODE,
+    val hitCount: Int = 1,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "historical_rates",
+    primaryKeys = ["dateKey", "currencyCode"],
+    indices = [Index("currencyCode"), Index("dateKey")]
+)
+data class HistoricalRateEntity(
+    val dateKey: String, // YYYY-MM-DD
+    val currencyCode: String,
+    val rateToTry: Double
+)

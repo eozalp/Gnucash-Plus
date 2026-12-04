@@ -75,6 +75,7 @@ import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.stringsFor
 import com.example.ui.screens.AccountRegisterScreen
 import com.example.ui.screens.AccountsScreen
+import com.example.ui.screens.AiAndDiagnosticsScreen
 import com.example.ui.screens.PasscodeScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.ScheduledScreen
@@ -152,6 +153,15 @@ class MainActivity : ComponentActivity() {
                         val importedModel by viewModel.importedModel.collectAsStateWithLifecycle()
                         val llmBackend by viewModel.llmBackend.collectAsStateWithLifecycle()
                         val savedHfToken by viewModel.savedHfToken.collectAsStateWithLifecycle()
+                        val giantWakePolicy by viewModel.giantWakePolicy.collectAsStateWithLifecycle()
+                        val autoRecordHighConfidence by viewModel.autoRecordHighConfidence.collectAsStateWithLifecycle()
+                        val merchantRulesCount by viewModel.merchantRulesCount.collectAsStateWithLifecycle()
+                        val lastAutoRecordedBanner by viewModel.lastAutoRecordedBanner.collectAsStateWithLifecycle()
+                        val isFetchingLiveRates by viewModel.isFetchingLiveRates.collectAsStateWithLifecycle()
+                        val lastFxSyncInfo by viewModel.lastFxSyncInfo.collectAsStateWithLifecycle()
+                        val fxSyncError by viewModel.fxSyncError.collectAsStateWithLifecycle()
+                        val lastExportTimestampMs by viewModel.lastExportTimestampMs.collectAsStateWithLifecycle()
+                        val newTransactionsSinceLastExport by viewModel.newTransactionsSinceLastExport.collectAsStateWithLifecycle()
                         val voiceMemos by viewModel.voiceMemos.collectAsStateWithLifecycle()
                         val pendingProposals by viewModel.pendingProposals.collectAsStateWithLifecycle()
                         val ledgerImportState by viewModel.ledgerImportState.collectAsStateWithLifecycle()
@@ -163,6 +173,7 @@ class MainActivity : ComponentActivity() {
                         val txnFilterAccount by viewModel.txnFilterAccount.collectAsStateWithLifecycle()
 
                         val reportPeriod by viewModel.reportPeriod.collectAsStateWithLifecycle()
+                        val reportsDashboardState by viewModel.reportsDashboardState.collectAsStateWithLifecycle()
 
                         val selectedAccountId by viewModel.selectedAccountId.collectAsStateWithLifecycle()
 
@@ -192,6 +203,27 @@ class MainActivity : ComponentActivity() {
                                 onSaveAccount = { acc -> viewModel.saveAccount(acc) },
                                 onDeleteAccount = { id -> viewModel.deleteAccount(id) }
                             )
+                        } else if (currentScreen == AppScreen.AI_DIAGNOSTICS) {
+                            AiAndDiagnosticsScreen(
+                                giantWakePolicy = giantWakePolicy,
+                                onSetGiantWakePolicy = { viewModel.setGiantWakePolicy(it) },
+                                autoRecordHighConfidence = autoRecordHighConfidence,
+                                onSetAutoRecordHighConfidence = { viewModel.setAutoRecordHighConfidence(it) },
+                                merchantRulesCount = merchantRulesCount,
+                                onClearMerchantMemory = { viewModel.clearMerchantMemory() },
+                                importedModel = importedModel,
+                                llmBackend = llmBackend,
+                                savedHfToken = savedHfToken,
+                                onSaveHfToken = { viewModel.saveHfToken(it) },
+                                onImportModelUri = { viewModel.importModelFromUri(it) },
+                                onDownloadHfModel = { url, name, token -> viewModel.downloadHfModel(url, name, token) },
+                                onRemoveModel = { viewModel.removeImportedModel() },
+                                onSetLlmBackend = { viewModel.setLlmBackend(it) },
+                                debugLogCount = debugLogCount,
+                                onBuildDebugLog = { viewModel.buildDebugLogReport() },
+                                onClearDebugLog = { viewModel.clearDebugLog() },
+                                onBack = { viewModel.navigateTo(AppScreen.SETTINGS) }
+                            )
                         } else {
                             var ledgerSubTab by remember { mutableIntStateOf(0) }
 
@@ -209,6 +241,7 @@ class MainActivity : ComponentActivity() {
                                                         AppScreen.LEDGER -> appStrings.titleLedger
                                                         AppScreen.REPORTS -> appStrings.titleReports
                                                         AppScreen.SETTINGS -> appStrings.titleSettings
+                                                        AppScreen.AI_DIAGNOSTICS -> appStrings.titleAiDiagnostics
                                                         AppScreen.ACCOUNT_REGISTER -> appStrings.titleAccounts
                                                     },
                                                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
@@ -315,6 +348,12 @@ class MainActivity : ComponentActivity() {
                                                 llmBackend = llmBackend,
                                                 savedHfToken = savedHfToken,
                                                 onSaveHfToken = { viewModel.saveHfToken(it) },
+                                                giantWakePolicy = giantWakePolicy,
+                                                merchantRulesCount = merchantRulesCount,
+                                                lastAutoRecordedBanner = lastAutoRecordedBanner,
+                                                onUndoLastAutoRecorded = { viewModel.undoLastAutoRecorded() },
+                                                onDismissAutoRecordedBanner = { viewModel.dismissAutoRecordedBanner() },
+                                                onOpenAiSettings = { viewModel.navigateTo(AppScreen.AI_DIAGNOSTICS) },
                                                 voiceMemos = voiceMemos,
                                                 pendingProposals = pendingProposals,
                                                 flatAccounts = flatAccounts,
@@ -451,11 +490,12 @@ class MainActivity : ComponentActivity() {
 
                                         AppScreen.REPORTS -> {
                                             ReportsScreen(
+                                                dashboardState = reportsDashboardState,
                                                 currentPeriod = reportPeriod,
                                                 onPeriodSelected = { viewModel.setReportPeriod(it) },
-                                                flatAccounts = flatAccounts,
-                                                allTransactions = allTransactions,
-                                                ratesMap = ratesMap,
+                                                onCategoryModeChange = { viewModel.setReportCategoryMode(it) },
+                                                onSelectCategory = { viewModel.setReportSelectedCategory(it) },
+                                                onSelectInspectedAccount = { viewModel.setReportInspectedAccount(it) },
                                                 baseCurrency = baseCurrency,
                                                 onOpenAccountRegister = { viewModel.openAccountRegister(it) }
                                             )
@@ -469,31 +509,35 @@ class MainActivity : ComponentActivity() {
                                                 onBaseCurrencyChange = { viewModel.setBaseCurrency(it) },
                                                 exchangeRates = exchangeRates,
                                                 onUpdateExchangeRates = { viewModel.updateExchangeRates(it) },
+                                                isFetchingLiveRates = isFetchingLiveRates,
+                                                lastFxSyncInfo = lastFxSyncInfo,
+                                                fxSyncError = fxSyncError,
+                                                onFetchLiveRates = { viewModel.fetchLiveExchangeRates() },
                                                 importedModel = importedModel,
-                                                llmBackend = llmBackend,
-                                                savedHfToken = savedHfToken,
-                                                onSaveHfToken = { viewModel.saveHfToken(it) },
-                                                onImportModelUri = { viewModel.importModelFromUri(it) },
-                                                onDownloadHfModel = { url, name, token -> viewModel.downloadHfModel(url, name, token) },
-                                                onRemoveModel = { viewModel.removeImportedModel() },
-                                                onSetLlmBackend = { viewModel.setLlmBackend(it) },
+                                                giantWakePolicy = giantWakePolicy,
+                                                merchantRulesCount = merchantRulesCount,
+                                                debugLogCount = debugLogCount,
+                                                onOpenAiDiagnostics = { viewModel.navigateTo(AppScreen.AI_DIAGNOSTICS) },
                                                 ledgerImportState = ledgerImportState,
                                                 onImportLedgerUri = { uri, mode -> viewModel.importLedgerFromUri(uri, mode) },
                                                 onClearLedgerImportState = { viewModel.clearLedgerImportState() },
                                                 ledgerExportState = ledgerExportState,
-                                                onExportLedgerUri = { uri, format -> viewModel.exportLedgerToUri(uri, format) },
+                                                lastExportTimestampMs = lastExportTimestampMs,
+                                                newTransactionsSinceLastExport = newTransactionsSinceLastExport,
+                                                onExportLedgerUri = { uri, format, incremental ->
+                                                    viewModel.exportLedgerToUri(uri, format, incremental)
+                                                },
                                                 onClearLedgerExportState = { viewModel.clearLedgerExportState() },
                                                 hasPin = !currentPin.isNullOrBlank(),
                                                 onSetPin = { pin -> viewModel.setPin(pin) },
                                                 onResetData = { viewModel.resetToDefaultLedger() },
-                                                onGenerateExportPreview = { format -> viewModel.getExportPreview(format) },
-                                                debugLogCount = debugLogCount,
-                                                onBuildDebugLog = { viewModel.buildDebugLogReport() },
-                                                onClearDebugLog = { viewModel.clearDebugLog() }
+                                                onGenerateExportPreview = { format, incremental ->
+                                                    viewModel.getExportPreview(format, incremental)
+                                                }
                                             )
                                         }
 
-                                        AppScreen.ACCOUNT_REGISTER -> {}
+                                        AppScreen.AI_DIAGNOSTICS, AppScreen.ACCOUNT_REGISTER -> {}
                                     }
                                 }
                             }

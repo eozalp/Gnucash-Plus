@@ -80,11 +80,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.LinearProgressIndicator
+import com.example.ai.GiantWakePolicy
 import com.example.ai.ImportedModelInfo
-import com.example.ai.LlmBackendChoice
 import com.example.data.importexport.ImportMode
 import com.example.data.importexport.ImportPhase
 import com.example.data.repository.ExportFormat
@@ -92,7 +94,6 @@ import com.example.data.repository.ExportPhase
 import com.example.data.repository.ExportPreviewResult
 import com.example.model.ExchangeRate
 import com.example.model.SupportedCurrencies
-import com.example.ui.dialogs.HuggingFaceModelsDialog
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ExpenseRed
@@ -103,7 +104,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.material.icons.filled.Key
+import androidx.compose.foundation.clickable
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
@@ -116,38 +117,32 @@ fun SettingsScreen(
     onBaseCurrencyChange: (String) -> Unit,
     exchangeRates: List<ExchangeRate>,
     onUpdateExchangeRates: (Map<String, Double>) -> Unit,
+    isFetchingLiveRates: Boolean = false,
+    lastFxSyncInfo: String? = null,
+    fxSyncError: String? = null,
+    onFetchLiveRates: () -> Unit = {},
     importedModel: ImportedModelInfo?,
-    llmBackend: LlmBackendChoice,
-    savedHfToken: String = "",
-    onSaveHfToken: (String) -> Unit = {},
-    onImportModelUri: (Uri) -> Unit,
-    onDownloadHfModel: (downloadUrl: String, fileName: String, hfToken: String?) -> Unit,
-    onRemoveModel: () -> Unit,
-    onSetLlmBackend: (LlmBackendChoice) -> Unit,
+    giantWakePolicy: GiantWakePolicy = GiantWakePolicy.MANUAL_BATCH,
+    merchantRulesCount: Int = 0,
+    debugLogCount: Int = 0,
+    onOpenAiDiagnostics: () -> Unit = {},
     ledgerImportState: LedgerImportState,
     onImportLedgerUri: (Uri, ImportMode) -> Unit,
     onClearLedgerImportState: () -> Unit,
     ledgerExportState: LedgerExportState = LedgerExportState.Idle,
-    onExportLedgerUri: (Uri, ExportFormat) -> Unit = { _, _ -> },
+    lastExportTimestampMs: Long = 0L,
+    newTransactionsSinceLastExport: Int = 0,
+    onExportLedgerUri: (Uri, ExportFormat, Boolean) -> Unit = { _, _, _ -> },
     onClearLedgerExportState: () -> Unit = {},
     hasPin: Boolean,
     onSetPin: (String?) -> Unit,
     onResetData: () -> Unit,
-    onGenerateExportPreview: suspend (ExportFormat) -> ExportPreviewResult,
-    debugLogCount: Int = 0,
-    onBuildDebugLog: () -> String = { "" },
-    onClearDebugLog: () -> Unit = {},
+    onGenerateExportPreview: suspend (ExportFormat, Boolean) -> ExportPreviewResult,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-
-    val modelPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) onImportModelUri(uri)
-    }
 
     var pendingLedgerUri by remember { mutableStateOf<Uri?>(null) }
     val ledgerPickerLauncher = rememberLauncherForActivityResult(
@@ -162,10 +157,8 @@ fun SettingsScreen(
     var showResetConfirm by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
     var showRatesDialog by remember { mutableStateOf(false) }
-    var showHfDialog by remember { mutableStateOf(false) }
-    var showDebugLogDialog by remember { mutableStateOf(false) }
-    var debugLogSnapshot by remember { mutableStateOf("") }
     var exportFormat by remember { mutableStateOf(ExportFormat.GNUCASH_GZIP) }
+    var exportIncrementalOnly by remember { mutableStateOf(false) }
     var exportPreview by remember { mutableStateOf<ExportPreviewResult?>(null) }
     var isExportPreviewLoading by remember { mutableStateOf(false) }
 
@@ -174,7 +167,7 @@ fun SettingsScreen(
     ) { uri ->
         if (uri != null) {
             showExportDialog = false
-            onExportLedgerUri(uri, exportFormat)
+            onExportLedgerUri(uri, exportFormat, exportIncrementalOnly)
         }
     }
 
@@ -319,11 +312,52 @@ fun SettingsScreen(
                             )
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Button(
+                        onClick = onFetchLiveRates,
+                        enabled = !isFetchingLiveRates,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("fetch_live_rates_button")
+                    ) {
+                        if (isFetchingLiveRates) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(strings.updatingLiveRatesLabel)
+                        } else {
+                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(strings.updateLiveRatesButton)
+                        }
+                    }
+
+                    if (!lastFxSyncInfo.isNullOrBlank()) {
+                        Text(
+                            text = "✓ $lastFxSyncInfo",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
+                            color = IncomeGreen
+                        )
+                    }
+                    if (!fxSyncError.isNullOrBlank()) {
+                        Text(
+                            text = fxSyncError,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ExpenseRed
+                        )
+                    }
                 }
             }
         }
 
-        // Local LLM Model Section
+        // Dedicated Local AI, Models & Diagnostics Hub Card (keeps finance Settings calm!)
         item {
             Text(
                 text = strings.localLlmSectionHeader,
@@ -339,84 +373,81 @@ fun SettingsScreen(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { onOpenAiDiagnostics() }
+                    .testTag("open_ai_diagnostics_card")
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Memory, contentDescription = null, tint = ForestGreenPrimary)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(strings.aiDiagnosticsNavTitle, fontWeight = FontWeight.Bold)
                             Text(
-                                text = importedModel?.fileName ?: strings.llmStatusNoModel,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = importedModel?.sizeReadable ?: strings.llmNoModelHint,
+                                text = strings.aiDiagnosticsNavDesc,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        }
-                    }
-
-                    if (savedHfToken.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = IncomeGreen.copy(alpha = 0.14f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Default.Key, contentDescription = null, tint = IncomeGreen, modifier = Modifier.size(14.dp))
-                                Text(
-                                    text = "HF ${strings.hfTokenSavedBadge}",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = IncomeGreen
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = ForestGreenPrimary.copy(alpha = 0.12f)
+                                ) {
+                                    Text(
+                                        text = importedModel?.fileName?.take(22) ?: strings.fastBrainBadge,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ForestGreenPrimary,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Text(
+                                        text = "${strings.learnedMemoryBadgePrefix} $merchantRulesCount",
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Text(
+                                        text = "$debugLogCount ${strings.debugLogEventsSuffix}",
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LlmBackendChoice.entries.forEach { choice ->
-                            FilterChip(
-                                selected = llmBackend == choice,
-                                onClick = { onSetLlmBackend(choice) },
-                                label = { Text("${strings.llmLoadedBackend}: ${choice.label}") }
-                            )
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(
-                            onClick = { modelPickerLauncher.launch(arrayOf("*/*")) },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.testTag("settings_import_model_button")
-                        ) {
-                            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (importedModel != null) strings.llmReplaceModelButton else strings.llmImportButton)
-                        }
-                        if (importedModel != null) {
-                            TextButton(onClick = onRemoveModel) {
-                                Text(strings.llmRemoveModelButton, color = ExpenseRed)
-                            }
-                        }
-                    }
-
-                    Button(
-                        onClick = { showHfDialog = true },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_hf_models_button")
-                    ) {
-                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("${strings.hfModelsButton} · API Key")
-                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = strings.aiDiagnosticsNavTitle,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -536,10 +567,11 @@ fun SettingsScreen(
 
                         FilledTonalButton(
                             onClick = {
+                                exportIncrementalOnly = false
                                 isExportPreviewLoading = true
                                 showExportDialog = true
                                 coroutineScope.launch {
-                                    exportPreview = onGenerateExportPreview(exportFormat)
+                                    exportPreview = onGenerateExportPreview(exportFormat, false)
                                     isExportPreviewLoading = false
                                 }
                             },
@@ -568,124 +600,6 @@ fun SettingsScreen(
                             modifier = Modifier.testTag("reset_data_button")
                         ) {
                             Text(strings.resetButton, color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Diagnostics & Debug Log
-        item {
-            Text(
-                text = strings.debugLogSectionHeader,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                letterSpacing = 1.sp
-            )
-        }
-
-        item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.BugReport, contentDescription = null, tint = ForestGreenPrimary)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(strings.debugLogTitle, fontWeight = FontWeight.Bold)
-                                Text(
-                                    text = strings.debugLogDesc,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                        ) {
-                            Text(
-                                text = "$debugLogCount ${strings.debugLogEventsSuffix}",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Button(
-                            onClick = {
-                                val report = onBuildDebugLog()
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText("GnuCash Debug Log", report))
-                                Toast.makeText(context, strings.debugLogCopiedToast, Toast.LENGTH_SHORT).show()
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("copy_debug_log_button")
-                        ) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(strings.debugLogCopyButton, maxLines = 1)
-                        }
-
-                        FilledTonalButton(
-                            onClick = {
-                                debugLogSnapshot = onBuildDebugLog()
-                                showDebugLogDialog = true
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.testTag("view_debug_log_button")
-                        ) {
-                            Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(strings.debugLogViewButton, maxLines = 1)
-                        }
-                    }
-
-                    if (debugLogCount > 0) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            TextButton(
-                                onClick = {
-                                    onClearDebugLog()
-                                    Toast.makeText(context, strings.debugLogClearedToast, Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.testTag("clear_debug_log_button")
-                            ) {
-                                Icon(
-                                    Icons.Default.DeleteSweep,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(strings.debugLogClearButton, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
                         }
                     }
                 }
@@ -867,6 +781,38 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                     )
 
+                    // Full Book vs Incremental Sync Export Toggle
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !exportIncrementalOnly,
+                            onClick = {
+                                exportIncrementalOnly = false
+                                isExportPreviewLoading = true
+                                coroutineScope.launch {
+                                    exportPreview = onGenerateExportPreview(exportFormat, false)
+                                    isExportPreviewLoading = false
+                                }
+                            },
+                            label = { Text(strings.exportScopeFull, fontSize = 12.sp) },
+                            modifier = Modifier.testTag("export_scope_full")
+                        )
+                        if (lastExportTimestampMs > 0L) {
+                            FilterChip(
+                                selected = exportIncrementalOnly,
+                                onClick = {
+                                    exportIncrementalOnly = true
+                                    isExportPreviewLoading = true
+                                    coroutineScope.launch {
+                                        exportPreview = onGenerateExportPreview(exportFormat, true)
+                                        isExportPreviewLoading = false
+                                    }
+                                },
+                                label = { Text("${strings.exportScopeIncremental} ($newTransactionsSinceLastExport)", fontSize = 12.sp) },
+                                modifier = Modifier.testTag("export_scope_incremental")
+                            )
+                        }
+                    }
+
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -878,7 +824,7 @@ fun SettingsScreen(
                                     exportFormat = fmt
                                     isExportPreviewLoading = true
                                     coroutineScope.launch {
-                                        exportPreview = onGenerateExportPreview(fmt)
+                                        exportPreview = onGenerateExportPreview(fmt, exportIncrementalOnly)
                                         isExportPreviewLoading = false
                                     }
                                 },
@@ -905,6 +851,13 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = ForestGreenPrimary,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                        if (exportIncrementalOnly && preview.transactionsCount == 0) {
+                            Text(
+                                text = strings.exportNoNewTxnsHint,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -1241,106 +1194,6 @@ fun SettingsScreen(
                     Button(onClick = onClearLedgerExportState) { Text(strings.close) }
                 }
             )
-        }
-    }
-
-    // Hugging Face Models Dialog
-    if (showHfDialog) {
-        HuggingFaceModelsDialog(
-            savedHfToken = savedHfToken,
-            onSaveHfToken = onSaveHfToken,
-            onDismiss = { showHfDialog = false },
-            onDirectDownload = onDownloadHfModel
-        )
-    }
-
-    // Full Diagnostic Debug Log Viewer Dialog
-    if (showDebugLogDialog) {
-        Dialog(
-            onDismissRequest = { showDebugLogDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth(0.95f)
-                    .clip(RoundedCornerShape(22.dp)),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.BugReport, contentDescription = null, tint = ForestGreenPrimary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = strings.debugLogTitle,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-                        TextButton(
-                            onClick = {
-                                onClearDebugLog()
-                                debugLogSnapshot = onBuildDebugLog()
-                                Toast.makeText(context, strings.debugLogClearedToast, Toast.LENGTH_SHORT).show()
-                            }
-                        ) {
-                            Text(strings.debugLogClearButton, color = ExpenseRed)
-                        }
-                    }
-
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(360.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-                        ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        SelectionContainer {
-                            LazyColumn(modifier = Modifier.padding(12.dp)) {
-                                item {
-                                    Text(
-                                        text = debugLogSnapshot,
-                                        fontSize = 11.sp,
-                                        lineHeight = 15.sp,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextButton(onClick = { showDebugLogDialog = false }) {
-                            Text(strings.close)
-                        }
-                        Button(
-                            onClick = {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText("GnuCash Debug Log", debugLogSnapshot))
-                                Toast.makeText(context, strings.debugLogCopiedToast, Toast.LENGTH_SHORT).show()
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.testTag("dialog_copy_debug_log_button")
-                        ) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(strings.debugLogCopyButton)
-                        }
-                    }
-                }
-            }
         }
     }
 }

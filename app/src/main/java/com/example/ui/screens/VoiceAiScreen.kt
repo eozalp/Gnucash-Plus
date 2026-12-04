@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
@@ -41,6 +42,8 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -80,6 +83,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.ai.GiantWakePolicy
 import com.example.ai.ImportedModelInfo
 import com.example.ai.LlmBackendChoice
 import com.example.ai.LlmEngineState
@@ -102,6 +106,7 @@ import com.example.ui.theme.GoldenCoin
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.util.CurrencyUtils
+import com.example.ui.viewmodel.AutoRecordedToast
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -111,6 +116,12 @@ fun VoiceAiScreen(
     llmBackend: LlmBackendChoice,
     savedHfToken: String = "",
     onSaveHfToken: (String) -> Unit = {},
+    giantWakePolicy: GiantWakePolicy = GiantWakePolicy.MANUAL_BATCH,
+    merchantRulesCount: Int = 0,
+    lastAutoRecordedBanner: AutoRecordedToast? = null,
+    onUndoLastAutoRecorded: () -> Unit = {},
+    onDismissAutoRecordedBanner: () -> Unit = {},
+    onOpenAiSettings: () -> Unit = {},
     voiceMemos: List<VoiceMemo>,
     pendingProposals: List<PendingAiProposal>,
     flatAccounts: List<Account>,
@@ -211,6 +222,148 @@ fun VoiceAiScreen(
             contentPadding = PaddingValues(top = 6.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // 0. Hybrid Brain Status Ribbon (Fast Brain ⚡ + Learned Memory + Giant Policy)
+            item {
+                Surface(
+                    onClick = onOpenAiSettings,
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("hybrid_brain_ribbon")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = null,
+                                tint = GoldenCoin,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "${strings.fastBrainBadge} · ${strings.learnedMemoryBadgePrefix} $merchantRulesCount",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ForestGreenPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (giantWakePolicy == GiantWakePolicy.AUTO_WAKE_ON_COMPLEX) {
+                                    GoldenCoin.copy(alpha = 0.2f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                }
+                            ) {
+                                Text(
+                                    text = if (giantWakePolicy == GiantWakePolicy.AUTO_WAKE_ON_COMPLEX) "Auto-Giant" else "Manual Batch",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.Tune,
+                                contentDescription = strings.titleAiDiagnostics,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 0b. Instant Auto-Record Undo Banner
+            if (lastAutoRecordedBanner != null) {
+                item(key = "auto_recorded_undo_banner") {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = IncomeGreen.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, IncomeGreen.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auto_recorded_undo_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "⚡ ${strings.autoRecordedBannerPrefix} (${(lastAutoRecordedBanner.confidence * 100).toInt()}%)",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = IncomeGreen
+                                )
+                                Text(
+                                    text = "${lastAutoRecordedBanner.title} · ${
+                                        CurrencyUtils.formatCents(
+                                            lastAutoRecordedBanner.amountCents,
+                                            lastAutoRecordedBanner.currencyCode,
+                                            strings.language.locale
+                                        )
+                                    }",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (lastAutoRecordedBanner.fromAccountName.isNotBlank() && lastAutoRecordedBanner.toAccountName.isNotBlank()) {
+                                    Text(
+                                        text = "${lastAutoRecordedBanner.fromAccountName} ➔ ${lastAutoRecordedBanner.toAccountName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = onUndoLastAutoRecorded,
+                                    modifier = Modifier.testTag("auto_record_undo_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Undo,
+                                        contentDescription = strings.undoButton,
+                                        tint = ExpenseRed,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(strings.undoButton, color = ExpenseRed, fontWeight = FontWeight.Bold)
+                                }
+                                IconButton(
+                                    onClick = onDismissAutoRecordedBanner,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = strings.close, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // 1. Reimagined Local LLM Engine Hero Card
             item {
                 LocalLlmStatusCard(
@@ -976,12 +1129,27 @@ private fun VoiceMemoQueueItem(
                     )
                 }
                 if (!memo.errorMessage.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = memo.errorMessage,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ExpenseRed
-                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val isGiantEscalation = memo.status == VoiceMemoStatus.PENDING
+                    if (isGiantEscalation) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = GoldenCoin.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "🧠 ${strings.waitingForGiantBadge}: ${memo.errorMessage}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = memo.errorMessage,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ExpenseRed
+                        )
+                    }
                 }
             }
 
