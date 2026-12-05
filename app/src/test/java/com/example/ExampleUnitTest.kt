@@ -632,6 +632,202 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun llmMultiItemMemo_splitsSharedContextClausesBuildsArrayPromptAndParsesMultipleWidgets() {
+        val exactMemo = "hepsi nakit ile alındı. 3000 gümüş erkek yüzük 4000 gümüş kolye 400 bijuteri yüzük"
+        val analysis = LlmPromptAndParser.analyzeMultiItemMemo(exactMemo)
+        assertTrue("Must detect multi-item memo", analysis.isMultiItem)
+        assertFalse("Independent items should not be flagged as split-payment", analysis.isSplitPayment)
+        assertEquals(listOf(3000.0, 4000.0, 400.0), analysis.itemAmounts)
+        assertEquals(3, analysis.subMemoClauses.size)
+        assertTrue(analysis.subMemoClauses[0].contains("hepsi nakit") && analysis.subMemoClauses[0].contains("3000 gümüş erkek yüzük"))
+        assertTrue(analysis.subMemoClauses[1].contains("hepsi nakit") && analysis.subMemoClauses[1].contains("4000 gümüş kolye"))
+        assertTrue(analysis.subMemoClauses[2].contains("hepsi nakit") && analysis.subMemoClauses[2].contains("400 bijuteri yüzük"))
+
+        // Split payment (total == sum of legs) -> 2 legs, not 3!
+        val splitAnalysis = LlmPromptAndParser.analyzeMultiItemMemo("5000 TL yüzük aldım, 3000 nakit 2000 kredi kartı")
+        assertTrue(splitAnalysis.isMultiItem)
+        assertTrue(splitAnalysis.isSplitPayment)
+        assertEquals(listOf(3000.0, 2000.0), splitAnalysis.itemAmounts)
+        assertEquals(2, splitAnalysis.subMemoClauses.size)
+
+        // Quantity word ('3 adet') must NOT trigger false multi-item split!
+        val qtyAnalysis = LlmPromptAndParser.analyzeMultiItemMemo("3 adet gümüş yüzük 5000 lira nakit")
+        assertFalse("Quantity '3 adet' should not split into 2 items", qtyAnalysis.isMultiItem)
+        assertEquals(listOf(5000.0), qtyAnalysis.itemAmounts)
+
+        // Verify prompt switches to explicit JSON ARRAY schema starting with '['
+        val accounts = listOf(
+            Account(id = "acc_cash", name = "Kasa Nakit", type = AccountType.ASSET, currency = "TRY"),
+            Account(id = "acc_ring", name = "Erkek Yüzük", type = AccountType.ASSET, currency = "TRY"),
+            Account(id = "acc_neck", name = "Gümüş Kolye", type = AccountType.ASSET, currency = "TRY"),
+            Account(id = "acc_bij", name = "Bijuteri", type = AccountType.ASSET, currency = "TRY")
+        )
+        val promptCtx = LlmPromptAndParser.buildPromptContext(
+            memoText = exactMemo,
+            accounts = accounts,
+            language = AppLanguage.TURKISH,
+            defaultCurrency = "TRY",
+            maxModelTokens = 1280
+        )
+        assertTrue("Multi-item prompt must demand JSON ARRAY", promptCtx.prompt.contains("JSON ARRAY of 3"))
+        assertTrue("Multi-item prompt must instruct starting with '['", promptCtx.prompt.contains("Start directly with ["))
+        assertTrue("Multi-item prompt must include normalized ItemAmts hint", promptCtx.prompt.contains("Hint:ItemAmts=[3000,4000,400] cur=TRY"))
+
+        // Verify 3-element JSON array parses into 3 balanced Confirm Widgets totaling 7400 TRY
+        val cashIdx = promptCtx.indexToAccount.entries.first { it.value.id == "acc_cash" }.key
+        val ringIdx = promptCtx.indexToAccount.entries.first { it.value.id == "acc_ring" }.key
+        val neckIdx = promptCtx.indexToAccount.entries.first { it.value.id == "acc_neck" }.key
+        val bijIdx = promptCtx.indexToAccount.entries.first { it.value.id == "acc_bij" }.key
+        val rawArray = """[{"title":"Gümüş erkek yüzük","amt":3000,"cur":"TRY","from":$cashIdx,"to":$ringIdx,"why":"Nakit"},{"title":"Gümüş kolye","amt":4000,"cur":"TRY","from":$cashIdx,"to":$neckIdx,"why":"Nakit"},{"title":"Bijuteri yüzük","amt":400,"cur":"TRY","from":$cashIdx,"to":$bijIdx,"why":"Nakit"}]"""
+        val widgets = LlmPromptAndParser.parseProposals(
+            rawLlmOutput = rawArray,
+            sourceMemoId = "memo_multi",
+            sourceText = exactMemo,
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            indexToAccount = promptCtx.indexToAccount
+        )
+        assertEquals(3, widgets.size)
+        assertEquals(740_000L, widgets.sumOf { it.amountCents })
+        assertTrue(widgets.all { it.fromAccountId == "acc_cash" })
+        assertEquals(listOf("acc_ring", "acc_neck", "acc_bij"), widgets.map { it.toAccountId })
+    }
+
+    @Test
+    fun llmActionScopeMatrix_prunesImpossibleTypesPartitionsFromToAndEnforcesFlow() {
+        // Mirror a real Turkish business/jewelry Chart of Accounts (ANADOSYAv11-style)
+        val pAsset = Account(id = "p_100", name = "100 Varlıklar", type = AccountType.ASSET, isPlaceholder = true)
+        val pMal = Account(id = "p_110", name = "110 Mal", type = AccountType.ASSET, parentId = "p_100", isPlaceholder = true)
+        val pGumus = Account(id = "p_gumus", name = "Gümüş Ürünler", type = AccountType.ASSET, parentId = "p_110", isPlaceholder = true)
+        val pPara = Account(id = "p_120", name = "120 Para", type = AccountType.ASSET, parentId = "p_100", isPlaceholder = true)
+        val pRec = Account(id = "p_rec", name = "@RECEIVABLE", type = AccountType.ASSET, parentId = "p_100", isPlaceholder = true)
+        val pInc = Account(id = "p_300", name = "300 Gelirler", type = AccountType.INCOME, isPlaceholder = true)
+        val pLiab = Account(id = "p_400", name = "400 Borçlar", type = AccountType.LIABILITY, isPlaceholder = true)
+        val pExp = Account(id = "p_500", name = "500 Giderler", type = AccountType.EXPENSE, isPlaceholder = true)
+        val pEq = Account(id = "p_600", name = "600 Sermaye Girişi", type = AccountType.EQUITY, isPlaceholder = true)
+
+        val accRing = Account(id = "a_ring", name = "Erkek Yüzük", type = AccountType.ASSET, parentId = "p_gumus")
+        val accCash = Account(id = "a_cash", name = "TL Kasa", type = AccountType.ASSET, parentId = "p_120")
+        val accBank = Account(id = "a_bank", name = "Garanti Banka", type = AccountType.ASSET, parentId = "p_120")
+        val accCustomer = Account(id = "a_cust", name = "Müşteri Ahmet", type = AccountType.ASSET, parentId = "p_rec")
+        val accSales = Account(id = "a_sales", name = "Gümüş Satış Geliri", type = AccountType.INCOME, parentId = "p_300")
+        val accCard = Account(id = "a_card", name = "Garanti Kredi Kartı", type = AccountType.LIABILITY, parentId = "p_400")
+        val accSupplier = Account(id = "a_sup", name = "@PAYABLE Tedarikçi", type = AccountType.LIABILITY, parentId = "p_400")
+        val accRent = Account(id = "a_rent", name = "Dükkan Kirası", type = AccountType.EXPENSE, parentId = "p_500")
+        val accCapital = Account(id = "a_cap", name = "Kurucu Sermaye", type = AccountType.EQUITY, parentId = "p_600")
+
+        val accounts = listOf(
+            pAsset, pMal, pGumus, pPara, pRec, pInc, pLiab, pExp, pEq,
+            accRing, accCash, accBank, accCustomer, accSales, accCard, accSupplier, accRent, accCapital
+        )
+
+        // 1. EXPENSE_OR_BUY: prunes INCOME, EQUITY, and @RECEIVABLE; partitions FROM (Para/Borç) vs TO (Mal/Gider)
+        val buyMemo = "50.000 lira nakit ile gümüş erkek yüzük aldım"
+        val buyCtx = LlmPromptAndParser.buildPromptContext(buyMemo, accounts, AppLanguage.TURKISH, "TRY", 1280)
+        assertEquals(com.example.ai.FlowActionScope.EXPENSE_OR_BUY, buyCtx.actionScope)
+        assertEquals(3, buyCtx.prunedAccountCount) // accCustomer, accSales, accCapital pruned!
+        assertTrue(buyCtx.prompt.contains("FROM:"))
+        assertTrue(buyCtx.prompt.contains("TO:"))
+        assertTrue(buyCtx.prompt.contains("Pick from in FROM,to in TO."))
+        assertFalse("INCOME must be pruned on purchase", buyCtx.prompt.contains("Gümüş Satış Geliri"))
+        assertFalse("EQUITY must be pruned on purchase", buyCtx.prompt.contains("Kurucu Sermaye"))
+        assertFalse("RECEIVABLE must be pruned on purchase", buyCtx.prompt.contains("Müşteri Ahmet"))
+        val fromBlock = buyCtx.prompt.substringAfter("FROM:").substringBefore("TO:")
+        val toBlock = buyCtx.prompt.substringAfter("TO:")
+        assertTrue("Cash must be in FROM:", fromBlock.contains("TL Kasa"))
+        assertTrue("Card/Payable must be in FROM:", fromBlock.contains("Garanti Kredi Kartı"))
+        assertTrue("Inventory 'Erkek Yüzük' must be in TO:", toBlock.contains("Erkek Yüzük"))
+        assertTrue("Expense 'Dükkan Kirası' must be in TO:", toBlock.contains("Dükkan Kirası"))
+
+        // Also verify Stage-1 Router prunes INCOME/EQUITY/@RECEIVABLE before branching
+        val buyRouter = LlmPromptAndParser.buildBranchRouterContext(buyMemo, accounts, "TRY", 1280)
+        assertEquals(com.example.ai.FlowActionScope.EXPENSE_OR_BUY, buyRouter.actionScope)
+        assertEquals(3, buyRouter.prunedAccountCount)
+        assertFalse(buyRouter.prompt.contains("Kurucu Sermaye"))
+        assertFalse(buyRouter.prompt.contains("Gümüş Satış Geliri"))
+
+        // Auto-repair when small model inverts Inventory -> Cash on EXPENSE_OR_BUY
+        val cashIdxBuy = buyCtx.indexToAccount.entries.first { it.value.id == "a_cash" }.key
+        val ringIdxBuy = buyCtx.indexToAccount.entries.first { it.value.id == "a_ring" }.key
+        val repairedInvBuy = LlmPromptAndParser.parseProposals(
+            rawLlmOutput = """{"title":"Gümüş yüzük","amt":50000,"cur":"TRY","from":$ringIdxBuy,"to":$cashIdxBuy,"why":"Nakit"}""",
+            sourceMemoId = "m_buy",
+            sourceText = buyMemo,
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            indexToAccount = buyCtx.indexToAccount
+        )
+        assertEquals("a_cash", repairedInvBuy.first().fromAccountId)
+        assertEquals("a_ring", repairedInvBuy.first().toAccountId)
+
+        // 2. DEBT_PAYMENT: ONLY Liquid ASSET (FROM) -> LIABILITY (TO); prunes EXPENSE, INCOME, EQUITY, INVENTORY, RECEIVABLE!
+        val debtMemo = "Garanti kredi kartı ekstresi 15.000 TL ödedim"
+        val debtCtx = LlmPromptAndParser.buildPromptContext(debtMemo, accounts, AppLanguage.TURKISH, "TRY", 1280)
+        assertEquals(com.example.ai.FlowActionScope.DEBT_PAYMENT, debtCtx.actionScope)
+        assertEquals(5, debtCtx.prunedAccountCount)
+        assertFalse(debtCtx.prompt.contains("Dükkan Kirası"))
+        assertFalse(debtCtx.prompt.contains("Erkek Yüzük"))
+        assertFalse(debtCtx.prompt.contains("Gümüş Satış Geliri"))
+        val debtFrom = debtCtx.prompt.substringAfter("FROM:").substringBefore("TO:")
+        val debtTo = debtCtx.prompt.substringAfter("TO:")
+        assertTrue(debtFrom.contains("Garanti Banka"))
+        assertTrue(debtTo.contains("Garanti Kredi Kartı"))
+        val bankIdxDebt = debtCtx.indexToAccount.entries.first { it.value.id == "a_bank" }.key
+        val cardIdxDebt = debtCtx.indexToAccount.entries.first { it.value.id == "a_card" }.key
+        val repairedDebt = LlmPromptAndParser.parseProposals(
+            rawLlmOutput = """{"title":"Ekstre","amt":15000,"cur":"TRY","from":$cardIdxDebt,"to":$bankIdxDebt,"why":"Ödeme"}""",
+            sourceMemoId = "m_debt",
+            sourceText = debtMemo,
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            indexToAccount = debtCtx.indexToAccount
+        )
+        assertEquals("a_bank", repairedDebt.first().fromAccountId)
+        assertEquals("a_card", repairedDebt.first().toAccountId)
+
+        // 3. INCOME_OR_SALE: prunes EXPENSE, LIABILITY, EQUITY; FROM={INCOME, INVENTORY} -> TO={LIQUID, RECEIVABLE}
+        val saleMemo = "3000 TL gümüş kolye satışı nakit"
+        val saleCtx = LlmPromptAndParser.buildPromptContext(saleMemo, accounts, AppLanguage.TURKISH, "TRY", 1280)
+        assertEquals(com.example.ai.FlowActionScope.INCOME_OR_SALE, saleCtx.actionScope)
+        assertEquals(4, saleCtx.prunedAccountCount)
+        assertFalse(saleCtx.prompt.contains("Dükkan Kirası"))
+        assertFalse(saleCtx.prompt.contains("Garanti Kredi Kartı"))
+        assertFalse(saleCtx.prompt.contains("Kurucu Sermaye"))
+        assertTrue(saleCtx.prompt.substringAfter("FROM:").substringBefore("TO:").contains("Gümüş Satış Geliri"))
+        assertTrue(saleCtx.prompt.substringAfter("TO:").contains("TL Kasa"))
+
+        // 4. COLLECTION: prunes EXPENSE, LIABILITY, EQUITY, INVENTORY; FROM={RECEIVABLE, INCOME} -> TO={LIQUID}
+        val collMemo = "Müşteriden 12.000 TL tahsilat nakit"
+        val collCtx = LlmPromptAndParser.buildPromptContext(collMemo, accounts, AppLanguage.TURKISH, "TRY", 1280)
+        assertEquals(com.example.ai.FlowActionScope.COLLECTION, collCtx.actionScope)
+        assertTrue(collCtx.prompt.substringAfter("FROM:").substringBefore("TO:").contains("Müşteri Ahmet"))
+        assertTrue(collCtx.prompt.substringAfter("TO:").contains("TL Kasa"))
+
+        // 5. TRANSFER: prunes EXPENSE, INCOME, EQUITY; uses shared ACCOUNTS: pool
+        val trMemo = "Bankadan kasaya 20.000 TL çektim"
+        val trCtx = LlmPromptAndParser.buildPromptContext(trMemo, accounts, AppLanguage.TURKISH, "TRY", 1280)
+        assertEquals(com.example.ai.FlowActionScope.TRANSFER, trCtx.actionScope)
+        assertEquals(3, trCtx.prunedAccountCount)
+        assertTrue(trCtx.prompt.contains("ACCOUNTS:"))
+        assertFalse(trCtx.prompt.contains("Dükkan Kirası"))
+        assertFalse(trCtx.prompt.contains("Gümüş Satış Geliri"))
+
+        // 6. EQUITY_FLOW: prunes EXPENSE, INCOME, LIABILITY
+        val eqMemo = "100.000 TL sermaye girişi bankaya"
+        val eqCtx = LlmPromptAndParser.buildPromptContext(eqMemo, accounts, AppLanguage.TURKISH, "TRY", 1280)
+        assertEquals(com.example.ai.FlowActionScope.EQUITY_FLOW, eqCtx.actionScope)
+        assertTrue(eqCtx.prompt.contains("Kurucu Sermaye"))
+        assertFalse(eqCtx.prompt.contains("Dükkan Kirası"))
+        assertFalse(eqCtx.prompt.contains("Garanti Kredi Kartı"))
+
+        // 7. Bank-funded expense ("havale ile kira ödedim") stays EXPENSE_OR_BUY so Kira expense is NEVER pruned!
+        val wireRentMemo = "Havale ile 18.000 TL kira ödedim"
+        val wireRentCtx = LlmPromptAndParser.buildPromptContext(wireRentMemo, accounts, AppLanguage.TURKISH, "TRY", 1280)
+        assertEquals(com.example.ai.FlowActionScope.EXPENSE_OR_BUY, wireRentCtx.actionScope)
+        assertTrue("Kira expense must remain in TO:", wireRentCtx.prompt.substringAfter("TO:").contains("Dükkan Kirası"))
+    }
+
+    @Test
     fun gnuCashImporter_emitsLiveProgressAndParsesFastIsoDates() {
         val xml = """
             <?xml version="1.0" encoding="utf-8" ?>

@@ -465,12 +465,82 @@ class LocalLlmEngine(context: Context) {
                 AppDebugLog.i("LLM", "Engine awake in ${System.currentTimeMillis() - t0} ms")
 
                 val effectiveMaxTokens = inferSafeMaxTokens(info.fileName, defaultLimit = 2048)
-                val useTwoStage = LlmPromptAndParser.shouldUseTwoStageRouting(
-                    accounts = accounts,
-                    defaultCurrency = defaultCurrency,
-                    maxModelTokens = effectiveMaxTokens
-                )
                 val accountNameById = accounts.associate { it.id to it.name }
+
+                suspend fun runSinglePass(
+                    queryText: String,
+                    sourceMemoId: String,
+                    displaySourceText: String,
+                    label: String,
+                    maxRouterPicked: Int
+                ): Pair<List<PendingAiProposal>, String> {
+                    coroutineContext.ensureActive()
+                    val useTwoStageForMemo = LlmPromptAndParser.shouldUseTwoStageRouting(
+                        accounts = accounts,
+                        defaultCurrency = defaultCurrency,
+                        maxModelTokens = effectiveMaxTokens,
+                        memoText = queryText
+                    )
+                    val routedFolders: Set<String> = if (useTwoStageForMemo) {
+                        val routerCtx = LlmPromptAndParser.buildBranchRouterContext(
+                            memoText = queryText,
+                            accounts = accounts,
+                            defaultCurrency = defaultCurrency,
+                            maxModelTokens = effectiveMaxTokens,
+                            accountKeywords = accountKeywords
+                        )
+                        val rStart = System.currentTimeMillis()
+                        val rawBranches = activeRunner.generate(routerCtx.prompt)
+                        val picked = LlmPromptAndParser.parseRoutedBranchKeys(
+                            rawRouterOutput = rawBranches,
+                            branchIdToFolderKey = routerCtx.branchIdToFolderKey,
+                            maxPicked = maxRouterPicked
+                        )
+                        AppDebugLog.i(
+                            "LLM",
+                            "Stage-1 Router [$label] (${System.currentTimeMillis() - rStart}ms): scope=${routerCtx.actionScope}, pruned=${routerCtx.prunedAccountCount}, branches=${routerCtx.totalBranches}, chars=${routerCtx.prompt.length}, estTokens~${routerCtx.estimatedPromptTokens}/$effectiveMaxTokens, picked=${picked.size} (${picked.joinToString(",")}) | raw=${rawBranches.replace('\n', ' ').take(90)}"
+                        )
+                        picked
+                    } else {
+                        emptySet()
+                    }
+
+                    val promptCtx = LlmPromptAndParser.buildPromptContext(
+                        memoText = queryText,
+                        accounts = accounts,
+                        language = language,
+                        defaultCurrency = defaultCurrency,
+                        maxModelTokens = effectiveMaxTokens,
+                        accountUsageCounts = accountUsageCounts,
+                        historicalExamples = historicalExamples,
+                        merchantRules = merchantRules,
+                        accountKeywords = accountKeywords,
+                        prioritizedFolderKeys = routedFolders
+                    )
+
+                    AppDebugLog.i(
+                        "LLM",
+                        "Prompt ready [$label ${promptCtx.coverageMode}]: scope=${promptCtx.actionScope}, pruned=${promptCtx.prunedAccountCount}/${promptCtx.totalUsableAccounts}, selected=${promptCtx.selectedAccountCount} (${promptCtx.coveragePercent}%), hist=${promptCtx.matchedHistoryCount}, chars=${promptCtx.prompt.length}, estTokens~${promptCtx.estimatedPromptTokens}/$effectiveMaxTokens"
+                    )
+
+                    val inferStart = System.currentTimeMillis()
+                    val rawResponse = activeRunner.generate(promptCtx.prompt)
+                    val inferMs = System.currentTimeMillis() - inferStart
+                    val parsed = LlmPromptAndParser.parseProposals(
+                        rawLlmOutput = rawResponse,
+                        sourceMemoId = sourceMemoId,
+                        sourceText = queryText,
+                        accounts = accounts,
+                        defaultCurrency = defaultCurrency,
+                        indexToAccount = promptCtx.indexToAccount
+                    ).map { it.copy(sourceText = displaySourceText) }
+
+                    AppDebugLog.i(
+                        "LLM",
+                        "Pass [$label] finished in ${inferMs}ms (outChars=${rawResponse.length}, proposals=${parsed.size})"
+                    )
+                    return parsed to rawResponse
+                }
 
                 // 2. PROCESS ONE BY ONE with isolated session/conversation per voice memo
                 memos.forEachIndexed { index, memo ->
@@ -482,77 +552,91 @@ class LocalLlmEngine(context: Context) {
                     )
 
                     try {
-                        // Optional Stage 1 (only for massive 160-500+ account books that exceed 1 dense pass):
-                        // Show 100% of folder branches -> LLM selects exact relevant branches before leaf grounding.
-                        val routedFolders: Set<String> = if (useTwoStage) {
-                            val routerCtx = LlmPromptAndParser.buildBranchRouterContext(
-                                memoText = memo.text,
-                                accounts = accounts,
-                                defaultCurrency = defaultCurrency,
-                                maxModelTokens = effectiveMaxTokens,
-                                accountKeywords = accountKeywords
+                        val multi = LlmPromptAndParser.analyzeMultiItemMemo(memo.text)
+                        val memoTag = "${index + 1}/${memos.size}"
+                        var finalProposals: List<PendingAiProposal>
+                        var lastRaw: String
+
+                        if (!multi.isMultiItem || multi.subMemoClauses.size < 2) {
+                            val (singleProps, raw) = runSinglePass(
+                                queryText = memo.text,
+                                sourceMemoId = memo.id,
+                                displaySourceText = memo.text,
+                                label = "memo $memoTag",
+                                maxRouterPicked = 4
                             )
-                            val rStart = System.currentTimeMillis()
-                            val rawBranches = activeRunner.generate(routerCtx.prompt)
-                            val picked = LlmPromptAndParser.parseRoutedBranchKeys(
-                                rawRouterOutput = rawBranches,
-                                branchIdToFolderKey = routerCtx.branchIdToFolderKey,
-                                maxPicked = 4
-                            )
+                            finalProposals = singleProps
+                            lastRaw = raw
+                        } else {
+                            val cappedClauses = multi.subMemoClauses.take(6)
                             AppDebugLog.i(
                                 "LLM",
-                                "Stage-1 Branch Router (${System.currentTimeMillis() - rStart}ms): branches=${routerCtx.totalBranches}, chars=${routerCtx.prompt.length}, estTokens~${routerCtx.estimatedPromptTokens}/$effectiveMaxTokens, picked=${picked.size} (${picked.joinToString(",")}) | raw=${rawBranches.replace('\n', ' ').take(90)}"
+                                "Multi-item memo $memoTag detected: expected=${multi.itemAmounts.size} (${if (multi.isSplitPayment) "split" else "items"}), clauses=${cappedClauses.size}"
                             )
-                            picked
-                        } else {
-                            emptySet()
+
+                            // For 2-3 items, attempt 1 fast JSON-array pass first; for 4+ items on tight KV windows, fan out directly
+                            var arrayProps = emptyList<PendingAiProposal>()
+                            var arrayRaw = ""
+                            val tryArrayFirst = cappedClauses.size <= 3 || effectiveMaxTokens >= 2048
+                            if (tryArrayFirst) {
+                                val (p, r) = runSinglePass(
+                                    queryText = memo.text,
+                                    sourceMemoId = memo.id,
+                                    displaySourceText = memo.text,
+                                    label = "memo $memoTag array",
+                                    maxRouterPicked = 5
+                                )
+                                arrayProps = p
+                                arrayRaw = r
+                            }
+
+                            if (arrayProps.size >= multi.itemAmounts.size) {
+                                finalProposals = arrayProps
+                                lastRaw = arrayRaw
+                            } else {
+                                // Automatic per-clause fan-out rescue: each item keeps shared payment context
+                                // AND gets its own focused branch routing (e.g. Gümüş vs Bijuteri) so all widgets balance!
+                                AppDebugLog.i(
+                                    "LLM",
+                                    "Multi-item rescue for memo $memoTag: array returned ${arrayProps.size}/${multi.itemAmounts.size} — fanning out ${cappedClauses.size} clauses"
+                                )
+                                val fannedOut = mutableListOf<PendingAiProposal>()
+                                var lastClauseRaw = arrayRaw
+                                cappedClauses.forEachIndexed { cIdx, clause ->
+                                    val (cProps, cRaw) = runSinglePass(
+                                        queryText = clause,
+                                        sourceMemoId = memo.id,
+                                        displaySourceText = memo.text,
+                                        label = "memo $memoTag item ${cIdx + 1}/${cappedClauses.size}",
+                                        maxRouterPicked = 4
+                                    )
+                                    lastClauseRaw = cRaw
+                                    val best = cProps.firstOrNull()
+                                    if (best != null) {
+                                        fannedOut.add(best)
+                                    }
+                                }
+                                finalProposals = if (fannedOut.size >= arrayProps.size && fannedOut.isNotEmpty()) {
+                                    fannedOut
+                                } else {
+                                    arrayProps
+                                }
+                                lastRaw = lastClauseRaw
+                            }
                         }
 
-                        val promptCtx = LlmPromptAndParser.buildPromptContext(
-                            memoText = memo.text,
-                            accounts = accounts,
-                            language = language,
-                            defaultCurrency = defaultCurrency,
-                            maxModelTokens = effectiveMaxTokens,
-                            accountUsageCounts = accountUsageCounts,
-                            historicalExamples = historicalExamples,
-                            merchantRules = merchantRules,
-                            accountKeywords = accountKeywords,
-                            prioritizedFolderKeys = routedFolders
-                        )
-
-                        AppDebugLog.i(
-                            "LLM",
-                            "Prompt ready [${promptCtx.coverageMode}] memo ${index + 1}/${memos.size}: coverage=${promptCtx.selectedAccountCount}/${promptCtx.totalUsableAccounts} (${promptCtx.coveragePercent}%), hist=${promptCtx.matchedHistoryCount}, chars=${promptCtx.prompt.length}, estTokens~${promptCtx.estimatedPromptTokens}/$effectiveMaxTokens"
-                        )
-
-                        val inferStart = System.currentTimeMillis()
-                        val rawResponse = activeRunner.generate(promptCtx.prompt)
-                        val inferMs = System.currentTimeMillis() - inferStart
-                        val proposals = LlmPromptAndParser.parseProposals(
-                            rawLlmOutput = rawResponse,
-                            sourceMemoId = memo.id,
-                            sourceText = memo.text,
-                            accounts = accounts,
-                            defaultCurrency = defaultCurrency,
-                            indexToAccount = promptCtx.indexToAccount
-                        )
-                        AppDebugLog.i(
-                            "LLM",
-                            "Memo ${index + 1}/${memos.size} finished in ${inferMs}ms (outChars=${rawResponse.length}, proposals=${proposals.size})"
-                        )
-                        if (proposals.isNotEmpty()) {
-                            val summary = proposals.joinToString(" | ") { p ->
+                        if (finalProposals.isNotEmpty()) {
+                            val summary = finalProposals.joinToString(" | ") { p ->
                                 val fName = accountNameById[p.fromAccountId] ?: p.fromAccountId
                                 val tName = accountNameById[p.toAccountId] ?: p.toAccountId
                                 "\"${p.title}\" ${p.amountCents / 100.0} ${p.currencyCode} ($fName -> $tName)"
                             }
-                            AppDebugLog.i("LLM", "Grounded OK: $summary | raw=${rawResponse.replace('\n', ' ').take(180)}")
-                            onMemoProcessed(memo, proposals)
+                            AppDebugLog.i("LLM", "Grounded OK (${finalProposals.size} widgets): $summary | raw=${lastRaw.replace('\n', ' ').take(180)}")
+                            onMemoProcessed(memo, finalProposals)
                         } else {
-                            val escapedRaw = rawResponse.replace("\r", "").replace("\n", "\\n")
-                            AppDebugLog.w("LLM", "Memo ${index + 1} unparseable RAW (${rawResponse.length} chars): ${escapedRaw.take(700)}")
-                            val snippet = rawResponse.trim().replace("\n", " ").take(90).ifBlank { "(boş yanıt)" }
+                            val escapedRaw = lastRaw.replace("\r", "").replace("\n", "\\n")
+                            AppDebugLog.w("LLM", "Memo ${index + 1} unparseable RAW (${lastRaw.length} chars): ${escapedRaw.take(700)}")
+                            val snippet = lastRaw.trim().replace("\n", " ").take(90).ifBlank { "(boş yanıt)" }
                             val friendlyErr = if (language == AppLanguage.TURKISH) {
                                 "Model yanıtı JSON olarak çözümlenemedi. Çıktı: \"$snippet\" (Tam kayıt: Ayarlar > Debug Log)"
                             } else {
