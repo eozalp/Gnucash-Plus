@@ -1,7 +1,6 @@
 package com.example.data.repository
 
-import com.example.ai.HistoricalLedgerExample
-import com.example.ai.HybridVoiceRouter
+import com.example.ai.SmartLedgerParser
 import com.example.data.local.AccountEntity
 import com.example.data.local.ExchangeRateEntity
 import com.example.data.local.GnuCashDao
@@ -49,6 +48,13 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.util.zip.GZIPOutputStream
+
+data class HistoricalLedgerExample(
+    val title: String,
+    val fromAccountId: String,
+    val toAccountId: String,
+    val currencyCode: String
+)
 
 enum class ExportFormat(
     val shortLabel: String,
@@ -365,7 +371,7 @@ class GnuCashRepository(
             if (fromSplit.accountId == toSplit.accountId) continue
 
             // Accumulate recurring payee tokens for EVERY destination split (not only the largest split)
-            val normTitleAscii = com.example.ai.LlmPromptAndParser.normalizeForMatch(cleanTitle)
+            val normTitleAscii = SmartLedgerParser.normalizeText(cleanTitle)
             val tokens = normTitleAscii.split(Regex("[^a-z]+")).filter { it.length >= 4 && it !in stopWords }.distinct()
             if (tokens.isNotEmpty()) {
                 for (ds in debitSplits) {
@@ -426,7 +432,7 @@ class GnuCashRepository(
         toAccountId: String,
         currencyCode: String
     ) = withContext(Dispatchers.IO) {
-        val keyword = HybridVoiceRouter.extractMerchantKeyword(title) ?: return@withContext
+        val keyword = SmartLedgerParser.extractMerchantKeyword(title).ifBlank { return@withContext }
         val existing = dao.getMerchantRule(keyword)
         val now = System.currentTimeMillis()
         dao.insertMerchantRule(

@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,19 +25,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -64,10 +66,14 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ai.SmartParseResult
 import com.example.ai.VoiceCaptureState
+import com.example.model.Account
+import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.DeepVaultBright
 import com.example.ui.theme.DeepVaultDark
@@ -77,25 +83,29 @@ import com.example.ui.theme.ForestGreenPrimary
 import com.example.ui.theme.GoldShimmer
 import com.example.ui.theme.GoldenCoin
 import com.example.ui.theme.IncomeGreen
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.util.CurrencyUtils
 import kotlinx.coroutines.delay
 
 /**
- * Reimagined Ergonomic Bottom Push-to-Talk Cockpit:
- *   PUSH (hold) -> SPEAK (with live animated acoustic bars) -> RELEASE = DONE!
- * Positioned directly in the natural one-handed thumb arc.
+ * Ergonomic Bottom Smart Entry Cockpit:
+ *   - Push-to-Talk voice capture (hold -> speak -> release = instant parse)
+ *   - Expandable Keyboard & Shorthand bar with 1-tap syntax chips (`@`, `->`, `+`, `#`, `>`, `//`)
+ *     and real-time 0ms Live Parse Preview pill.
  */
 @Composable
 fun PushToTalkDock(
     voiceState: VoiceCaptureState,
     isHandsFreeSession: Boolean,
-    canWakeAi: Boolean,
-    pendingMemosCount: Int,
+    accountMap: Map<String, Account> = emptyMap(),
+    externalDraftText: String? = null,
+    onExternalDraftConsumed: () -> Unit = {},
+    onPreviewParse: (String) -> SmartParseResult? = { null },
     onCheckPermissionAndStart: () -> Boolean,
     onReleaseDone: () -> Unit,
     onCancelListening: () -> Unit,
     onClearSavedBanner: () -> Unit,
     onAddManualMemo: (String) -> Unit,
-    onWakeAndProcess: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -108,10 +118,31 @@ fun PushToTalkDock(
     var showKeyboardInput by remember { mutableStateOf(false) }
     var manualText by remember { mutableStateOf("") }
 
+    LaunchedEffect(externalDraftText) {
+        if (!externalDraftText.isNullOrBlank()) {
+            manualText = externalDraftText
+            showKeyboardInput = true
+            onExternalDraftConsumed()
+        }
+    }
+
     LaunchedEffect(voiceState.lastSavedText) {
         if (voiceState.lastSavedText != null) {
             delay(2400L)
             onClearSavedBanner()
+        }
+    }
+
+    val livePreview = remember(manualText, accountMap) {
+        if (manualText.trim().length >= 3) onPreviewParse(manualText) else null
+    }
+
+    val submitManualText = {
+        if (manualText.isNotBlank()) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onAddManualMemo(manualText)
+            manualText = ""
+            showKeyboardInput = false
         }
     }
 
@@ -282,44 +313,173 @@ fun PushToTalkDock(
                 }
             }
 
-            // 2. Expandable Quick Keyboard Entry
+            // 2. Expandable Quick Keyboard & Shorthand Syntax Bar
             AnimatedVisibility(visible = showKeyboardInput || !voiceState.isAvailable) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = manualText,
-                        onValueChange = { manualText = it },
-                        placeholder = { Text(strings.quickNotePlaceholder, maxLines = 1, fontSize = 13.sp) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("voice_manual_input"),
-                        shape = RoundedCornerShape(16.dp),
-                        singleLine = true
-                    )
-                    FilledTonalButton(
-                        onClick = {
-                            if (manualText.isNotBlank()) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onAddManualMemo(manualText)
-                                manualText = ""
-                                showKeyboardInput = false
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // 2a. Instant 0ms Live Parse Preview Pill
+                    if (livePreview != null && livePreview.isSuccess) {
+                        val proposals = livePreview.proposals
+                        val totalsByCurrency = proposals
+                            .groupBy { it.currencyCode }
+                            .mapValues { (_, list) -> list.sumOf { it.amountCents } }
+                        val totalText = totalsByCurrency.entries.joinToString(" + ") { (cur, cents) ->
+                            CurrencyUtils.formatCents(cents, cur, strings.language.locale)
+                        }
+                        val flowSummary = if (proposals.size == 1) {
+                            val p = proposals.first()
+                            val fromName = accountMap[p.fromAccountId]?.name ?: "?"
+                            val toName = accountMap[p.toAccountId]?.name ?: "?"
+                            "$fromName ➔ $toName"
+                        } else {
+                            val countText = if (strings.language == AppLanguage.TURKISH) {
+                                "${proposals.size} işlem"
+                            } else {
+                                "${proposals.size} items"
                             }
-                        },
-                        enabled = manualText.isNotBlank(),
-                        shape = RoundedCornerShape(16.dp),
+                            val targets = proposals.take(2).joinToString(", ") { p ->
+                                accountMap[p.toAccountId]?.name ?: p.title
+                            }
+                            val more = if (proposals.size > 2) " +${proposals.size - 2}" else ""
+                            "$countText · $targets$more"
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = IncomeGreen.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, IncomeGreen.copy(alpha = 0.32f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("live_parse_preview_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Bolt,
+                                        contentDescription = null,
+                                        tint = IncomeGreen,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = flowSummary,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = totalText,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = IncomeGreen
+                                )
+                            }
+                        }
+                    }
+
+                    // 2b. 1-Tap Shorthand Operator Chips
+                    val syntaxTokens = listOf(
+                        "@" to "@",
+                        "->" to " -> ",
+                        "+" to " + ",
+                        "#" to "#",
+                        ">" to ">",
+                        "//" to " // "
+                    )
+                    Row(
                         modifier = Modifier
-                            .height(54.dp)
-                            .testTag("add_voice_memo_button")
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = strings.addNoteButton, modifier = Modifier.size(20.dp))
+                        syntaxTokens.forEach { (label, insertText) ->
+                            Surface(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    manualText = if (
+                                        manualText.isNotEmpty() &&
+                                        !manualText.endsWith(" ") &&
+                                        !insertText.startsWith(" ") &&
+                                        label != ">"
+                                    ) {
+                                        "$manualText $insertText"
+                                    } else {
+                                        "$manualText$insertText"
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.testTag("syntax_chip_$label")
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ForestGreenPrimary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // 2c. Text Input + Instant Parse Submit Button
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = manualText,
+                            onValueChange = { manualText = it },
+                            placeholder = {
+                                Text(
+                                    text = strings.quickNotePlaceholder,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("voice_manual_input"),
+                            shape = RoundedCornerShape(16.dp),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { submitManualText() })
+                        )
+                        FilledTonalButton(
+                            onClick = submitManualText,
+                            enabled = manualText.isNotBlank(),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .height(54.dp)
+                                .testTag("add_voice_memo_button")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Send,
+                                contentDescription = strings.addNoteButton,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            // 3. Ergonomic One-Thumb Bar: [Keyboard]  [ PUSH · SPEAK · RELEASE ]  [Wake AI]
+            // 3. Ergonomic One-Thumb Bar: [Keyboard]  [ PUSH · SPEAK · RELEASE ]
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -328,8 +488,11 @@ fun PushToTalkDock(
                 Surface(
                     onClick = { showKeyboardInput = !showKeyboardInput },
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    color = if (showKeyboardInput) ForestGreenPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        if (showKeyboardInput) ForestGreenPrimary else MaterialTheme.colorScheme.outlineVariant
+                    ),
                     modifier = Modifier
                         .size(54.dp)
                         .testTag("toggle_keyboard_input_button")
@@ -453,39 +616,6 @@ fun PushToTalkDock(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    }
-                }
-
-                // Right Thumb Orb: Wake AI shortcut with glowing golden badge
-                if (canWakeAi && pendingMemosCount > 0) {
-                    BadgedBox(
-                        badge = {
-                            Badge(containerColor = GoldenCoin, contentColor = Color(0xFF1F1400)) {
-                                Text(pendingMemosCount.toString(), fontWeight = FontWeight.ExtraBold)
-                            }
-                        }
-                    ) {
-                        Surface(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onWakeAndProcess()
-                            },
-                            shape = CircleShape,
-                            color = GoldenCoin.copy(alpha = 0.16f),
-                            border = BorderStroke(1.5.dp, GoldenCoin),
-                            modifier = Modifier
-                                .size(54.dp)
-                                .testTag("quick_wake_ai_thumb_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = strings.llmWakeAndProcess,
-                                    tint = ForestGreenPrimary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
                     }
                 }
             }

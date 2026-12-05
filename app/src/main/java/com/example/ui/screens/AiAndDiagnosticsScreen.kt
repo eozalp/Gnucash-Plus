@@ -3,13 +3,9 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,12 +24,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
@@ -41,12 +34,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -69,36 +60,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.example.ai.GiantWakePolicy
-import com.example.ai.ImportedModelInfo
-import com.example.ai.LlmBackendChoice
-import com.example.ui.dialogs.HuggingFaceModelsDialog
+import com.example.ai.SmartLedgerParser
+import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.ForestGreenPrimary
 import com.example.ui.theme.GoldenCoin
-import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiAndDiagnosticsScreen(
-    fastBrainEnabled: Boolean,
-    onSetFastBrainEnabled: (Boolean) -> Unit,
-    giantWakePolicy: GiantWakePolicy,
-    onSetGiantWakePolicy: (GiantWakePolicy) -> Unit,
     autoRecordHighConfidence: Boolean,
     onSetAutoRecordHighConfidence: (Boolean) -> Unit,
     merchantRulesCount: Int,
     onClearMerchantMemory: () -> Unit,
-    importedModel: ImportedModelInfo?,
-    llmBackend: LlmBackendChoice,
-    savedHfToken: String,
-    onSaveHfToken: (String) -> Unit,
-    onImportModelUri: (Uri) -> Unit,
-    onDownloadHfModel: (downloadUrl: String, fileName: String, hfToken: String?) -> Unit,
-    onRemoveModel: () -> Unit,
-    onSetLlmBackend: (LlmBackendChoice) -> Unit,
     debugLogCount: Int,
     onBuildDebugLog: () -> String,
     onClearDebugLog: () -> Unit,
@@ -109,14 +85,9 @@ fun AiAndDiagnosticsScreen(
 
     val strings = LocalAppStrings.current
     val context = LocalContext.current
+    val isTurkish = strings.language == AppLanguage.TURKISH
+    val examples = remember(strings.language) { SmartLedgerParser.examplesFor(strings.language) }
 
-    val modelPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) onImportModelUri(uri)
-    }
-
-    var showHfDialog by remember { mutableStateOf(false) }
     var showDebugLogDialog by remember { mutableStateOf(false) }
     var debugLogSnapshot by remember { mutableStateOf("") }
 
@@ -155,7 +126,7 @@ fun AiAndDiagnosticsScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. HYBRID ROUTER & GIANT WAKE POLICY
+            // 1. SMART BILINGUAL PARSER SETTINGS & MEMORY
             item {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
@@ -178,134 +149,40 @@ fun AiAndDiagnosticsScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Master Switch: Enable / Disable Fast Brain
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = ForestGreenPrimary.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, ForestGreenPrimary.copy(alpha = 0.2f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Bolt,
-                                    contentDescription = null,
-                                    tint = if (fastBrainEnabled) GoldenCoin else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(strings.fastBrainToggleTitle, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                    Text(
-                                        text = strings.fastBrainToggleDesc,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Switch(
-                                checked = fastBrainEnabled,
-                                onCheckedChange = onSetFastBrainEnabled,
-                                modifier = Modifier.testTag("fast_brain_enabled_switch")
-                            )
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        // How the Giant decides when to wake up
-                        if (fastBrainEnabled) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = ForestGreenPrimary.copy(alpha = 0.08f),
-                                border = BorderStroke(1.dp, ForestGreenPrimary.copy(alpha = 0.2f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Bolt,
-                                            contentDescription = null,
-                                            tint = GoldenCoin,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = strings.giantWakeRulesTitle,
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = ForestGreenPrimary
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.Bolt,
+                                        contentDescription = null,
+                                        tint = GoldenCoin,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                     Text(
-                                        text = strings.giantWakeRulesBody,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        lineHeight = 18.sp
+                                        text = strings.giantWakeRulesTitle,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = ForestGreenPrimary
                                     )
                                 }
-                            }
-                        }
-
-                        Text(
-                            text = strings.giantWakePolicyTitle,
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleSmall
-                        )
-
-                        // Manual Batch option
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onSetGiantWakePolicy(GiantWakePolicy.MANUAL_BATCH) }
-                                .padding(vertical = 4.dp)
-                                .testTag("wake_policy_manual"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = giantWakePolicy == GiantWakePolicy.MANUAL_BATCH,
-                                onClick = { onSetGiantWakePolicy(GiantWakePolicy.MANUAL_BATCH) }
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(strings.giantWakeManualLabel, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                                 Text(
-                                    strings.giantWakeManualDesc,
+                                    text = strings.giantWakeRulesBody,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 18.sp
                                 )
                             }
                         }
-
-                        // Auto-Wake on Complex option
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onSetGiantWakePolicy(GiantWakePolicy.AUTO_WAKE_ON_COMPLEX) }
-                                .padding(vertical = 4.dp)
-                                .testTag("wake_policy_auto"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = giantWakePolicy == GiantWakePolicy.AUTO_WAKE_ON_COMPLEX,
-                                onClick = { onSetGiantWakePolicy(GiantWakePolicy.AUTO_WAKE_ON_COMPLEX) }
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(strings.giantWakeAutoLabel, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                Text(
-                                    strings.giantWakeAutoDesc,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                         // Auto-Record High Confidence Switch
                         Row(
@@ -330,9 +207,8 @@ fun AiAndDiagnosticsScreen(
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Switch(
-                                checked = autoRecordHighConfidence && fastBrainEnabled,
+                                checked = autoRecordHighConfidence,
                                 onCheckedChange = onSetAutoRecordHighConfidence,
-                                enabled = fastBrainEnabled,
                                 modifier = Modifier.testTag("auto_record_switch")
                             )
                         }
@@ -394,10 +270,10 @@ fun AiAndDiagnosticsScreen(
                 }
             }
 
-            // 2. LOCAL LLM MODEL & ENGINE
+            // 2. COMPLETE SHORTHAND SYNTAX REFERENCE
             item {
                 Text(
-                    text = strings.localLlmSectionHeader,
+                    text = if (isTurkish) "YAZIM SÖZDİZİMİ KILAVUZU (TR / EN)" else "SHORTHAND SYNTAX REFERENCE (TR / EN)",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -414,79 +290,91 @@ fun AiAndDiagnosticsScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Default.Code, contentDescription = null, tint = ForestGreenPrimary)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.giantWakePolicyTitle,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                        }
+
+                        val rules = if (isTurkish) {
+                            listOf(
+                                "->" to "Para akışı: kaynak -> hedef + tutar",
+                                "<-" to "Ters akış: hedef <- kaynak + tutar",
+                                "@" to "Kaynak hesap etiketi (tüm sonraki kalemler için geçerli)",
+                                "#" to "Hedef hesap etiketi",
+                                "+" to "Aynı satırda çoklu kalem ekle (veya başta '+5000' gelir)",
+                                ">" to "İç içe alt hesap yolu (örn. mal>gümüş>yüzük)",
+                                "//" to "İşlem açıklaması / not ekle"
+                            )
+                        } else {
+                            listOf(
+                                "->" to "Money flow: from -> to + amount",
+                                "<-" to "Reverse flow: to <- from + amount",
+                                "@" to "Source account tag (applies to following items)",
+                                "#" to "Target account tag",
+                                "+" to "Add multiple items on one line (or leading '+5000' income)",
+                                ">" to "Nested sub-account path (e.g. travel>flights)",
+                                "//" to "Attach a memo / note"
+                            )
+                        }
+
+                        rules.forEach { (op, desc) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = ForestGreenPrimary.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = op,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = ForestGreenPrimary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                                 Text(
-                                    text = importedModel?.fileName ?: strings.llmStatusNoModel,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = importedModel?.sizeReadable ?: strings.llmNoModelHint,
+                                    text = desc,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
 
-                        if (savedHfToken.isNotBlank()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        examples.forEach { ex ->
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = IncomeGreen.copy(alpha = 0.14f)
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    Icon(Icons.Default.Key, contentDescription = null, tint = IncomeGreen, modifier = Modifier.size(14.dp))
                                     Text(
-                                        text = "HF ${strings.hfTokenSavedBadge}",
-                                        fontSize = 11.sp,
+                                        text = ex.syntax,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = IncomeGreen
+                                        color = ForestGreenPrimary
+                                    )
+                                    Text(
+                                        text = if (isTurkish) ex.descTr else ex.descEn,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            LlmBackendChoice.entries.forEach { choice ->
-                                FilterChip(
-                                    selected = llmBackend == choice,
-                                    onClick = { onSetLlmBackend(choice) },
-                                    label = { Text("${strings.llmLoadedBackend}: ${choice.label}") }
-                                )
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalButton(
-                                onClick = { modelPickerLauncher.launch(arrayOf("*/*")) },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.testTag("settings_import_model_button")
-                            ) {
-                                Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (importedModel != null) strings.llmReplaceModelButton else strings.llmImportButton)
-                            }
-                            if (importedModel != null) {
-                                TextButton(onClick = onRemoveModel) {
-                                    Text(strings.llmRemoveModelButton, color = ExpenseRed)
-                                }
-                            }
-                        }
-
-                        Button(
-                            onClick = { showHfDialog = true },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_hf_models_button")
-                        ) {
-                            Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("${strings.hfModelsButton} · API Key")
                         }
                     }
                 }
@@ -612,15 +500,6 @@ fun AiAndDiagnosticsScreen(
 
             item { Spacer(modifier = Modifier.height(48.dp)) }
         }
-    }
-
-    if (showHfDialog) {
-        HuggingFaceModelsDialog(
-            savedHfToken = savedHfToken,
-            onSaveHfToken = onSaveHfToken,
-            onDismiss = { showHfDialog = false },
-            onDirectDownload = onDownloadHfModel
-        )
     }
 
     if (showDebugLogDialog) {

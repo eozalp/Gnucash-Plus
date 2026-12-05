@@ -5,15 +5,10 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.ai.AppDebugLog
-import com.example.ai.GiantWakePolicy
-import com.example.ai.HybridRouteDecision
-import com.example.ai.HybridVoiceRouter
-import com.example.ai.ImportedModelInfo
-import com.example.ai.LlmBackendChoice
-import com.example.ai.LlmEngineState
-import com.example.ai.LocalLlmEngine
 import android.provider.OpenableColumns
+import com.example.ai.AppDebugLog
+import com.example.ai.SmartLedgerParser
+import com.example.ai.SmartParseResult
 import com.example.data.fx.ExchangeRateService
 import com.example.data.importexport.GnuCashImportSummary
 import com.example.data.importexport.GnuCashImporter
@@ -45,7 +40,6 @@ import com.example.model.VoiceMemoStatus
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.util.CurrencyUtils
 import com.example.widget.GnuCashVoiceWidgetProvider
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -134,11 +128,14 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     private val database = AppDatabase.getInstance(application)
     private val repository = GnuCashRepository(database.gnuCashDao(), database)
-    private val localLlmEngine = LocalLlmEngine(application)
     private val sharedPrefs = application.getSharedPreferences("gnucash_prefs", Context.MODE_PRIVATE)
 
-    private var batchJob: Job? = null
-    private var modelTransferJob: Job? = null
+    @Volatile
+    private var cachedGrounding: GnuCashRepository.LedgerGroundingBundle =
+        GnuCashRepository.LedgerGroundingBundle(emptyList(), emptyMap(), emptyMap())
+
+    @Volatile
+    private var cachedUsageCounts: Map<String, Int> = emptyMap()
 
     private val _ledgerImportState = MutableStateFlow<LedgerImportState>(LedgerImportState.Idle)
     val ledgerImportState: StateFlow<LedgerImportState> = _ledgerImportState.asStateFlow()
@@ -190,22 +187,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     private val _reportSelectedCategoryId = MutableStateFlow<String?>(null)
     private val _reportInspectedAccountId = MutableStateFlow("")
 
-    // Hybrid Router & UX Preferences
-    private val _fastBrainEnabled = MutableStateFlow(
-        sharedPrefs.getBoolean("fast_brain_enabled", true)
-    )
-    val fastBrainEnabled: StateFlow<Boolean> = _fastBrainEnabled.asStateFlow()
-
-    private val _giantWakePolicy = MutableStateFlow(
-        runCatching {
-            GiantWakePolicy.valueOf(
-                sharedPrefs.getString("giant_wake_policy", GiantWakePolicy.MANUAL_BATCH.name)
-                    ?: GiantWakePolicy.MANUAL_BATCH.name
-            )
-        }.getOrDefault(GiantWakePolicy.MANUAL_BATCH)
-    )
-    val giantWakePolicy: StateFlow<GiantWakePolicy> = _giantWakePolicy.asStateFlow()
-
+    // Smart Parser UX Preferences
     private val _autoRecordHighConfidence = MutableStateFlow(
         sharedPrefs.getBoolean("auto_record_high_conf", false)
     )
@@ -231,15 +213,13 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     private val _lastAutoRecordedBanner = MutableStateFlow<AutoRecordedToast?>(null)
     val lastAutoRecordedBanner: StateFlow<AutoRecordedToast?> = _lastAutoRecordedBanner.asStateFlow()
 
-    // Local LLM Engine Flows
-    val llmState: StateFlow<LlmEngineState> = localLlmEngine.state
-    val importedModel: StateFlow<ImportedModelInfo?> = localLlmEngine.modelInfo
-    val llmBackend: StateFlow<LlmBackendChoice> = localLlmEngine.backend
-    val savedHfToken: StateFlow<String> = localLlmEngine.savedHfToken
     val debugLogCount: StateFlow<Int> = AppDebugLog.entriesCount
 
     // Learned Merchant Memory & Historical FX
-    val merchantRulesCount: StateFlow<Int> = repository.merchantRulesFlow
+    private val merchantRulesState = repository.merchantRulesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val merchantRulesCount: StateFlow<Int> = merchantRulesState
         .map { it.size }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
@@ -549,13 +529,15 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
         viewModelScope.launch {
             repository.initializeIfNeeded(_language.value)
+            refreshParserGroundingCache()
         }
     }
 
-    override fun onCleared() {
-        super.onCleared()
-        batchJob?.cancel()
-        localLlmEngine.releaseOnDestroy()
+    private suspend fun refreshParserGroundingCache() {
+        runCatching {
+            cachedUsageCounts = repository.getAccountUsageCounts()
+            cachedGrounding = repository.getLedgerGroundingBundle(exampleLimit = 600)
+        }
     }
 
     // --- Navigation & Preferences ---
@@ -611,17 +593,6 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 _isFetchingLiveRates.value = false
             }
         }
-    }
-
-    fun setFastBrainEnabled(enabled: Boolean) {
-        _fastBrainEnabled.value = enabled
-        sharedPrefs.edit().putBoolean("fast_brain_enabled", enabled).apply()
-        AppDebugLog.i("HybridRouter", "Fast Brain toggled: enabled=$enabled")
-    }
-
-    fun setGiantWakePolicy(policy: GiantWakePolicy) {
-        _giantWakePolicy.value = policy
-        sharedPrefs.edit().putString("giant_wake_policy", policy.name).apply()
     }
 
     fun setAutoRecordHighConfidence(enabled: Boolean) {
@@ -700,49 +671,14 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // --- Local LLM Lifecycle & Voice Inbox ---
-    fun importModelFromUri(uri: Uri) {
-        modelTransferJob?.cancel()
-        modelTransferJob = viewModelScope.launch {
-            localLlmEngine.importModelFromUri(uri)
-        }
-    }
-
-    fun downloadHfModel(downloadUrl: String, fileName: String, hfToken: String? = null) {
-        modelTransferJob?.cancel()
-        modelTransferJob = viewModelScope.launch {
-            localLlmEngine.downloadModelFromUrl(downloadUrl, fileName, hfToken)
-        }
-    }
-
-    fun cancelModelTransfer() {
-        modelTransferJob?.cancel()
-        modelTransferJob = null
-    }
-
-    fun removeImportedModel() {
-        batchJob?.cancel()
-        modelTransferJob?.cancel()
-        viewModelScope.launch {
-            localLlmEngine.removeImportedModel()
-        }
-    }
-
-    fun setLlmBackend(choice: LlmBackendChoice) {
-        localLlmEngine.setBackend(choice)
-    }
-
-    fun saveHfToken(token: String) {
-        localLlmEngine.saveHfToken(token)
-    }
-
+    // --- Diagnostics ---
     fun buildDebugLogReport(): String {
         return AppDebugLog.buildFullReport(
             context = getApplication(),
-            importedModel = importedModel.value,
-            llmBackend = llmBackend.value,
-            llmStateLabel = llmState.value.toString(),
-            hasHfToken = savedHfToken.value.isNotBlank()
+            accountsCount = flatAccounts.value.size,
+            merchantRulesCount = merchantRulesCount.value,
+            baseCurrency = _baseCurrency.value,
+            languageCode = _language.value.code
         )
     }
 
@@ -804,6 +740,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     "Import",
                     "Import done in ${summary.durationMs}ms: ${summary.accountsImported} acc, ${summary.transactionsImported} txn, ${summary.splitsImported} splits"
                 )
+                refreshParserGroundingCache()
                 _ledgerImportState.value = LedgerImportState.Success(summary)
             } catch (e: Exception) {
                 AppDebugLog.e("Import", "Import failed: ${e.message}", e)
@@ -900,108 +837,130 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * Two-Tier Hybrid Router entry point:
-     * Tier 1 ("Fast Brain" — 0 MB RAM, ~2ms) tries to parse clear single transactions using
-     * Learned Merchant Memory + Chart-of-Accounts scoring.
-     * Tier 2 ("The Giant" — Local LLM) is only called when the note is complex/ambiguous,
-     * governed by the user's [giantWakePolicy].
+     * Synchronous <1ms in-memory parse preview for the live typing bar.
+     * Uses cached behavioral grounding + merchant memory with zero DB I/O.
+     */
+    fun previewSmartInput(text: String): SmartParseResult? {
+        val trimmed = text.trim()
+        if (trimmed.length < 3) return null
+        val accounts = flatAccounts.value
+        if (accounts.isEmpty()) return null
+        return runCatching {
+            SmartLedgerParser.parse(
+                memoId = "preview",
+                text = trimmed,
+                accounts = accounts,
+                defaultCurrency = _baseCurrency.value,
+                language = _language.value,
+                merchantRules = merchantRulesState.value,
+                accountUsageCounts = cachedUsageCounts,
+                historicalExamples = cachedGrounding.examples,
+                accountKeywords = cachedGrounding.accountKeywords,
+                accountFlowRoles = cachedGrounding.accountFlowRoles
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * Deterministic Bilingual Smart Parser entry point (0ms, 0 MB RAM).
+     * Parses both concise shorthand syntax (`->`, `@`, `#`, `+`, `//`) and natural TR/EN speech
+     * into 1 or N balanced Confirm Proposals immediately.
      */
     fun addVoiceMemo(text: String) {
         viewModelScope.launch {
             val lang = _language.value
             val createdMemo = repository.addVoiceMemo(text, lang.code) ?: return@launch
-
-            if (!_fastBrainEnabled.value) {
-                AppDebugLog.i(
-                    "HybridRouter",
-                    "Fast Brain disabled — queued '${createdMemo.text.take(40)}' directly for Local LLM"
-                )
-                if (_giantWakePolicy.value == GiantWakePolicy.AUTO_WAKE_ON_COMPLEX && importedModel.value != null) {
-                    wakeAndProcessVoiceQueue()
-                }
-                GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
-                return@launch
-            }
-
-            val accountsSnapshot = repository.getAllAccountsSnapshot()
-            val merchantRules = repository.getAllMerchantRules()
-            val usageCounts = repository.getAccountUsageCounts()
-
-            val decision = withContext(Dispatchers.Default) {
-                HybridVoiceRouter.route(
-                    memoId = createdMemo.id,
-                    text = createdMemo.text,
-                    accounts = accountsSnapshot,
-                    merchantRules = merchantRules,
-                    accountUsageCounts = usageCounts,
-                    defaultCurrency = _baseCurrency.value,
-                    language = lang
-                )
-            }
-
-            when (decision) {
-                is HybridRouteDecision.InstantProposal -> {
-                    val p = decision.proposal
-                    AppDebugLog.i(
-                        "HybridRouter",
-                        "Fast Brain handled '${createdMemo.text.take(40)}' (conf=${"%.2f".format(p.confidence)}, memory=${decision.matchedMemory})"
-                    )
-                    if (_autoRecordHighConfidence.value && decision.isHighConfidence) {
-                        val txnId = UUID.randomUUID().toString()
-                        repository.saveSimpleTransfer(
-                            id = txnId,
-                            title = p.title,
-                            timestamp = p.createdAt,
-                            note = p.note.ifBlank { p.sourceText },
-                            fromAccountId = p.fromAccountId,
-                            toAccountId = p.toAccountId,
-                            amountCents = p.amountCents,
-                            currencyCode = p.currencyCode
-                        )
-                        repository.updateVoiceMemo(
-                            createdMemo.copy(status = VoiceMemoStatus.PROCESSED, errorMessage = null)
-                        )
-                        val accById = accountsSnapshot.associateBy { it.id }
-                        _lastAutoRecordedBanner.value = AutoRecordedToast(
-                            transactionId = txnId,
-                            title = p.title,
-                            amountCents = p.amountCents,
-                            currencyCode = p.currencyCode,
-                            fromAccountName = accById[p.fromAccountId]?.name ?: "",
-                            toAccountName = accById[p.toAccountId]?.name ?: "",
-                            confidence = p.confidence
-                        )
-                    } else {
-                        repository.savePendingProposal(p)
-                        repository.updateVoiceMemo(
-                            createdMemo.copy(status = VoiceMemoStatus.PROCESSED, errorMessage = null)
-                        )
-                    }
-                }
-                is HybridRouteDecision.EscalateToGiant -> {
-                    val reasonText = decision.explanation(lang)
-                    AppDebugLog.i(
-                        "HybridRouter",
-                        "Escalated '${createdMemo.text.take(40)}' to Giant LLM: ${decision.reason.name}"
-                    )
-                    repository.updateVoiceMemo(
-                        createdMemo.copy(
-                            status = VoiceMemoStatus.PENDING,
-                            errorMessage = reasonText
-                        )
-                    )
-                    if (_giantWakePolicy.value == GiantWakePolicy.AUTO_WAKE_ON_COMPLEX && importedModel.value != null) {
-                        wakeAndProcessVoiceQueue()
-                    }
-                }
-            }
+            parseAndStoreMemo(createdMemo, lang)
             GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
+        }
+    }
+
+    private suspend fun parseAndStoreMemo(memo: VoiceMemo, lang: AppLanguage) {
+        val t0 = System.currentTimeMillis()
+        val accountsSnapshot = repository.getAllAccountsSnapshot()
+        val merchantRules = repository.getAllMerchantRules()
+        val usageCounts = repository.getAccountUsageCounts()
+        val groundingBundle = repository.getLedgerGroundingBundle(exampleLimit = 600)
+        cachedUsageCounts = usageCounts
+        cachedGrounding = groundingBundle
+
+        val result = withContext(Dispatchers.Default) {
+            SmartLedgerParser.parse(
+                memoId = memo.id,
+                text = memo.text,
+                accounts = accountsSnapshot,
+                defaultCurrency = _baseCurrency.value,
+                language = lang,
+                merchantRules = merchantRules,
+                accountUsageCounts = usageCounts,
+                historicalExamples = groundingBundle.examples,
+                accountKeywords = groundingBundle.accountKeywords,
+                accountFlowRoles = groundingBundle.accountFlowRoles
+            )
+        }
+        val elapsedMs = System.currentTimeMillis() - t0
+
+        if (result.isSuccess) {
+            AppDebugLog.i(
+                "SmartParser",
+                "Parsed '${memo.text.take(48)}' in ${elapsedMs}ms [${result.style.name}] -> ${result.proposals.size} proposal(s)"
+            )
+            val single = result.proposals.singleOrNull()
+            if (
+                _autoRecordHighConfidence.value &&
+                single != null &&
+                single.confidence >= SmartLedgerParser.AUTO_RECORD_CONFIDENCE_THRESHOLD
+            ) {
+                val txnId = UUID.randomUUID().toString()
+                repository.saveSimpleTransfer(
+                    id = txnId,
+                    title = single.title,
+                    timestamp = single.createdAt,
+                    note = single.note.ifBlank { single.sourceText },
+                    fromAccountId = single.fromAccountId,
+                    toAccountId = single.toAccountId,
+                    amountCents = single.amountCents,
+                    currencyCode = single.currencyCode
+                )
+                repository.updateVoiceMemo(
+                    memo.copy(status = VoiceMemoStatus.PROCESSED, errorMessage = null)
+                )
+                val accById = accountsSnapshot.associateBy { it.id }
+                _lastAutoRecordedBanner.value = AutoRecordedToast(
+                    transactionId = txnId,
+                    title = single.title,
+                    amountCents = single.amountCents,
+                    currencyCode = single.currencyCode,
+                    fromAccountName = accById[single.fromAccountId]?.name ?: "",
+                    toAccountName = accById[single.toAccountId]?.name ?: "",
+                    confidence = single.confidence
+                )
+            } else {
+                for (p in result.proposals) {
+                    repository.savePendingProposal(p)
+                }
+                repository.updateVoiceMemo(
+                    memo.copy(status = VoiceMemoStatus.PROCESSED, errorMessage = null)
+                )
+            }
+        } else {
+            val errMsg = result.errorMessage(lang) ?: "Could not parse input."
+            AppDebugLog.w(
+                "SmartParser",
+                "Could not parse '${memo.text.take(48)}' (${elapsedMs}ms): $errMsg"
+            )
+            repository.updateVoiceMemo(
+                memo.copy(status = VoiceMemoStatus.FAILED, errorMessage = errMsg)
+            )
         }
     }
 
     fun updateVoiceMemo(memo: VoiceMemo) {
         viewModelScope.launch {
             repository.updateVoiceMemo(memo)
+            if (memo.status == VoiceMemoStatus.PENDING || memo.status == VoiceMemoStatus.FAILED) {
+                parseAndStoreMemo(memo.copy(status = VoiceMemoStatus.PENDING, errorMessage = null), _language.value)
+            }
             GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
         }
     }
@@ -1022,59 +981,19 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     fun retryFailedMemo(memo: VoiceMemo) {
         viewModelScope.launch {
-            repository.updateVoiceMemo(memo.copy(status = VoiceMemoStatus.PENDING, errorMessage = null))
+            parseAndStoreMemo(memo.copy(status = VoiceMemoStatus.PENDING, errorMessage = null), _language.value)
             GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
         }
     }
 
-    /**
-     * Wakes up the local LLM, processes all pending daily voice memos one by one
-     * according to the Chart of Accounts, creates Confirm Widgets, and puts the LLM back to sleep.
-     */
-    fun wakeAndProcessVoiceQueue() {
-        if (batchJob?.isActive == true) return
-        batchJob = viewModelScope.launch {
-            val pendingMemos = repository.getPendingVoiceMemos()
-            if (pendingMemos.isEmpty()) return@launch
-            val accountsSnapshot = repository.getAllAccountsSnapshot()
-            val usageCounts = repository.getAccountUsageCounts()
-            val groundingBundle = repository.getLedgerGroundingBundle(exampleLimit = 800)
-            val merchantRules = repository.getAllMerchantRules()
-
-            localLlmEngine.wakeProcessAndSleep(
-                memos = pendingMemos,
-                accounts = accountsSnapshot,
-                language = _language.value,
-                defaultCurrency = _baseCurrency.value,
-                accountUsageCounts = usageCounts,
-                historicalExamples = groundingBundle.examples,
-                merchantRules = merchantRules,
-                accountKeywords = groundingBundle.accountKeywords,
-                accountFlowRoles = groundingBundle.accountFlowRoles,
-                onMemoProcessed = { memo, proposals ->
-                    for (proposal in proposals) {
-                        repository.savePendingProposal(proposal)
-                    }
-                    repository.updateVoiceMemo(
-                        memo.copy(status = VoiceMemoStatus.PROCESSED, errorMessage = null)
-                    )
-                    GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
-                },
-                onMemoFailed = { memo, errMsg ->
-                    repository.updateVoiceMemo(
-                        memo.copy(status = VoiceMemoStatus.FAILED, errorMessage = errMsg)
-                    )
-                    GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
-                }
-            )
-            GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
-        }
-    }
-
-    fun putLlmToSleep() {
-        batchJob?.cancel()
+    fun reparsePendingVoiceMemos() {
         viewModelScope.launch {
-            localLlmEngine.sleepNow()
+            val pendingMemos = repository.getPendingVoiceMemos()
+            val lang = _language.value
+            for (memo in pendingMemos) {
+                parseAndStoreMemo(memo, lang)
+            }
+            GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
         }
     }
 

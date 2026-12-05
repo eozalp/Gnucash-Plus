@@ -9,14 +9,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
-import java.io.FileInputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * Persistent on-device diagnostic logger for debugging Local LLM imports,
- * Hugging Face downloads, LiteRT-LM / MediaPipe initialization, and inference.
+ * Persistent on-device diagnostic logger for debugging GnuCash imports/exports,
+ * live FX sync, and Smart Bilingual Parser traces.
  * Never logs secrets or API keys.
  */
 object AppDebugLog {
@@ -110,10 +109,10 @@ object AppDebugLog {
 
     fun buildFullReport(
         context: Context,
-        importedModel: ImportedModelInfo?,
-        llmBackend: LlmBackendChoice,
-        llmStateLabel: String,
-        hasHfToken: Boolean
+        accountsCount: Int,
+        merchantRulesCount: Int,
+        baseCurrency: String,
+        languageCode: String
     ): String {
         val sb = StringBuilder()
         sb.appendLine("=== GnuCash Pocket Diagnostic Log ===")
@@ -147,25 +146,11 @@ object AppDebugLog {
             sb.appendLine(String.format(Locale.US, "App Storage Free: %.2f GB", freeGb))
         }
 
-        sb.appendLine("--- Local LLM Snapshot ---")
-        sb.appendLine("State: $llmStateLabel")
-        sb.appendLine("Backend Preference: ${llmBackend.label}")
-        sb.appendLine("HF API Key Saved: $hasHfToken")
-        if (importedModel != null) {
-            val f = File(importedModel.absolutePath)
-            sb.appendLine("Model File: ${importedModel.fileName}")
-            sb.appendLine("Model Size: ${importedModel.sizeBytes} bytes (${importedModel.sizeReadable})")
-            sb.appendLine("Model Exists: ${f.exists()} (canRead=${f.canRead()})")
-            if (f.exists() && f.length() > 0L) {
-                val preview = readHeaderDiagnostics(f)
-                sb.appendLine("Header Hex (16B): ${preview.first}")
-                sb.appendLine("Header ASCII: ${preview.second}")
-                val inspection = ModelFileInspector.inspectFile(f, expectedFileName = importedModel.fileName)
-                sb.appendLine("Inspector Check: $inspection")
-            }
-        } else {
-            sb.appendLine("Model File: (none)")
-        }
+        sb.appendLine("--- Smart Parser Snapshot ---")
+        sb.appendLine("Engine: SmartLedgerParser (Deterministic Bilingual TR/EN, 0 MB RAM)")
+        sb.appendLine("Chart of Accounts: $accountsCount accounts")
+        sb.appendLine("Learned Merchant Rules: $merchantRulesCount")
+        sb.appendLine("Locale / Base Currency: $languageCode / $baseCurrency")
 
         sb.appendLine("--- Event Log ---")
         synchronized(lock) {
@@ -177,20 +162,6 @@ object AppDebugLog {
         }
         sb.appendLine("=== End of Diagnostic Log ===")
         return sb.toString()
-    }
-
-    private fun readHeaderDiagnostics(file: File): Pair<String, String> {
-        return runCatching {
-            val buf = ByteArray(16)
-            val read = FileInputStream(file).use { it.read(buf) }.coerceAtLeast(0)
-            val slice = buf.copyOf(read)
-            val hex = slice.joinToString(" ") { String.format("%02X", it) }
-            val ascii = slice.map { b ->
-                val c = b.toInt() and 0xFF
-                if (c in 32..126) c.toChar() else '.'
-            }.joinToString("")
-            hex to ascii
-        }.getOrDefault("err" to "err")
     }
 
     private fun persistLocked() {

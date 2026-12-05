@@ -78,18 +78,22 @@ class GnuCashVoiceWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_voice_entry)
 
             val badgeText = if (isTurkish) {
-                "$pendingMemos ses notu bekliyor"
+                if (pendingMemos > 0) "$pendingMemos giriş bekliyor" else "0ms TR/EN Akıllı Giriş"
             } else {
-                "$pendingMemos voice memos queued"
+                if (pendingMemos > 0) "$pendingMemos entries pending" else "0ms TR/EN Smart Entry"
             }
             val micLabel = if (isTurkish) "Dokun & Konuş" else "Tap & Speak"
+            val entryLabel = if (pendingMemos > 0) {
+                "⚡ ($pendingMemos)"
+            } else if (isTurkish) {
+                "Giriş"
+            } else {
+                "Entry"
+            }
 
             views.setTextViewText(R.id.widget_status_badge, badgeText)
             views.setTextViewText(R.id.widget_mic_label, micLabel)
-            views.setTextViewText(
-                R.id.widget_wake_ai_label,
-                if (pendingMemos > 0) "AI ($pendingMemos)" else "AI"
-            )
+            views.setTextViewText(R.id.widget_wake_ai_label, entryLabel)
 
             // 1. Tap Mic Pill -> open directly into Voice AI & start listening immediately
             val voiceIntent = Intent(context, MainActivity::class.java).apply {

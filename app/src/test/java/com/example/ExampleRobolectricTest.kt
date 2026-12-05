@@ -2,9 +2,11 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.example.ai.LlmPromptAndParser
+import com.example.ai.ParseInputStyle
+import com.example.ai.SmartLedgerParser
 import com.example.model.Account
 import com.example.model.AccountType
+import com.example.ui.i18n.AppLanguage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,79 +34,45 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `llm parser parses markdown fenced single Turkish proposal`() {
-        val raw = """
-            ```json
-            {
-              "title": "Migros Market",
-              "amount": "1.250,50 TL",
-              "currency": "TL",
-              "fromAccountId": "acc_card_try",
-              "toAccountId": "acc_market",
-              "note": "Haftalık mutfak",
-              "confidence": 0.94,
-              "reasoning": "Kredi kartından market harcaması."
-            }
-            ```
-        """.trimIndent()
-
-        val proposals = LlmPromptAndParser.parseProposals(
-            rawLlmOutput = raw,
-            sourceMemoId = "m1",
-            sourceText = "Migros'tan kredi kartı ile 1250.50 TL alışveriş",
+    fun `smart parser handles shorthand arrow syntax with note`() {
+        val result = SmartLedgerParser.parse(
+            memoId = "m1",
+            text = "kredi kartı -> market 1250.50 TL // Haftalık mutfak",
             accounts = sampleAccounts,
-            defaultCurrency = "TRY"
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
         )
 
-        assertEquals(1, proposals.size)
-        val p = proposals.first()
-        assertEquals("Migros Market", p.title)
+        assertTrue(result.isSuccess)
+        assertEquals(ParseInputStyle.SHORTHAND_SYNTAX, result.style)
+        assertEquals(1, result.proposals.size)
+        val p = result.proposals.first()
         assertEquals(125050L, p.amountCents)
         assertEquals("TRY", p.currencyCode)
         assertEquals("acc_card_try", p.fromAccountId)
         assertEquals("acc_market", p.toAccountId)
-        assertTrue(p.confidence > 0.9f)
+        assertEquals("Haftalık mutfak", p.note)
+        assertTrue(p.confidence >= 0.85f)
     }
 
     @Test
-    fun `llm parser parses multi-transaction JSON array and resolves account names`() {
-        val raw = """
-            [
-              {
-                "title": "Kahve",
-                "amount": 180,
-                "currency": "TRY",
-                "fromAccount": "Cüzdan (TL)",
-                "toAccount": "Restoran & Kafe",
-                "reasoning": "Nakit kafe harcaması"
-              },
-              {
-                "title": "Dolar Alımı",
-                "amount": 100.00,
-                "currency": "dolar",
-                "fromAccountId": "acc_cash_try",
-                "toAccountId": "acc_usd_bank",
-                "reasoning": "TL'den USD hesabına transfer"
-              }
-            ]
-        """.trimIndent()
-
-        val proposals = LlmPromptAndParser.parseProposals(
-            rawLlmOutput = raw,
-            sourceMemoId = "m2",
-            sourceText = "180 TL kahve içtim ve 100 dolar aldım",
+    fun `smart parser parses multi-item Turkish note with currency detection`() {
+        val result = SmartLedgerParser.parse(
+            memoId = "m2",
+            text = "@cüzdan 180 TL kahve + 450 TL market",
             accounts = sampleAccounts,
-            defaultCurrency = "TRY"
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
         )
 
-        assertEquals(2, proposals.size)
-        assertEquals("acc_cash_try", proposals[0].fromAccountId)
-        assertEquals("acc_cafe", proposals[0].toAccountId)
-        assertEquals(18000L, proposals[0].amountCents)
+        assertTrue(result.isSuccess)
+        assertEquals(2, result.proposals.size)
+        assertEquals("acc_cash_try", result.proposals[0].fromAccountId)
+        assertEquals("acc_cafe", result.proposals[0].toAccountId)
+        assertEquals(18000L, result.proposals[0].amountCents)
 
-        assertEquals("USD", proposals[1].currencyCode)
-        assertEquals("acc_cash_try", proposals[1].fromAccountId)
-        assertEquals("acc_usd_bank", proposals[1].toAccountId)
-        assertEquals(10000L, proposals[1].amountCents)
+        assertEquals("acc_cash_try", result.proposals[1].fromAccountId)
+        assertEquals("acc_market", result.proposals[1].toAccountId)
+        assertEquals(45000L, result.proposals[1].amountCents)
     }
 }

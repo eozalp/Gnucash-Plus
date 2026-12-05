@@ -85,8 +85,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.LinearProgressIndicator
-import com.example.ai.GiantWakePolicy
-import com.example.ai.ImportedModelInfo
 import com.example.data.importexport.ImportMode
 import com.example.data.importexport.ImportPhase
 import com.example.data.repository.ExportFormat
@@ -121,8 +119,6 @@ fun SettingsScreen(
     lastFxSyncInfo: String? = null,
     fxSyncError: String? = null,
     onFetchLiveRates: () -> Unit = {},
-    importedModel: ImportedModelInfo?,
-    giantWakePolicy: GiantWakePolicy = GiantWakePolicy.MANUAL_BATCH,
     merchantRulesCount: Int = 0,
     debugLogCount: Int = 0,
     onOpenAiDiagnostics: () -> Unit = {},
@@ -408,7 +404,7 @@ fun SettingsScreen(
                                     color = ForestGreenPrimary.copy(alpha = 0.12f)
                                 ) {
                                     Text(
-                                        text = importedModel?.fileName?.take(22) ?: strings.fastBrainBadge,
+                                        text = strings.fastBrainBadge,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = ForestGreenPrimary,
@@ -627,7 +623,7 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "v3.2 · LiteRT-LM & MediaPipe Local AI · TR/EN Multi-Currency",
+                        text = "v4.0 · Smart Bilingual Parser & Shorthand Syntax · TR/EN Multi-Currency",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                     )

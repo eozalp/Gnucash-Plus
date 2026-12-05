@@ -110,7 +110,7 @@ class MainActivity : ComponentActivity() {
             }
             GnuCashVoiceWidgetProvider.ACTION_WAKE_AI -> {
                 viewModel.navigateTo(AppScreen.VOICE_AI)
-                viewModel.wakeAndProcessVoiceQueue()
+                viewModel.reparsePendingVoiceMemos()
                 intent.removeExtra(GnuCashVoiceWidgetProvider.EXTRA_WIDGET_ACTION)
             }
         }
@@ -149,12 +149,6 @@ class MainActivity : ComponentActivity() {
                         val exchangeRates by viewModel.exchangeRates.collectAsStateWithLifecycle()
                         val ratesMap by viewModel.ratesMap.collectAsStateWithLifecycle()
 
-                        val llmState by viewModel.llmState.collectAsStateWithLifecycle()
-                        val importedModel by viewModel.importedModel.collectAsStateWithLifecycle()
-                        val llmBackend by viewModel.llmBackend.collectAsStateWithLifecycle()
-                        val savedHfToken by viewModel.savedHfToken.collectAsStateWithLifecycle()
-                        val fastBrainEnabled by viewModel.fastBrainEnabled.collectAsStateWithLifecycle()
-                        val giantWakePolicy by viewModel.giantWakePolicy.collectAsStateWithLifecycle()
                         val autoRecordHighConfidence by viewModel.autoRecordHighConfidence.collectAsStateWithLifecycle()
                         val merchantRulesCount by viewModel.merchantRulesCount.collectAsStateWithLifecycle()
                         val lastAutoRecordedBanner by viewModel.lastAutoRecordedBanner.collectAsStateWithLifecycle()
@@ -206,22 +200,10 @@ class MainActivity : ComponentActivity() {
                             )
                         } else if (currentScreen == AppScreen.AI_DIAGNOSTICS) {
                             AiAndDiagnosticsScreen(
-                                fastBrainEnabled = fastBrainEnabled,
-                                onSetFastBrainEnabled = { viewModel.setFastBrainEnabled(it) },
-                                giantWakePolicy = giantWakePolicy,
-                                onSetGiantWakePolicy = { viewModel.setGiantWakePolicy(it) },
                                 autoRecordHighConfidence = autoRecordHighConfidence,
                                 onSetAutoRecordHighConfidence = { viewModel.setAutoRecordHighConfidence(it) },
                                 merchantRulesCount = merchantRulesCount,
                                 onClearMerchantMemory = { viewModel.clearMerchantMemory() },
-                                importedModel = importedModel,
-                                llmBackend = llmBackend,
-                                savedHfToken = savedHfToken,
-                                onSaveHfToken = { viewModel.saveHfToken(it) },
-                                onImportModelUri = { viewModel.importModelFromUri(it) },
-                                onDownloadHfModel = { url, name, token -> viewModel.downloadHfModel(url, name, token) },
-                                onRemoveModel = { viewModel.removeImportedModel() },
-                                onSetLlmBackend = { viewModel.setLlmBackend(it) },
                                 debugLogCount = debugLogCount,
                                 onBuildDebugLog = { viewModel.buildDebugLogReport() },
                                 onClearDebugLog = { viewModel.clearDebugLog() },
@@ -346,35 +328,21 @@ class MainActivity : ComponentActivity() {
                                     when (screen) {
                                         AppScreen.VOICE_AI -> {
                                             VoiceAiScreen(
-                                                llmState = llmState,
-                                                importedModel = importedModel,
-                                                llmBackend = llmBackend,
-                                                savedHfToken = savedHfToken,
-                                                onSaveHfToken = { viewModel.saveHfToken(it) },
-                                                fastBrainEnabled = fastBrainEnabled,
-                                                onToggleFastBrain = { viewModel.setFastBrainEnabled(it) },
-                                                giantWakePolicy = giantWakePolicy,
                                                 merchantRulesCount = merchantRulesCount,
                                                 lastAutoRecordedBanner = lastAutoRecordedBanner,
                                                 onUndoLastAutoRecorded = { viewModel.undoLastAutoRecorded() },
                                                 onDismissAutoRecordedBanner = { viewModel.dismissAutoRecordedBanner() },
-                                                onOpenAiSettings = { viewModel.navigateTo(AppScreen.AI_DIAGNOSTICS) },
+                                                onOpenParserSettings = { viewModel.navigateTo(AppScreen.AI_DIAGNOSTICS) },
+                                                onPreviewParse = { input -> viewModel.previewSmartInput(input) },
                                                 voiceMemos = voiceMemos,
                                                 pendingProposals = pendingProposals,
                                                 flatAccounts = flatAccounts,
                                                 ratesMap = ratesMap,
                                                 baseCurrency = baseCurrency,
-                                                onImportModelUri = { viewModel.importModelFromUri(it) },
-                                                onDownloadHfModel = { url, name, token -> viewModel.downloadHfModel(url, name, token) },
-                                                onCancelModelTransfer = { viewModel.cancelModelTransfer() },
-                                                onRemoveModel = { viewModel.removeImportedModel() },
-                                                onSetLlmBackend = { viewModel.setLlmBackend(it) },
                                                 onAddVoiceMemo = { viewModel.addVoiceMemo(it) },
                                                 onDeleteVoiceMemo = { viewModel.deleteVoiceMemo(it) },
                                                 onRetryFailedMemo = { viewModel.retryFailedMemo(it) },
                                                 onClearProcessedMemos = { viewModel.clearProcessedVoiceMemos() },
-                                                onWakeAndProcess = { viewModel.wakeAndProcessVoiceQueue() },
-                                                onPutToSleep = { viewModel.putLlmToSleep() },
                                                 onUpdateProposal = { viewModel.updateProposal(it) },
                                                 onToggleProposalSelection = { viewModel.toggleProposalSelection(it) },
                                                 onAcceptProposal = { viewModel.acceptProposal(it) },
@@ -518,8 +486,6 @@ class MainActivity : ComponentActivity() {
                                                 lastFxSyncInfo = lastFxSyncInfo,
                                                 fxSyncError = fxSyncError,
                                                 onFetchLiveRates = { viewModel.fetchLiveExchangeRates() },
-                                                importedModel = importedModel,
-                                                giantWakePolicy = giantWakePolicy,
                                                 merchantRulesCount = merchantRulesCount,
                                                 debugLogCount = debugLogCount,
                                                 onOpenAiDiagnostics = { viewModel.navigateTo(AppScreen.AI_DIAGNOSTICS) },
