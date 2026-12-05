@@ -821,12 +821,22 @@ object SmartAutocompleteEngine {
         return out.take(maxSuggestions)
     }
 
+    const val DATE_CALENDAR_PICKER_ID = "date_pick_calendar"
+
     private fun buildDateSuggestions(
         query: String,
         replaceRange: IntRange,
         isTr: Boolean
     ): List<SmartSuggestion> {
         val norm = SmartLedgerParser.normalizeText(query)
+        val calendarPickSuggestion = SmartSuggestion(
+            id = DATE_CALENDAR_PICKER_ID,
+            label = if (isTr) "Tarih Seç..." else "Pick Date...",
+            subtitle = if (isTr) "Takvim" else "Calendar",
+            insertText = "",
+            replaceRange = replaceRange,
+            kind = SuggestionKind.DATE_SHORTCUT
+        )
         val presets = if (isTr) {
             listOf(
                 Triple("^bugün", "Bugün", "bugun"),
@@ -849,7 +859,7 @@ object SmartAutocompleteEngine {
                 key.contains(norm) || SmartLedgerParser.normalizeText(sub).contains(norm) || tok.contains(norm, ignoreCase = true)
             }.ifEmpty { presets }
         }
-        return filtered.map { (tok, sub, key) ->
+        val presetSuggestions = filtered.map { (tok, sub, key) ->
             SmartSuggestion(
                 id = "date_$key",
                 label = tok,
@@ -859,6 +869,7 @@ object SmartAutocompleteEngine {
                 kind = SuggestionKind.DATE_SHORTCUT
             )
         }
+        return listOf(calendarPickSuggestion) + presetSuggestions
     }
 
     private fun buildGuidedNextStepSuggestions(

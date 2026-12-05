@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/gnucash_icon"
+        android:drawable="@drawable/alvetak_logo_1796477002680"
         android:gravity="center" />
 </layer-list>

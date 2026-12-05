@@ -392,7 +392,7 @@ interface AppStrings {
 @Immutable
 object TurkishStrings : AppStrings {
     override val language = AppLanguage.TURKISH
-    override val appTitle = "GnuCash Pocket"
+    override val appTitle = "Alvetak Ledger"
     override val navVoiceAi = "Akıllı Giriş"
     override val navAccounts = "Hesaplar"
     override val navLedger = "Defter"
@@ -569,8 +569,8 @@ object TurkishStrings : AppStrings {
     override val resetLedgerTitle = "Örnek Defteri Sıfırla"
     override val resetLedgerDesc = "Türkiye (TRY + USD/EUR) varsayılan hesap planını yükle"
     override val resetButton = "Sıfırla"
-    override val aboutTitle = "GnuCash Pocket Hakkında"
-    override val aboutBody = "Çift taraflı muhasebe, çoklu para birimi, Türkçe/İngilizce destek, satır içi hesap makinesi ve 0ms akıllı yazım sözdizimi sunan GnuCash mobil yardımcısı."
+    override val aboutTitle = "Alvetak Ledger Hakkında"
+    override val aboutBody = "Çift taraflı muhasebe, çoklu para birimi, Türkçe/İngilizce destek, satır içi hesap makinesi ve 0ms akıllı yazım sözdizimi sunan GnuCash uyumlu mobil defter."
     override val copyToClipboard = "Panoya Kopyala"
     override val copiedToast = "panoya kopyalandı!"
     override val pinPrompt = "Defterinize erişmek için 4 haneli PIN girin"
@@ -718,7 +718,7 @@ object TurkishStrings : AppStrings {
 @Immutable
 object EnglishStrings : AppStrings {
     override val language = AppLanguage.ENGLISH
-    override val appTitle = "GnuCash Pocket"
+    override val appTitle = "Alvetak Ledger"
     override val navVoiceAi = "Smart Entry"
     override val navAccounts = "Accounts"
     override val navLedger = "Ledger"
@@ -895,8 +895,8 @@ object EnglishStrings : AppStrings {
     override val resetLedgerTitle = "Reset Ledger"
     override val resetLedgerDesc = "Restore default Türkiye multi-currency Chart of Accounts"
     override val resetButton = "Reset"
-    override val aboutTitle = "About GnuCash Pocket"
-    override val aboutBody = "Double-entry accounting companion inspired by GnuCash with multi-currency support, Turkish & English localization, inline calculator math, and instant 0ms shorthand entry."
+    override val aboutTitle = "About Alvetak Ledger"
+    override val aboutBody = "GnuCash-compatible double-entry accounting ledger with multi-currency support, Turkish & English localization, inline calculator math, and instant 0ms shorthand entry."
     override val copyToClipboard = "Copy to Clipboard"
     override val copiedToast = "copied to clipboard!"
     override val pinPrompt = "Enter your 4-digit PIN to access your ledger"

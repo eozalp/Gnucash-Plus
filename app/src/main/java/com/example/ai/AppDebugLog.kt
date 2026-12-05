@@ -115,7 +115,7 @@ object AppDebugLog {
         languageCode: String
     ): String {
         val sb = StringBuilder()
-        sb.appendLine("=== GnuCash Pocket Diagnostic Log ===")
+        sb.appendLine("=== Alvetak Ledger Diagnostic Log ===")
         sb.appendLine("Generated: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())}")
         sb.appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE})")
         sb.appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")

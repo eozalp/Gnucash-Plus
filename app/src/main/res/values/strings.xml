@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">GnuCash Pocket</string>
+    <string name="app_name">Alvetak Ledger</string>
     <string name="voice_ai_tab">Voice AI</string>
     <string name="accounts_tab">Accounts</string>
     <string name="transactions_tab">Ledger</string>

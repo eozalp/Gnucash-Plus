@@ -21,9 +21,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -244,7 +246,7 @@ class MainActivity : ComponentActivity() {
                                                     .clip(RoundedCornerShape(10.dp))
                                             ) {
                                                 Image(
-                                                    painter = painterResource(id = R.drawable.gnucash_icon),
+                                                    painter = painterResource(id = R.drawable.alvetak_logo_1796477002680),
                                                     contentDescription = appStrings.appTitle,
                                                     modifier = Modifier.fillMaxSize()
                                                 )
@@ -320,7 +322,9 @@ class MainActivity : ComponentActivity() {
                                     transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(innerPadding),
+                                        .padding(innerPadding)
+                                        .consumeWindowInsets(innerPadding)
+                                        .imePadding(),
                                     label = "ScreenTransition"
                                 ) { screen ->
                                     when (screen) {

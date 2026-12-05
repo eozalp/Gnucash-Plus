@@ -110,7 +110,7 @@ object SmartSyntaxEditor {
 
     private val AT_REGEX = Regex("""@(?:"[^"]+"|[^\s,;+/]+)""")
     private val HASH_REGEX = Regex("""#(?:"[^"]+"|[^\s,;+/]+)""")
-    private val DATE_REGEX = Regex("""\^[^\s,;+/]+""")
+    private val DATE_REGEX = Regex("""\^[^\s,;+/]*""")
     private val FORWARD_ARROW = Regex("""\s*(?:->|=>|➔)\s*""")
     private val REVERSE_ARROW = Regex("""\s*(?:<-|<=|←)\s*""")
 

@@ -1,6 +1,6 @@
 {
-  "name": "GnuCash Pocket",
-  "description": "Mobile companion for GnuCash with double-entry accounting, hierarchical accounts, split transactions, and reports.",
+  "name": "Alvetak Ledger",
+  "description": "Double-entry accounting companion with hierarchical accounts, split transactions, inline calculator entry, and financial reports.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

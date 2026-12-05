@@ -28,12 +28,16 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.SpaceBar
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,35 +46,51 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ai.InlineMathEvaluation
 import com.example.ai.InlineMathEvaluator
+import com.example.ai.SmartAutocompleteEngine
 import com.example.ai.SmartAutocompleteResult
+import com.example.ai.SmartInputTrigger
+import com.example.ai.SmartKeyboardAdvisor
+import com.example.ai.SmartKeyboardMode
 import com.example.ai.SmartParseResult
 import com.example.ai.SmartSuggestion
 import com.example.ai.SuggestionKind
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.collectLatest
 import com.example.model.Account
 import com.example.model.AccountType
 import com.example.ui.i18n.AppLanguage
@@ -115,6 +135,7 @@ private enum class PreviewPickerMode { NONE, SOURCE, TARGET, DATE }
  *   - Color-Coded Shorthand Operator Ribbon
  *   - Real-Time Syntax-Highlighted Filled Input + Apple/Revolut-Grade Built-In Calculator Keyboard
  */
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SmartEntryDock(
     accountMap: Map<String, Account>,
@@ -147,8 +168,35 @@ fun SmartEntryDock(
 
     var inputValue by remember { mutableStateOf(TextFieldValue("")) }
     var showCalculator by remember { mutableStateOf(false) }
+    var autoSwitchKeyboard by rememberSaveable { mutableStateOf(true) }
+    var userInteractedKeyboard by remember { mutableStateOf(false) }
     var previewExpanded by remember { mutableStateOf(false) }
     var activePickerMode by remember { mutableStateOf(PreviewPickerMode.NONE) }
+    var showDatePickerDialog by remember { mutableStateOf(false) }
+
+    fun setKeyboardMode(mode: SmartKeyboardMode, requestFocusWhenText: Boolean = true) {
+        val nextCalc = mode == SmartKeyboardMode.CALCULATOR
+        userInteractedKeyboard = true
+        if (showCalculator != nextCalc) {
+            showCalculator = nextCalc
+        }
+        if (nextCalc) {
+            keyboardController?.hide()
+        } else if (requestFocusWhenText) {
+            runCatching { focusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
+
+    LaunchedEffect(showCalculator) {
+        if (showCalculator) {
+            keyboardController?.hide()
+            runCatching { focusRequester.requestFocus() }
+        } else if (userInteractedKeyboard) {
+            runCatching { focusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
 
     LaunchedEffect(externalDraftText) {
         if (!externalDraftText.isNullOrBlank()) {
@@ -163,6 +211,7 @@ fun SmartEntryDock(
 
     LaunchedEffect(focusTrigger) {
         if (focusTrigger > 0) {
+            userInteractedKeyboard = true
             runCatching { focusRequester.requestFocus() }
         }
     }
@@ -187,22 +236,63 @@ fun SmartEntryDock(
         }
     }
 
-    fun setFullText(updated: String) {
-        inputValue = TextFieldValue(text = updated, selection = TextRange(updated.length))
+    fun applyAutoSwitchIfEnabled(
+        newValue: TextFieldValue,
+        trigger: SmartInputTrigger,
+        previousText: String = inputValue.text,
+        previousCursorPos: Int = inputValue.selection.end,
+        suggestionKind: SuggestionKind? = null,
+        insertedText: String = "",
+        operatorSymbol: String? = null
+    ) {
+        if (!autoSwitchKeyboard) return
+        val currentMode = if (showCalculator) SmartKeyboardMode.CALCULATOR else SmartKeyboardMode.TEXT
+        val recommended = SmartKeyboardAdvisor.recommendMode(
+            newText = newValue.text,
+            newCursorPos = newValue.selection.end,
+            currentMode = currentMode,
+            trigger = trigger,
+            previousText = previousText,
+            previousCursorPos = previousCursorPos,
+            suggestionKind = suggestionKind,
+            insertedText = insertedText,
+            operatorSymbol = operatorSymbol
+        )
+        if (recommended != currentMode) {
+            setKeyboardMode(recommended)
+        }
     }
 
-    fun replaceRangeAtCursor(start: Int, end: Int, insertion: String) {
+    fun setFullText(updated: String, maybeAutoSwitchAmount: Boolean = false) {
+        val prevText = inputValue.text
+        val prevCursor = inputValue.selection.end
+        val nextVal = TextFieldValue(text = updated, selection = TextRange(updated.length))
+        inputValue = nextVal
+        if (maybeAutoSwitchAmount && autoSwitchKeyboard) {
+            applyAutoSwitchIfEnabled(
+                newValue = nextVal,
+                trigger = SmartInputTrigger.PICKED_SUGGESTION,
+                previousText = prevText,
+                previousCursorPos = prevCursor,
+                suggestionKind = SuggestionKind.SOURCE_ACCOUNT
+            )
+        }
+    }
+
+    fun replaceRangeAtCursor(start: Int, end: Int, insertion: String): TextFieldValue {
         val safeStart = start.coerceIn(0, inputValue.text.length)
         val safeEnd = end.coerceIn(safeStart, inputValue.text.length)
         val newText = inputValue.text.substring(0, safeStart) + insertion + inputValue.text.substring(safeEnd)
         val newCursor = safeStart + insertion.length
-        inputValue = TextFieldValue(text = newText, selection = TextRange(newCursor))
+        val updated = TextFieldValue(text = newText, selection = TextRange(newCursor))
+        inputValue = updated
+        return updated
     }
 
-    fun insertAtCursor(insertion: String) {
+    fun insertAtCursor(insertion: String): TextFieldValue {
         val selStart = inputValue.selection.min.coerceIn(0, inputValue.text.length)
         val selEnd = inputValue.selection.max.coerceIn(selStart, inputValue.text.length)
-        replaceRangeAtCursor(selStart, selEnd, insertion)
+        return replaceRangeAtCursor(selStart, selEnd, insertion)
     }
 
     fun backspaceAtCursor() {
@@ -231,7 +321,8 @@ fun SmartEntryDock(
     fun evaluateActiveMathInline() {
         val ev = activeMathAtCursor ?: livePreview?.mathEvaluations?.lastOrNull() ?: return
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        replaceRangeAtCursor(ev.range.first, ev.range.last + 1, ev.formattedResult)
+        val updated = replaceRangeAtCursor(ev.range.first, ev.range.last + 1, ev.formattedResult)
+        applyAutoSwitchIfEnabled(updated, SmartInputTrigger.CALC_EVALUATE)
     }
 
     fun submitCurrent() {
@@ -241,6 +332,11 @@ fun SmartEntryDock(
             inputValue = TextFieldValue("")
             previewExpanded = false
             activePickerMode = PreviewPickerMode.NONE
+            if (showCalculator) {
+                userInteractedKeyboard = false
+                showCalculator = false
+            }
+            keyboardController?.hide()
         }
     }
 
@@ -326,6 +422,11 @@ fun SmartEntryDock(
                             setFullText(SmartSyntaxEditor.setDateSigil(currentText, token))
                             activePickerMode = PreviewPickerMode.NONE
                         },
+                        onOpenCalendarPicker = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            activePickerMode = PreviewPickerMode.NONE
+                            showDatePickerDialog = true
+                        },
                         onEvaluateMath = { evaluateActiveMathInline() }
                     )
                 }
@@ -363,18 +464,33 @@ fun SmartEntryDock(
                                 dateAccent = dateAccent,
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    replaceRangeAtCursor(
-                                        start = sug.replaceRange.first,
-                                        end = sug.replaceRange.last + 1,
-                                        insertion = sug.insertText
-                                    )
+                                    if (sug.id == SmartAutocompleteEngine.DATE_CALENDAR_PICKER_ID) {
+                                        activePickerMode = PreviewPickerMode.NONE
+                                        showDatePickerDialog = true
+                                    } else {
+                                        val prevText = inputValue.text
+                                        val prevCursor = inputValue.selection.end
+                                        val updated = replaceRangeAtCursor(
+                                            start = sug.replaceRange.first,
+                                            end = sug.replaceRange.last + 1,
+                                            insertion = sug.insertText
+                                        )
+                                        applyAutoSwitchIfEnabled(
+                                            newValue = updated,
+                                            trigger = SmartInputTrigger.PICKED_SUGGESTION,
+                                            previousText = prevText,
+                                            previousCursorPos = prevCursor,
+                                            suggestionKind = sug.kind,
+                                            insertedText = sug.insertText
+                                        )
+                                    }
                                 }
                             )
                         }
                     }
                 }
 
-                // 3. Clean Tonal Shorthand Operator Ribbon (Zero Borders)
+                // 3. Clean Tonal Shorthand Operator Ribbon + Auto Keyboard Toggle
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -383,6 +499,42 @@ fun SmartEntryDock(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // Auto Keyboard Switch Pill (Text <-> Calculator)
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            autoSwitchKeyboard = !autoSwitchKeyboard
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (autoSwitchKeyboard) {
+                            primaryAccent.copy(alpha = 0.16f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 34.dp)
+                            .testTag("auto_keyboard_toggle_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = if (isTurkish) "Otomatik Klavye Değişimi" else "Auto Keyboard Switch",
+                                tint = if (autoSwitchKeyboard) primaryAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = if (isTurkish) "Oto" else "Auto",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (autoSwitchKeyboard) primaryAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
                     OPERATOR_SPECS.forEach { spec ->
                         val symbolColor = when (spec.tone) {
                             OperatorTone.SOURCE -> primaryAccent
@@ -394,9 +546,20 @@ fun SmartEntryDock(
                         Surface(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val prevText = inputValue.text
+                                val prevCursor = inputValue.selection.end
                                 val beforeChar = inputValue.text.getOrNull(cursorPos - 1)
                                 val prefixSpace = if (spec.needsLeadingSpace && beforeChar != null && !beforeChar.isWhitespace()) " " else ""
-                                insertAtCursor(prefixSpace + spec.insertText)
+                                val inserted = prefixSpace + spec.insertText
+                                val updated = insertAtCursor(inserted)
+                                applyAutoSwitchIfEnabled(
+                                    newValue = updated,
+                                    trigger = SmartInputTrigger.INSERTED_OPERATOR,
+                                    previousText = prevText,
+                                    previousCursorPos = prevCursor,
+                                    insertedText = inserted,
+                                    operatorSymbol = spec.symbol
+                                )
                             },
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -436,13 +599,9 @@ fun SmartEntryDock(
                     Surface(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showCalculator = !showCalculator
-                            if (showCalculator) {
-                                keyboardController?.hide()
-                            } else {
-                                runCatching { focusRequester.requestFocus() }
-                                keyboardController?.show()
-                            }
+                            setKeyboardMode(
+                                if (showCalculator) SmartKeyboardMode.TEXT else SmartKeyboardMode.CALCULATOR
+                            )
                         },
                         shape = RoundedCornerShape(16.dp),
                         color = if (showCalculator) {
@@ -464,9 +623,40 @@ fun SmartEntryDock(
                         }
                     }
 
-                    OutlinedTextField(
-                        value = inputValue,
-                        onValueChange = { inputValue = it },
+                    // InterceptPlatformTextInput keeps the Android IME completely suppressed
+                    // while the built-in Calculator Keyboard is active (even when tapping to
+                    // move the cursor), and hands control straight back when switching to Text.
+                    Box(modifier = Modifier.weight(1f)) {
+                        InterceptPlatformTextInput(
+                            interceptor = { request, nextHandler ->
+                                snapshotFlow { showCalculator }.collectLatest { calcOpen ->
+                                    if (calcOpen) {
+                                        awaitCancellation()
+                                    } else {
+                                        nextHandler.startInputMethod(request)
+                                    }
+                                }
+                                awaitCancellation()
+                            }
+                        ) {
+                            OutlinedTextField(
+                                value = inputValue,
+                                onValueChange = { newVal ->
+                                    val prevText = inputValue.text
+                                    val prevCursor = inputValue.selection.end
+                                    inputValue = newVal
+                                    val trigger = if (newVal.text.length >= prevText.length) {
+                                        SmartInputTrigger.TYPED_TEXT
+                                    } else {
+                                        SmartInputTrigger.DELETED_TEXT
+                                    }
+                                    applyAutoSwitchIfEnabled(
+                                        newValue = newVal,
+                                        trigger = trigger,
+                                        previousText = prevText,
+                                        previousCursorPos = prevCursor
+                                    )
+                                },
                         visualTransformation = syntaxVisualTransformation,
                         placeholder = {
                             Text(
@@ -499,32 +689,37 @@ fun SmartEntryDock(
                                 }
                             }
                         } else null,
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(focusRequester)
-                            .onFocusChanged { state ->
-                                if (state.isFocused && showCalculator) {
-                                    keyboardController?.hide()
-                                }
-                            }
-                            .testTag("voice_manual_input"),
-                        shape = RoundedCornerShape(16.dp),
-                        maxLines = 3,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        ),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = Color.Transparent,
-                            cursorColor = MaterialTheme.colorScheme.primary
-                        ),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { submitCurrent() })
-                    )
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester)
+                                    .onFocusChanged { state ->
+                                        if (state.isFocused && showCalculator) {
+                                            keyboardController?.hide()
+                                        }
+                                    }
+                                    .testTag("voice_manual_input"),
+                                shape = RoundedCornerShape(16.dp),
+                                maxLines = 3,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    cursorColor = MaterialTheme.colorScheme.primary
+                                ),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Text,
+                                    imeAction = ImeAction.Send
+                                ),
+                                keyboardActions = KeyboardActions(onSend = { submitCurrent() })
+                            )
+                        }
+                    }
 
                     val canSubmit = currentText.isNotBlank()
                     Surface(
@@ -566,7 +761,25 @@ fun SmartEntryDock(
                         isTurkish = isTurkish,
                         onKey = { key ->
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            insertAtCursor(key)
+                            val prevText = inputValue.text
+                            val prevCursor = inputValue.selection.end
+                            val updated = insertAtCursor(key)
+                            val trigger = if (key == " ") {
+                                SmartInputTrigger.CALC_SPACE
+                            } else {
+                                SmartInputTrigger.CALC_KEY
+                            }
+                            applyAutoSwitchIfEnabled(
+                                newValue = updated,
+                                trigger = trigger,
+                                previousText = prevText,
+                                previousCursorPos = prevCursor,
+                                insertedText = key
+                            )
+                        },
+                        onSwitchToText = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            setKeyboardMode(SmartKeyboardMode.TEXT)
                         },
                         onSmartParen = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -591,6 +804,65 @@ fun SmartEntryDock(
             }
         }
     }
+
+    if (showDatePickerDialog) {
+        val initialLocalMs = livePreview?.resolvedDate?.timestampMs ?: System.currentTimeMillis()
+        val initialUtcMidnight = remember(initialLocalMs) {
+            val localCal = Calendar.getInstance().apply { timeInMillis = initialLocalMs }
+            Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                clear()
+                set(
+                    localCal.get(Calendar.YEAR),
+                    localCal.get(Calendar.MONTH),
+                    localCal.get(Calendar.DAY_OF_MONTH)
+                )
+            }.timeInMillis
+        }
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialUtcMidnight)
+        DatePickerDialog(
+            onDismissRequest = { showDatePickerDialog = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val selectedUtcMillis = datePickerState.selectedDateMillis
+                        if (selectedUtcMillis != null) {
+                            val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                                timeInMillis = selectedUtcMillis
+                            }
+                            val day = utcCal.get(Calendar.DAY_OF_MONTH)
+                            val month = utcCal.get(Calendar.MONTH) + 1
+                            val year = utcCal.get(Calendar.YEAR)
+                            val currentYear = Calendar.getInstance().get(Calendar.YEAR)
+                            val dateToken = if (year == currentYear) {
+                                String.format(Locale.US, "^%02d.%02d", day, month)
+                            } else {
+                                String.format(Locale.US, "^%02d.%02d.%04d", day, month, year)
+                            }
+                            val updated = SmartSyntaxEditor.setDateSigil(currentText, dateToken)
+                            setFullText("$updated ")
+                        }
+                        showDatePickerDialog = false
+                    },
+                    modifier = Modifier.testTag("smart_date_picker_confirm")
+                ) {
+                    Text(
+                        text = if (isTurkish) "Seç" else "Select",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDatePickerDialog = false },
+                    modifier = Modifier.testTag("smart_date_picker_cancel")
+                ) {
+                    Text(text = strings.cancel)
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
 }
 
 @Composable
@@ -609,6 +881,7 @@ private fun LiveSmartPreviewCard(
     onPickTargetAccount: (Account) -> Unit,
     onSwapFlow: (String?, String?) -> Unit,
     onPickDateToken: (String?) -> Unit,
+    onOpenCalendarPicker: () -> Unit,
     onEvaluateMath: () -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -939,8 +1212,34 @@ private fun LiveSmartPreviewCard(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    Surface(
+                                        onClick = onOpenCalendarPicker,
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = dateAccent.copy(alpha = 0.24f),
+                                        modifier = Modifier.testTag("preview_open_calendar_picker_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.DateRange,
+                                                contentDescription = null,
+                                                tint = dateAccent,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = if (isTurkish) "Tarih Seç..." else "Pick Date...",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = dateAccent
+                                            )
+                                        }
+                                    }
                                     presets.forEach { (tok, label) ->
                                         Surface(
                                             onClick = { onPickDateToken(tok) },
@@ -1108,12 +1407,20 @@ private fun InlineCalculatorKeyboard(
     activeMath: InlineMathEvaluation?,
     isTurkish: Boolean,
     onKey: (String) -> Unit,
+    onSwitchToText: () -> Unit,
     onSmartParen: () -> Unit,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
     onEvaluate: () -> Unit
 ) {
     val primaryAccent = MaterialTheme.colorScheme.primary
+    val quickCurrencies = remember(isTurkish) {
+        if (isTurkish) {
+            listOf("₺" to "₺ ", "$" to "$ ", "€" to "€ ")
+        } else {
+            listOf("$" to "$ ", "€" to "€ ", "£" to "£ ")
+        }
+    }
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -1128,20 +1435,42 @@ private fun InlineCalculatorKeyboard(
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Top Utility Row: Currencies + Space + Luminous `= Result` Pill
+            // Top Utility Row: [ABC] + Currencies + Space + Luminous `= Result` Pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                listOf("₺" to "₺ ", "$" to "$ ", "€" to "€ ", "£" to "£ ").forEach { (sym, ins) ->
+                Surface(
+                    onClick = onSwitchToText,
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier
+                        .height(40.dp)
+                        .testTag("calc_switch_text_button")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 11.dp)
+                    ) {
+                        Text(
+                            text = "ABC",
+                            fontFamily = SpaceGroteskFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                quickCurrencies.forEach { (sym, ins) ->
                     Surface(
                         onClick = { onKey(ins) },
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier
                             .height(40.dp)
-                            .width(42.dp)
+                            .width(40.dp)
                             .testTag("calc_cur_$sym")
                     ) {
                         Box(contentAlignment = Alignment.Center) {

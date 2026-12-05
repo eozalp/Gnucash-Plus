@@ -1,0 +1,235 @@
+package com.example.ai
+
+/**
+ * Active input keyboard mode for [com.example.ui.components.SmartEntryDock].
+ */
+enum class SmartKeyboardMode {
+    /** Standard Android system text keyboard (accounts, keywords, notes, dates). */
+    TEXT,
+
+    /** Built-in full numeric & inline math calculator keyboard (amounts, splits, math). */
+    CALCULATOR
+}
+
+/**
+ * Semantic user action that mutated the Smart Entry draft, allowing [SmartKeyboardAdvisor]
+ * to switch smoothly between [SmartKeyboardMode.TEXT] and [SmartKeyboardMode.CALCULATOR]
+ * without fighting mid-word typing, arrows (`->`), dates, or backspacing.
+ */
+enum class SmartInputTrigger {
+    /** User typed characters on the Android system keyboard. */
+    TYPED_TEXT,
+
+    /** User deleted characters (backspace / cut) on the system keyboard. */
+    DELETED_TEXT,
+
+    /** User tapped an autocomplete or quick-start suggestion chip. */
+    PICKED_SUGGESTION,
+
+    /** User tapped an operator chip from the syntax ribbon (`@`, `#`, `->`, `+`, `//`, etc.). */
+    INSERTED_OPERATOR,
+
+    /** User tapped the Space key on the built-in calculator keyboard. */
+    CALC_SPACE,
+
+    /** User tapped `= Result` on the built-in calculator keyboard. */
+    CALC_EVALUATE,
+
+    /** User tapped a digit, math operator, currency, or delete key on the calculator keyboard. */
+    CALC_KEY
+}
+
+/**
+ * Deterministic, 0ms context-aware keyboard router for GnuCash Pocket's Smart Entry Dock.
+ *
+ * Conservative by design — only switches on unambiguous, high-value transitions:
+ * - Picking a source/target/merchant chip when the current split leg still lacks an amount -> [SmartKeyboardMode.CALCULATOR]
+ * - Tapping `+` split operator (or typing ` + ` after an amount) -> [SmartKeyboardMode.CALCULATOR]
+ * - Explicitly typing `*`, `×`, or `÷` right after a digit on the system keyboard -> [SmartKeyboardMode.CALCULATOR]
+ * - Tapping Space on the calculator after an amount when the current leg still needs a target/label -> [SmartKeyboardMode.TEXT]
+ * - Tapping text-oriented operators (`@`, `#`, `->`, `<-`, `>`, `//`, `?`) or folder drill-down -> [SmartKeyboardMode.TEXT]
+ *
+ * Never interrupts:
+ * - Typing `-` (so `500 -> yemek` or `100-Varlıklar` never triggers calculator)
+ * - Typing `/` (so `12/04` dates never trigger calculator)
+ * - Picking dates or tapping `^` (lets the date strip + calendar picker work without keyboard bounce)
+ * - Typing multi-word phrases or `@tag ` on the system keyboard
+ * - Pressing Space on the calculator when the leg already has a target/item word
+ */
+object SmartKeyboardAdvisor {
+
+    private val DATE_SIGIL_REGEX = Regex("""\^[^\s,;+]*""")
+    private val QUOTED_TAG_REGEX = Regex("""[@#]"[^"]*"""")
+    private val UNQUOTED_TAG_REGEX = Regex("""[@#][^\s,;+]+""")
+    private val STANDALONE_AMOUNT_REGEX = Regex("""(?<![\p{L}\p{N}@#^])(?:\d+(?:[.,]\d+)?|\?)""")
+    private val UNAMBIGUOUS_MATH_TRIGGER_REGEX = Regex("""(?:\d|\))[*×÷]$""")
+    private val CURRENCY_CHARS = setOf('₺', '$', '€', '£')
+
+    fun recommendMode(
+        newText: String,
+        newCursorPos: Int,
+        currentMode: SmartKeyboardMode,
+        trigger: SmartInputTrigger,
+        previousText: String = "",
+        previousCursorPos: Int = 0,
+        suggestionKind: SuggestionKind? = null,
+        insertedText: String = "",
+        operatorSymbol: String? = null
+    ): SmartKeyboardMode {
+        val safeCursor = newCursorPos.coerceIn(0, newText.length)
+        val beforeCursor = newText.substring(0, safeCursor)
+
+        // Inside a `//` note -> always Text keyboard
+        if (beforeCursor.contains("//")) {
+            return SmartKeyboardMode.TEXT
+        }
+
+        // Empty field -> stay calm if cleared inside calculator, otherwise Text
+        if (newText.isBlank()) {
+            return if (trigger == SmartInputTrigger.CALC_KEY) currentMode else SmartKeyboardMode.TEXT
+        }
+
+        return when (trigger) {
+            SmartInputTrigger.CALC_KEY,
+            SmartInputTrigger.CALC_EVALUATE -> SmartKeyboardMode.CALCULATOR
+
+            SmartInputTrigger.DELETED_TEXT -> currentMode
+
+            SmartInputTrigger.CALC_SPACE -> {
+                // Only flip to Text when the user just finished an amount AND this leg still needs
+                // a target account or item description (avoid popping IME on already-complete entries).
+                val trimmedBefore = beforeCursor.trimEnd()
+                val lastChar = trimmedBefore.lastOrNull()
+                val endedWithNumber = lastChar != null &&
+                    (lastChar.isDigit() || lastChar == '%' || lastChar == ')' || lastChar in CURRENCY_CHARS)
+                if (endedWithNumber && !segmentHasTargetOrDescription(extractActiveSplitSegment(trimmedBefore))) {
+                    SmartKeyboardMode.TEXT
+                } else {
+                    currentMode
+                }
+            }
+
+            SmartInputTrigger.INSERTED_OPERATOR -> {
+                when (operatorSymbol) {
+                    "+" -> if (previousText.isNotBlank()) SmartKeyboardMode.CALCULATOR else currentMode
+                    "@", "#", "->", "<-", ">", "//", "?" -> SmartKeyboardMode.TEXT
+                    // `^` shows date chips + calendar picker right above; don't bounce the keyboard!
+                    "^" -> currentMode
+                    else -> currentMode
+                }
+            }
+
+            SmartInputTrigger.PICKED_SUGGESTION -> {
+                when (suggestionKind) {
+                    SuggestionKind.FOLDER_DRILLDOWN -> SmartKeyboardMode.TEXT
+                    // Picking a date chip should never unexpectedly jump keyboards
+                    SuggestionKind.DATE_SHORTCUT -> currentMode
+                    SuggestionKind.ACTION_HINT -> {
+                        if (insertedText.trim().startsWith("+")) {
+                            SmartKeyboardMode.CALCULATOR
+                        } else {
+                            SmartKeyboardMode.TEXT
+                        }
+                    }
+                    SuggestionKind.SOURCE_ACCOUNT,
+                    SuggestionKind.TARGET_ACCOUNT,
+                    SuggestionKind.MERCHANT_RULE -> {
+                        // Check whether the active split leg ALREADY had an amount BEFORE inserting
+                        // this suggestion (immune to numbered accounts like "121 Nakit").
+                        val prevBeforeCursor = previousText.substring(0, previousCursorPos.coerceIn(0, previousText.length))
+                        val prevSegment = extractActiveSplitSegment(prevBeforeCursor)
+                        if (segmentHasAmount(prevSegment)) {
+                            currentMode
+                        } else {
+                            SmartKeyboardMode.CALCULATOR
+                        }
+                    }
+                    null -> currentMode
+                }
+            }
+
+            SmartInputTrigger.TYPED_TEXT -> {
+                // Only auto-switch on strictly unambiguous signals while typing on system IME.
+                val lastToken = beforeCursor.substringAfterLast(' ')
+
+                // 1. Explicit multiplication/division right after a digit/paren (`3*`, `450×`, `1000÷`)
+                //    Never triggers on `-` (breaks `->`), `/` (breaks dates), or `+` (breaks splits).
+                if (!lastToken.startsWith("^") &&
+                    UNAMBIGUOUS_MATH_TRIGGER_REGEX.containsMatchIn(beforeCursor)
+                ) {
+                    return SmartKeyboardMode.CALCULATOR
+                }
+
+                // 2. Explicit split leg separator ` + ` typed after a segment that already had an amount
+                if (Regex("""\S\s+\+\s$""").containsMatchIn(beforeCursor)) {
+                    val beforePlus = beforeCursor.substringBeforeLast('+').trimEnd()
+                    if (segmentHasAmount(extractActiveSplitSegment(beforePlus))) {
+                        return SmartKeyboardMode.CALCULATOR
+                    }
+                }
+
+                currentMode
+            }
+        }
+    }
+
+    /**
+     * Extracts the currently active split leg before the cursor, ignoring separators inside quotes.
+     */
+    internal fun extractActiveSplitSegment(beforeCursor: String): String {
+        var inQuotes = false
+        var lastSplitBoundary = 0
+        var i = 0
+        while (i < beforeCursor.length) {
+            val ch = beforeCursor[i]
+            if (ch == '"') {
+                inQuotes = !inQuotes
+            } else if (!inQuotes) {
+                if (ch == ',' || ch == ';' || ch == '\n') {
+                    lastSplitBoundary = i + 1
+                } else if (ch == '+') {
+                    val prevIsSpace = i > 0 && beforeCursor[i - 1].isWhitespace()
+                    val nextIsSpaceOrEnd = i + 1 >= beforeCursor.length || beforeCursor[i + 1].isWhitespace()
+                    if (prevIsSpace && nextIsSpaceOrEnd) {
+                        lastSplitBoundary = i + 1
+                    }
+                }
+            }
+            i++
+        }
+        return beforeCursor.substring(lastSplitBoundary)
+    }
+
+    /**
+     * Checks if a split segment already contains a monetary amount or `?` wildcard,
+     * strictly ignoring digits inside `@"121 Nakit"`, `#"110 Mal"`, or `^12.04` sigils.
+     */
+    internal fun segmentHasAmount(segment: String): Boolean {
+        val stripped = segment
+            .replace(DATE_SIGIL_REGEX, " ")
+            .replace(QUOTED_TAG_REGEX, " ")
+            .replace(UNQUOTED_TAG_REGEX, " ")
+        return STANDALONE_AMOUNT_REGEX.containsMatchIn(stripped)
+    }
+
+    /**
+     * Checks whether the current split segment already contains a `#target` tag or a non-numeric
+     * description/account word (excluding `@source` tags, `^date` sigils, arrows, and currency labels).
+     */
+    internal fun segmentHasTargetOrDescription(segment: String): Boolean {
+        if (segment.contains('#')) return true
+        val stripped = segment
+            .replace(DATE_SIGIL_REGEX, " ")
+            .replace(Regex("""@"[^"]*""""), " ")
+            .replace(Regex("""@[^\s,;+]+"""), " ")
+            .replace(Regex("""->|<-|=>|<=|➔|←"""), " ")
+        return stripped
+            .split(Regex("""[\s,;+()/*×÷\-−%]+"""))
+            .any { tok ->
+                val clean = tok.trim('"', '\'', '₺', '$', '€', '£')
+                clean.length >= 2 &&
+                    clean.any { it.isLetter() } &&
+                    clean.lowercase() !in setOf("tl", "try", "usd", "eur", "gbp", "lira")
+            }
+    }
+}

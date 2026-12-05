@@ -1029,5 +1029,172 @@ class ExampleUnitTest {
             com.example.ui.components.SmartSyntaxEditor.setDateSigil("@nakit -> #market 450 // not", "^dün")
         )
     }
+
+    @Test
+    fun smartKeyboardAdvisor_autoSwitchesBetweenTextAndCalculatorWithoutFighting() {
+        // 1. Picking a numbered GnuCash source account (`@"121 Nakit" `) switches to CALCULATOR
+        val afterSource = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@\"121 Nakit\" ",
+            newCursorPos = 13,
+            currentMode = com.example.ai.SmartKeyboardMode.TEXT,
+            trigger = com.example.ai.SmartInputTrigger.PICKED_SUGGESTION,
+            previousText = "",
+            previousCursorPos = 0,
+            suggestionKind = SuggestionKind.SOURCE_ACCOUNT,
+            insertedText = "@\"121 Nakit\" "
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.CALCULATOR, afterSource)
+
+        // 2. Typing digits & math on calculator stays in CALCULATOR
+        val duringCalc = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@\"121 Nakit\" 3*150",
+            newCursorPos = 18,
+            currentMode = com.example.ai.SmartKeyboardMode.CALCULATOR,
+            trigger = com.example.ai.SmartInputTrigger.CALC_KEY,
+            insertedText = "0"
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.CALCULATOR, duringCalc)
+
+        // 3. Tapping Space on calculator right after an amount (with NO target yet) flips to TEXT
+        val afterCalcSpaceNeedsTarget = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@\"121 Nakit\" 3000 ",
+            newCursorPos = 18,
+            currentMode = com.example.ai.SmartKeyboardMode.CALCULATOR,
+            trigger = com.example.ai.SmartInputTrigger.CALC_SPACE,
+            insertedText = " "
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.TEXT, afterCalcSpaceNeedsTarget)
+
+        // 3b. Tapping Space on calculator when leg ALREADY has target stays calmly in CALCULATOR
+        val afterCalcSpaceAlreadyComplete = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@\"121 Nakit\" -> #Yemek 3000 ",
+            newCursorPos = 28,
+            currentMode = com.example.ai.SmartKeyboardMode.CALCULATOR,
+            trigger = com.example.ai.SmartInputTrigger.CALC_SPACE,
+            insertedText = " "
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.CALCULATOR, afterCalcSpaceAlreadyComplete)
+
+        // 4. Picking a numbered target leaf account AFTER amount is already present stays in TEXT
+        val afterTargetWithAmount = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@\"121 Nakit\" 3000 110 Mal ",
+            newCursorPos = 26,
+            currentMode = com.example.ai.SmartKeyboardMode.TEXT,
+            trigger = com.example.ai.SmartInputTrigger.PICKED_SUGGESTION,
+            previousText = "@\"121 Nakit\" 3000 ",
+            previousCursorPos = 18,
+            suggestionKind = SuggestionKind.TARGET_ACCOUNT,
+            insertedText = "110 Mal "
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.TEXT, afterTargetWithAmount)
+
+        // 5. Picking a numbered target account when NO amount exists yet switches to CALCULATOR
+        val afterTargetNoAmount = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@\"121 Nakit\" -> 110 Mal ",
+            newCursorPos = 24,
+            currentMode = com.example.ai.SmartKeyboardMode.TEXT,
+            trigger = com.example.ai.SmartInputTrigger.PICKED_SUGGESTION,
+            previousText = "@\"121 Nakit\" -> ",
+            previousCursorPos = 16,
+            suggestionKind = SuggestionKind.TARGET_ACCOUNT,
+            insertedText = "110 Mal "
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.CALCULATOR, afterTargetNoAmount)
+
+        // 6. Tapping `+` split operator after an entry switches to CALCULATOR for the next leg's price
+        val afterSplitPlus = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@nakit 3000 yüzük + ",
+            newCursorPos = 20,
+            currentMode = com.example.ai.SmartKeyboardMode.TEXT,
+            trigger = com.example.ai.SmartInputTrigger.INSERTED_OPERATOR,
+            previousText = "@nakit 3000 yüzük",
+            operatorSymbol = "+"
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.CALCULATOR, afterSplitPlus)
+
+        // 7. Tapping text operators (`->`, `#`, `//`, `>`) switches back to TEXT; `^` preserves current mode
+        for (op in listOf("->", "#", "//", ">", "@", "?")) {
+            val mode = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+                newText = "@nakit $op",
+                newCursorPos = 7 + op.length,
+                currentMode = com.example.ai.SmartKeyboardMode.CALCULATOR,
+                trigger = com.example.ai.SmartInputTrigger.INSERTED_OPERATOR,
+                operatorSymbol = op
+            )
+            assertEquals("Operator $op should switch to TEXT", com.example.ai.SmartKeyboardMode.TEXT, mode)
+        }
+        val dateOpPreservesCalc = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@nakit 450 ^",
+            newCursorPos = 12,
+            currentMode = com.example.ai.SmartKeyboardMode.CALCULATOR,
+            trigger = com.example.ai.SmartInputTrigger.INSERTED_OPERATOR,
+            operatorSymbol = "^"
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.CALCULATOR, dateOpPreservesCalc)
+
+        // 8. Typing unambiguous math (`yemek 3*`) opens CALCULATOR, while `-` (starting `->`) stays in TEXT!
+        val mathTyped = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "yemek 3*",
+            newCursorPos = 8,
+            currentMode = com.example.ai.SmartKeyboardMode.TEXT,
+            trigger = com.example.ai.SmartInputTrigger.TYPED_TEXT,
+            previousText = "yemek 3",
+            previousCursorPos = 7
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.CALCULATOR, mathTyped)
+
+        val typingArrowHyphen = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@nakit 500 -",
+            newCursorPos = 12,
+            currentMode = com.example.ai.SmartKeyboardMode.TEXT,
+            trigger = com.example.ai.SmartInputTrigger.TYPED_TEXT,
+            previousText = "@nakit 500 ",
+            previousCursorPos = 11
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.TEXT, typingArrowHyphen)
+
+        // 9. Typing plain words or `@nakit ` on system keyboard NEVER interrupts typing
+        val midPhrase = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "gümüş ",
+            newCursorPos = 6,
+            currentMode = com.example.ai.SmartKeyboardMode.TEXT,
+            trigger = com.example.ai.SmartInputTrigger.TYPED_TEXT,
+            previousText = "gümüş",
+            previousCursorPos = 5
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.TEXT, midPhrase)
+
+        val typedTagSpace = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@nakit ",
+            newCursorPos = 7,
+            currentMode = com.example.ai.SmartKeyboardMode.TEXT,
+            trigger = com.example.ai.SmartInputTrigger.TYPED_TEXT,
+            previousText = "@nakit",
+            previousCursorPos = 6
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.TEXT, typedTagSpace)
+
+        // 10. Typing inside `//` note or `^` date sigil stays in TEXT even with math symbols
+        val noteMath = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@nakit 450 yemek // 3*",
+            newCursorPos = 22,
+            currentMode = com.example.ai.SmartKeyboardMode.TEXT,
+            trigger = com.example.ai.SmartInputTrigger.TYPED_TEXT
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.TEXT, noteMath)
+
+        // 11. Calendar picker suggestion exists on `^` and bare `^` is cleanly replaced by setDateSigil
+        val dateSuggestions = SmartAutocompleteEngine.suggestWithContext(
+            "@nakit 450 ^",
+            12,
+            listOf(Account(id = "a1", name = "Nakit", type = AccountType.ASSET))
+        )
+        assertEquals(SmartAutocompleteEngine.DATE_CALENDAR_PICKER_ID, dateSuggestions.suggestions.first().id)
+        assertEquals(
+            "@nakit 450 ^15.11",
+            com.example.ui.components.SmartSyntaxEditor.setDateSigil("@nakit 450 ^", "^15.11")
+        )
+    }
 }
+
 
