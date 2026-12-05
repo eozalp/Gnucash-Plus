@@ -82,7 +82,7 @@ class GnuCashVoiceWidgetProvider : AppWidgetProvider() {
             } else {
                 if (pendingMemos > 0) "$pendingMemos entries pending" else "0ms TR/EN Smart Entry"
             }
-            val micLabel = if (isTurkish) "Dokun & Konuş" else "Tap & Speak"
+            val micLabel = if (isTurkish) "Hızlı Giriş" else "Quick Entry"
             val entryLabel = if (pendingMemos > 0) {
                 "⚡ ($pendingMemos)"
             } else if (isTurkish) {

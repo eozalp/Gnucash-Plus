@@ -1,10 +1,5 @@
 package com.example.ui.screens
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -51,8 +46,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,7 +55,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -70,18 +62,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.ai.SmartLedgerParser
 import com.example.ai.SmartParseResult
-import com.example.ai.VoiceCaptureController
+import com.example.ai.SmartSuggestion
 import com.example.model.Account
 import com.example.model.PendingAiProposal
 import com.example.model.VoiceMemo
 import com.example.model.VoiceMemoStatus
 import com.example.ui.components.ConfirmProposalWidget
-import com.example.ui.components.PushToTalkDock
+import com.example.ui.components.SmartEntryDock
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ExpenseRed
@@ -101,6 +91,7 @@ fun VoiceAiScreen(
     onDismissAutoRecordedBanner: () -> Unit = {},
     onOpenParserSettings: () -> Unit = {},
     onPreviewParse: (String) -> SmartParseResult? = { null },
+    onSuggest: (String, Int) -> List<SmartSuggestion> = { _, _ -> emptyList() },
     voiceMemos: List<VoiceMemo>,
     pendingProposals: List<PendingAiProposal>,
     flatAccounts: List<Account>,
@@ -118,58 +109,14 @@ fun VoiceAiScreen(
     onDenySelected: () -> Unit,
     onAcceptAll: () -> Unit,
     onDenyAll: () -> Unit,
-    autoStartVoiceTrigger: Int = 0,
+    focusInputTrigger: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
-    val context = LocalContext.current
 
-    val voiceController = remember(context) {
-        VoiceCaptureController(context) { transcript ->
-            onAddVoiceMemo(transcript)
-        }
-    }
-    DisposableEffect(voiceController) {
-        onDispose { voiceController.destroy() }
-    }
-    val voiceState by voiceController.state.collectAsStateWithLifecycle()
-
-    var isHandsFreeSession by remember { mutableStateOf(false) }
     var draftToInsert by remember { mutableStateOf<String?>(null) }
     var syntaxGuideExpanded by remember {
-        mutableStateOf(pendingProposals.isEmpty() && voiceMemos.isEmpty())
-    }
-
-    val micPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            isHandsFreeSession = true
-            voiceController.startListening(strings.language.bcp47)
-        } else {
-            Toast.makeText(context, strings.micPermissionNeeded, Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    LaunchedEffect(autoStartVoiceTrigger) {
-        if (autoStartVoiceTrigger > 0) {
-            val hasPerm = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
-            if (hasPerm) {
-                isHandsFreeSession = true
-                voiceController.startListening(strings.language.bcp47)
-            } else {
-                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            }
-        }
-    }
-
-    LaunchedEffect(voiceState.isListening, voiceState.isFinalizing) {
-        if (!voiceState.isListening && !voiceState.isFinalizing) {
-            isHandsFreeSession = false
-        }
+        mutableStateOf(false)
     }
 
     val pendingMemosCount = remember(voiceMemos) {
@@ -478,32 +425,15 @@ fun VoiceAiScreen(
             }
         }
 
-        // Pinned Ergonomic Bottom Push-Speak-Release & Shorthand Cockpit
-        PushToTalkDock(
-            voiceState = voiceState,
-            isHandsFreeSession = isHandsFreeSession,
+        // Pinned Ergonomic Bottom Smart Composer (Operators + Autocomplete + Live Preview + Calculator Keyboard)
+        SmartEntryDock(
             accountMap = accountMap,
             externalDraftText = draftToInsert,
+            focusTrigger = focusInputTrigger,
             onExternalDraftConsumed = { draftToInsert = null },
             onPreviewParse = onPreviewParse,
-            onCheckPermissionAndStart = {
-                val hasPerm = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED
-                if (hasPerm) {
-                    isHandsFreeSession = false
-                    voiceController.startListening(strings.language.bcp47)
-                    true
-                } else {
-                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    false
-                }
-            },
-            onReleaseDone = { voiceController.finishOnRelease() },
-            onCancelListening = { voiceController.cancelListening() },
-            onClearSavedBanner = { voiceController.clearSavedBanner() },
-            onAddManualMemo = onAddVoiceMemo
+            onSuggest = onSuggest,
+            onSubmitEntry = onAddVoiceMemo
         )
     }
 }

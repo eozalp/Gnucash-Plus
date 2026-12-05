@@ -31,6 +31,7 @@ enum class ParseInputStyle {
 data class SmartParseResult(
     val proposals: List<PendingAiProposal>,
     val style: ParseInputStyle,
+    val mathEvaluations: List<InlineMathEvaluation> = emptyList(),
     val errorTr: String? = null,
     val errorEn: String? = null
 ) {
@@ -99,6 +100,11 @@ object SmartLedgerParser {
             descEn = "Nested account path (>) and note (//)"
         ),
         SmartSyntaxExample(
+            syntax = "@nakit 3*450+80 market",
+            descTr = "Satır içi hesap makinesi (*, /, +, -, %)",
+            descEn = "Inline calculator math (*, /, +, -, %)"
+        ),
+        SmartSyntaxExample(
             syntax = "+50000 maaş #banka",
             descTr = "Gelir girişi (+ ile veya 'maaş/satış')",
             descEn = "Income entry (+ prefix or salary/sale)"
@@ -130,6 +136,11 @@ object SmartLedgerParser {
             syntax = "bank -> travel>flights 420 eur // Berlin",
             descTr = "Alt hesap yolu (>) ve not (//)",
             descEn = "Nested account path (>) and note (//)"
+        ),
+        SmartSyntaxExample(
+            syntax = "@cash 3*45+12 groceries",
+            descTr = "Satır içi hesap makinesi (*, /, +, -, %)",
+            descEn = "Inline calculator math (*, /, +, -, %)"
         ),
         SmartSyntaxExample(
             syntax = "+3500 salary #checking",
@@ -244,8 +255,10 @@ object SmartLedgerParser {
             )
         }
 
-        // Extract global trailing memo note `// ...` if present
+        // Extract global trailing memo note `// ...` if present, then resolve any inline math expressions
         val (bodyWithoutGlobalNote, globalNote) = extractSlashNote(raw)
+        val mathPreprocessed = InlineMathEvaluator.preprocessInlineMath(bodyWithoutGlobalNote)
+        val effectiveBody = mathPreprocessed.resolvedText
 
         // Pre-index the Chart of Accounts once (up to 12 levels deep!)
         val accountById = accounts.associateBy { it.id }
@@ -269,13 +282,14 @@ object SmartLedgerParser {
         val indexById = index.associateBy { it.account.id }
 
         // Split input into 1 or N normalized transaction clauses
-        val clauses = splitIntoClauses(bodyWithoutGlobalNote, defaultCurrency, globalNote)
+        val clauses = splitIntoClauses(effectiveBody, defaultCurrency, globalNote)
         if (clauses.isEmpty()) {
             return SmartParseResult(
                 proposals = emptyList(),
                 style = if (looksLikeShorthand(raw)) ParseInputStyle.SHORTHAND_SYNTAX else ParseInputStyle.NATURAL_SPEECH,
-                errorTr = "Geçerli bir tutar algılanamadı. Örnek: 'nakit -> yemek 450' veya '500 lira market'",
-                errorEn = "No valid amount detected. Example: 'cash -> groceries 85' or '50 coffee by card'"
+                mathEvaluations = mathPreprocessed.evaluations,
+                errorTr = "Geçerli bir tutar algılanamadı. Örnek: 'nakit -> yemek 450' veya '@nakit 3*150 market'",
+                errorEn = "No valid amount detected. Example: 'cash -> groceries 85' or '@cash 3*15 coffee'"
             )
         }
 
@@ -300,7 +314,8 @@ object SmartLedgerParser {
 
         return SmartParseResult(
             proposals = proposals,
-            style = if (anyShorthand) ParseInputStyle.SHORTHAND_SYNTAX else ParseInputStyle.NATURAL_SPEECH
+            style = if (anyShorthand) ParseInputStyle.SHORTHAND_SYNTAX else ParseInputStyle.NATURAL_SPEECH,
+            mathEvaluations = mathPreprocessed.evaluations
         )
     }
 

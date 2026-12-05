@@ -31,13 +31,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AccountTree
-import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Settings
@@ -93,7 +93,7 @@ import com.example.widget.GnuCashVoiceWidgetProvider
 class MainActivity : ComponentActivity() {
 
     private val viewModel: GnuCashViewModel by viewModels()
-    private val autoStartVoiceTrigger = mutableIntStateOf(0)
+    private val focusInputTrigger = mutableIntStateOf(0)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -105,7 +105,7 @@ class MainActivity : ComponentActivity() {
         when (intent?.getStringExtra(GnuCashVoiceWidgetProvider.EXTRA_WIDGET_ACTION)) {
             GnuCashVoiceWidgetProvider.ACTION_VOICE_CAPTURE -> {
                 viewModel.navigateTo(AppScreen.VOICE_AI)
-                autoStartVoiceTrigger.intValue += 1
+                focusInputTrigger.intValue += 1
                 intent.removeExtra(GnuCashVoiceWidgetProvider.EXTRA_WIDGET_ACTION)
             }
             GnuCashVoiceWidgetProvider.ACTION_WAKE_AI -> {
@@ -334,6 +334,7 @@ class MainActivity : ComponentActivity() {
                                                 onDismissAutoRecordedBanner = { viewModel.dismissAutoRecordedBanner() },
                                                 onOpenParserSettings = { viewModel.navigateTo(AppScreen.AI_DIAGNOSTICS) },
                                                 onPreviewParse = { input -> viewModel.previewSmartInput(input) },
+                                                onSuggest = { text, cursor -> viewModel.suggestSmartInput(text, cursor) },
                                                 voiceMemos = voiceMemos,
                                                 pendingProposals = pendingProposals,
                                                 flatAccounts = flatAccounts,
@@ -351,7 +352,7 @@ class MainActivity : ComponentActivity() {
                                                 onDenySelected = { viewModel.denySelectedProposals() },
                                                 onAcceptAll = { viewModel.acceptAllProposals() },
                                                 onDenyAll = { viewModel.denyAllProposals() },
-                                                autoStartVoiceTrigger = autoStartVoiceTrigger.intValue
+                                                focusInputTrigger = focusInputTrigger.intValue
                                             )
                                         }
 
@@ -537,7 +538,7 @@ fun GnuCashBottomBar(
 ) {
     val strings = LocalAppStrings.current
     val items = listOf(
-        NavItem(AppScreen.VOICE_AI, strings.navVoiceAi, Icons.Filled.Mic, Icons.Outlined.Mic, "nav_voice_ai", pendingProposalCount),
+        NavItem(AppScreen.VOICE_AI, strings.navVoiceAi, Icons.Filled.Bolt, Icons.Outlined.Bolt, "nav_voice_ai", pendingProposalCount),
         NavItem(AppScreen.ACCOUNTS, strings.navAccounts, Icons.Filled.AccountTree, Icons.Outlined.AccountTree, "nav_accounts"),
         NavItem(AppScreen.LEDGER, strings.navLedger, Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong, "nav_transactions"),
         NavItem(AppScreen.REPORTS, strings.navReports, Icons.Filled.PieChart, Icons.Outlined.PieChart, "nav_reports"),

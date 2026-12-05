@@ -7,8 +7,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import android.provider.OpenableColumns
 import com.example.ai.AppDebugLog
+import com.example.ai.SmartAutocompleteEngine
 import com.example.ai.SmartLedgerParser
 import com.example.ai.SmartParseResult
+import com.example.ai.SmartSuggestion
 import com.example.data.fx.ExchangeRateService
 import com.example.data.importexport.GnuCashImportSummary
 import com.example.data.importexport.GnuCashImporter
@@ -842,7 +844,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
      */
     fun previewSmartInput(text: String): SmartParseResult? {
         val trimmed = text.trim()
-        if (trimmed.length < 3) return null
+        if (trimmed.length < 2) return null
         val accounts = flatAccounts.value
         if (accounts.isEmpty()) return null
         return runCatching {
@@ -859,6 +861,26 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 accountFlowRoles = cachedGrounding.accountFlowRoles
             )
         }.getOrNull()
+    }
+
+    /**
+     * Synchronous <1ms cursor-aware autosuggestions for `@source`, `#target`, `>` nested paths,
+     * `->` flow targets, and learned merchant shortcuts.
+     */
+    fun suggestSmartInput(text: String, cursorPos: Int): List<SmartSuggestion> {
+        val accounts = flatAccounts.value
+        if (accounts.isEmpty()) return emptyList()
+        return runCatching {
+            SmartAutocompleteEngine.suggest(
+                text = text,
+                cursorPos = cursorPos,
+                accounts = accounts,
+                merchantRules = merchantRulesState.value,
+                usageCounts = cachedUsageCounts,
+                accountFlowRoles = cachedGrounding.accountFlowRoles,
+                language = _language.value
+            )
+        }.getOrDefault(emptyList())
     }
 
     /**

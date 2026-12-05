@@ -1,7 +1,10 @@
 package com.example
 
+import com.example.ai.InlineMathEvaluator
 import com.example.ai.ParseInputStyle
+import com.example.ai.SmartAutocompleteEngine
 import com.example.ai.SmartLedgerParser
+import com.example.ai.SuggestionKind
 import com.example.data.local.MerchantRuleEntity
 import com.example.data.repository.HistoricalLedgerExample
 import com.example.model.Account
@@ -840,5 +843,91 @@ class ExampleUnitTest {
         assertTrue(com.example.ui.util.AccountSearchUtils.matchesAccount(food, "giderler yemegi", parentMap[food.id].orEmpty(), "Giderler"))
         assertTrue(com.example.ui.util.AccountSearchUtils.matchesAccount(walletUsd, "cuzdan usd", "", "Varlıklar"))
         assertFalse(com.example.ui.util.AccountSearchUtils.matchesAccount(walletUsd, "cuzdan eur", "", "Varlıklar"))
+    }
+
+    @Test
+    fun inlineMathEvaluator_evaluatesComplexExpressionsAndIntegratesWithSmartParser() {
+        assertEquals(1430.0, InlineMathEvaluator.evaluateExpression("3*450+80")!!, 0.001)
+        assertEquals(2100.0, InlineMathEvaluator.evaluateExpression("(5000-800)/2")!!, 0.001)
+        assertEquals(900.0, InlineMathEvaluator.evaluateExpression("1000-10%")!!, 0.001)
+        assertEquals(531.0, InlineMathEvaluator.evaluateExpression("450+18%")!!, 0.001)
+        assertEquals(3000.0, InlineMathEvaluator.evaluateExpression("1.500*2")!!, 0.001)
+        assertEquals(50.0, InlineMathEvaluator.evaluateExpression("12,5*4")!!, 0.001)
+
+        // Protects dates and comments while evaluating real math
+        val pre = InlineMathEvaluator.preprocessInlineMath("nakit -> yemek 3*150+40 // 12/04/2026 2+2")
+        assertEquals("nakit -> yemek 490 // 12/04/2026 2+2", pre.resolvedText)
+        assertEquals(1, pre.evaluations.size)
+        assertEquals("490", pre.evaluations.first().formattedResult)
+
+        // End-to-end multi-item inline math inside SmartLedgerParser
+        val accounts = listOf(
+            Account(id = "a_cash", name = "Nakit", type = AccountType.ASSET, currency = "TRY"),
+            Account(id = "a_ring", name = "Gümüş Yüzük", type = AccountType.ASSET, currency = "TRY"),
+            Account(id = "a_neck", name = "Gümüş Kolye", type = AccountType.ASSET, currency = "TRY")
+        )
+        val res = SmartLedgerParser.parse(
+            memoId = "m_math",
+            text = "@nakit 2*1250 yüzük + (1000-20%)*2 kolye",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(res.isSuccess)
+        assertEquals(2, res.proposals.size)
+        assertEquals(2, res.mathEvaluations.size)
+        assertEquals(250_000L, res.proposals[0].amountCents) // 2500.00
+        assertEquals(160_000L, res.proposals[1].amountCents) // 1600.00
+        assertEquals("a_cash", res.proposals[0].fromAccountId)
+        assertEquals("a_ring", res.proposals[0].toAccountId)
+        assertEquals("a_neck", res.proposals[1].toAccountId)
+
+        // Active math at cursor detection for calculator '=' key
+        val text = "@nakit 3*450+80"
+        val active = InlineMathEvaluator.findActiveMathAtCursor(text, text.length)
+        assertTrue(active != null)
+        assertEquals("1430", active!!.formattedResult)
+    }
+
+    @Test
+    fun smartAutocompleteEngine_suggestsSourcesTargetsNestedDrilldownAndMerchants() {
+        val pMal = Account(id = "p_mal", name = "110 Mal", type = AccountType.ASSET, isPlaceholder = true)
+        val ring = Account(id = "a_ring", name = "Gümüş Yüzük", type = AccountType.ASSET, parentId = "p_mal")
+        val bij = Account(id = "a_bij", name = "Bijuteri", type = AccountType.ASSET, parentId = "p_mal")
+        val cash = Account(id = "a_cash", name = "Nakit", type = AccountType.ASSET)
+        val bank = Account(id = "a_bank", name = "Garanti Banka", type = AccountType.ASSET)
+        val coffee = Account(id = "a_coffee", name = "Kafe ve Kahve", type = AccountType.EXPENSE)
+        val accounts = listOf(pMal, ring, bij, cash, bank, coffee)
+        val rules = listOf(
+            MerchantRuleEntity(
+                normalizedKeyword = "starbucks",
+                displayTitle = "Starbucks",
+                fromAccountId = "a_bank",
+                toAccountId = "a_coffee",
+                currencyCode = "TRY",
+                hitCount = 6,
+                updatedAt = 1000L
+            )
+        )
+
+        // 1. Empty input suggests quick-start funding sources
+        val starters = SmartAutocompleteEngine.suggest("", 0, accounts, rules)
+        assertTrue(starters.any { it.label == "@Nakit" })
+        assertTrue(starters.any { it.label == "@Garanti Banka" && it.insertText == "@\"Garanti Banka\" " })
+
+        // 2. `@gar` filters to Garanti Banka with exact quoted insertion
+        val atSugs = SmartAutocompleteEngine.suggest("@gar", 4, accounts, rules)
+        assertTrue(atSugs.isNotEmpty())
+        assertEquals("@\"Garanti Banka\" ", atSugs.first().insertText)
+
+        // 3. Nested folder drill-down `110 mal>` lists its child accounts
+        val nestedText = "nakit -> 110 mal>"
+        val nestedSugs = SmartAutocompleteEngine.suggest(nestedText, nestedText.length, accounts, rules)
+        assertTrue("Expected child accounts under 110 Mal", nestedSugs.any { it.label == "Gümüş Yüzük" })
+        assertTrue("Expected child accounts under 110 Mal", nestedSugs.any { it.label == "Bijuteri" })
+
+        // 4. Learned merchant rule autocomplete on `sta`
+        val merchSugs = SmartAutocompleteEngine.suggest("@nakit 180 sta", 14, accounts, rules)
+        assertTrue(merchSugs.any { it.kind == SuggestionKind.MERCHANT_RULE && it.label.contains("Starbucks") })
     }
 }
