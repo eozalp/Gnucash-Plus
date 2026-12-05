@@ -281,6 +281,17 @@ interface AppStrings {
     val periodLast3Months: String
     val periodLast6Months: String
     val periodLast12Months: String
+    val periodCustom: String
+    val customRangeDialogTitle: String
+    val customRangeStartPlaceholder: String
+    val customRangeEndPlaceholder: String
+    val customRangeApplyButton: String
+    val customRangeEditHint: String
+    val daysSuffix: String
+    val presetLast7Days: String
+    val presetLast14Days: String
+    val presetLast30Days: String
+    val presetLastYear: String
     val reportTabOverview: String
     val reportTabCategories: String
     val reportTabAccounts: String
@@ -639,6 +650,17 @@ object TurkishStrings : AppStrings {
     override val periodLast3Months = "3 Ay"
     override val periodLast6Months = "6 Ay"
     override val periodLast12Months = "1 Yıl"
+    override val periodCustom = "Özel Aralık"
+    override val customRangeDialogTitle = "Özel Tarih Aralığı"
+    override val customRangeStartPlaceholder = "Başlangıç"
+    override val customRangeEndPlaceholder = "Bitiş"
+    override val customRangeApplyButton = "Uygula"
+    override val customRangeEditHint = "Değiştir"
+    override val daysSuffix = "gün"
+    override val presetLast7Days = "Son 7 Gün"
+    override val presetLast14Days = "Son 14 Gün"
+    override val presetLast30Days = "Son 30 Gün"
+    override val presetLastYear = "Geçen Yıl"
     override val reportTabOverview = "Genel"
     override val reportTabCategories = "Kategori"
     override val reportTabAccounts = "Hesaplar"
@@ -965,6 +987,17 @@ object EnglishStrings : AppStrings {
     override val periodLast3Months = "3M"
     override val periodLast6Months = "6M"
     override val periodLast12Months = "1Y"
+    override val periodCustom = "Custom Range"
+    override val customRangeDialogTitle = "Custom Date Range"
+    override val customRangeStartPlaceholder = "Start"
+    override val customRangeEndPlaceholder = "End"
+    override val customRangeApplyButton = "Apply"
+    override val customRangeEditHint = "Edit"
+    override val daysSuffix = "days"
+    override val presetLast7Days = "Last 7 Days"
+    override val presetLast14Days = "Last 14 Days"
+    override val presetLast30Days = "Last 30 Days"
+    override val presetLastYear = "Last Year"
     override val reportTabOverview = "Overview"
     override val reportTabCategories = "Categories"
     override val reportTabAccounts = "Accounts"

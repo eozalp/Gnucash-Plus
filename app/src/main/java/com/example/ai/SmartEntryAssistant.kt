@@ -198,10 +198,12 @@ object InlineMathEvaluator {
         val suffix = if (noteIdx >= 0) input.substring(noteIdx) else ""
 
         val dateRanges = DATE_REGEX.findAll(body).map { it.range }.toList()
+        val quotedRanges = findQuotedRanges(body)
         val found = mutableListOf<InlineMathEvaluation>()
 
         for (match in MATH_SPAN_REGEX.findAll(body)) {
             val range = match.range
+            if (quotedRanges.any { qr -> range.first <= qr.last && range.last >= qr.first }) continue
             if (dateRanges.any { dr -> range.first >= dr.first && range.last <= dr.last }) continue
 
             var start = range.first
@@ -260,6 +262,8 @@ object InlineMathEvaluator {
         val safeCursor = cursorPos.coerceIn(0, text.length)
         val before = text.substring(0, safeCursor)
         if (before.contains("//")) return null
+        // Never evaluate math while typing inside a quoted account name (`@"# 121-2 Nakit"`)
+        if (before.count { it == '"' } % 2 == 1) return null
         val match = ACTIVE_MATH_AT_CURSOR_REGEX.find(before) ?: return null
         var start = match.range.first
         var end = match.range.last
@@ -300,6 +304,23 @@ object InlineMathEvaluator {
         } else {
             String.format(Locale.US, "%.2f", rounded).trimEnd('0').trimEnd('.')
         }
+    }
+
+    private fun findQuotedRanges(text: String): List<IntRange> {
+        val ranges = mutableListOf<IntRange>()
+        var openIdx = -1
+        for (i in text.indices) {
+            if (text[i] == '"') {
+                if (openIdx < 0) {
+                    openIdx = i
+                } else {
+                    ranges.add(openIdx..i)
+                    openIdx = -1
+                }
+            }
+        }
+        if (openIdx >= 0) ranges.add(openIdx until text.length)
+        return ranges
     }
 
     private fun containsMathOperator(expr: String): Boolean =
@@ -1322,12 +1343,18 @@ object SmartAutocompleteEngine {
 
     fun formatTagInsertion(prefix: String, value: String): String {
         val clean = value.trim()
-        return if (clean.contains(' ')) "$prefix\"$clean\"" else "$prefix$clean"
+        val needsQuotes = clean.any {
+            it.isWhitespace() || it == '#' || it == '@' || it == '+' || it == ',' || it == ';' || it.isDigit()
+        }
+        return if (needsQuotes) "$prefix\"$clean\"" else "$prefix$clean"
     }
 
     private fun formatOpenPathTag(prefix: String, folderName: String): String {
         val clean = folderName.trim()
-        return if (clean.contains(' ')) "$prefix\"$clean>" else "$prefix$clean>"
+        val needsQuotes = clean.any {
+            it.isWhitespace() || it == '#' || it == '@' || it == '+' || it == ',' || it == ';'
+        }
+        return if (needsQuotes) "$prefix\"$clean>" else "$prefix$clean>"
     }
 
     private fun formatPathPrefix(folderName: String): String {

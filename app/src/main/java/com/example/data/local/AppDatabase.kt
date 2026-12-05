@@ -20,7 +20,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MerchantRuleEntity::class,
         HistoricalRateEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -69,6 +69,19 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `accounts` ADD COLUMN `gnuCashType` TEXT")
+                db.execSQL("ALTER TABLE `accounts` ADD COLUMN `accountCode` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `accounts` ADD COLUMN `commoditySpace` TEXT NOT NULL DEFAULT 'CURRENCY'")
+                db.execSQL("ALTER TABLE `accounts` ADD COLUMN `commodityScu` INTEGER NOT NULL DEFAULT 100")
+                db.execSQL("ALTER TABLE `transactions` ADD COLUMN `dateEntered` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `splits` ADD COLUMN `valueCents` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE `splits` SET `valueCents` = `amountCents`")
+                db.execSQL("ALTER TABLE `splits` ADD COLUMN `action` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -76,7 +89,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "gnucash_pocket.db"
                 )
-                    .addMigrations(MIGRATION_2_3)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }

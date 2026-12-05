@@ -57,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.Account
@@ -129,11 +130,12 @@ fun TransactionsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("transactions_search_input"),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = Color.Transparent
                     ),
                     singleLine = true
                 )
@@ -219,8 +221,13 @@ fun TransactionsScreen(
                             .fillMaxWidth()
                             .testTag("transaction_card_${txn.id}"),
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isExpanded) {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            }
+                        )
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Row(
@@ -233,7 +240,7 @@ fun TransactionsScreen(
                                     modifier = Modifier
                                         .size(42.dp)
                                         .clip(RoundedCornerShape(13.dp))
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.13f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
@@ -251,18 +258,22 @@ fun TransactionsScreen(
                                         Text(
                                             text = txn.title,
                                             style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
                                         if (txn.transactionNumber.isNotBlank()) {
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Surface(
-                                                shape = RoundedCornerShape(4.dp),
-                                                color = MaterialTheme.colorScheme.surfaceVariant
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHighest
                                             ) {
                                                 Text(
                                                     text = "#${txn.transactionNumber}",
                                                     fontSize = 10.sp,
-                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                                                 )
                                             }
                                         }
@@ -270,22 +281,33 @@ fun TransactionsScreen(
 
                                     val debits = txn.splits.filter { it.type == SplitType.DEBIT }
                                     val credits = txn.splits.filter { it.type == SplitType.CREDIT }
-                                    val fromName = credits.firstOrNull()?.let { accountMap[it.accountId]?.name } ?: "Source"
-                                    val toName = debits.firstOrNull()?.let { accountMap[it.accountId]?.name } ?: "Destination"
+                                    val preferredCredit = credits.firstOrNull {
+                                        val a = accountMap[it.accountId]
+                                        a?.gnuCashType != "TRADING" && (it.valueCents > 0L || it.amountCents > 0L)
+                                    } ?: credits.firstOrNull()
+                                    val preferredDebit = debits.firstOrNull {
+                                        val a = accountMap[it.accountId]
+                                        a?.gnuCashType != "TRADING" && (it.valueCents > 0L || it.amountCents > 0L)
+                                    } ?: debits.firstOrNull()
+                                    val fromName = preferredCredit?.let { accountMap[it.accountId]?.name } ?: "Source"
+                                    val toName = preferredDebit?.let { accountMap[it.accountId]?.name } ?: "Destination"
 
                                     Text(
                                         text = "$fromName ➔ $toName",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
 
                                     Text(
                                         text = CurrencyUtils.formatDateTime(txn.timestamp, strings.language.locale),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
                                     )
                                 }
+
+                                Spacer(modifier = Modifier.width(10.dp))
 
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(
@@ -293,18 +315,20 @@ fun TransactionsScreen(
                                         fontFamily = SpaceGroteskFontFamily,
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
 
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         if (txn.isBalanced) {
                                             Icon(Icons.Default.CheckCircle, contentDescription = strings.balancedLabel, tint = IncomeGreen, modifier = Modifier.size(14.dp))
-                                            Spacer(modifier = Modifier.width(2.dp))
-                                            Text(strings.balancedLabel, fontSize = 11.sp, color = IncomeGreen)
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text(strings.balancedLabel, fontSize = 11.sp, color = IncomeGreen, maxLines = 1)
                                         } else {
                                             Icon(Icons.Default.Warning, contentDescription = strings.unbalancedLabel, tint = ExpenseRed, modifier = Modifier.size(14.dp))
-                                            Spacer(modifier = Modifier.width(2.dp))
-                                            Text(strings.unbalancedLabel, fontSize = 11.sp, color = ExpenseRed)
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text(strings.unbalancedLabel, fontSize = 11.sp, color = ExpenseRed, maxLines = 1)
                                         }
 
                                         IconButton(
@@ -314,6 +338,7 @@ fun TransactionsScreen(
                                             Icon(
                                                 imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                                 contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -323,87 +348,124 @@ fun TransactionsScreen(
 
                             AnimatedVisibility(visible = isExpanded) {
                                 Column(modifier = Modifier.padding(top = 12.dp)) {
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    Spacer(modifier = Modifier.height(10.dp))
 
                                     Text(
                                         text = "${strings.doubleEntrySplitsHeader} (${txn.splits.size})",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.6.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
 
-                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Spacer(modifier = Modifier.height(8.dp))
 
-                                    txn.splits.forEach { split ->
-                                        val acc = accountMap[split.accountId]
-                                        Row(
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(vertical = 4.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(22.dp)
-                                                        .clip(CircleShape)
-                                                        .background(
-                                                            when (split.reconciledState) {
-                                                                "y" -> ForestGreenPrimary
-                                                                "c" -> Color(0xFF0288D1)
-                                                                else -> MaterialTheme.colorScheme.surfaceVariant
-                                                            }
-                                                        )
-                                                        .clickable { onToggleReconciliation(split) },
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        text = split.reconciledState.uppercase(),
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (split.reconciledState == "n") MaterialTheme.colorScheme.onSurfaceVariant else Color.White
+                                            txn.splits.forEachIndexed { idx, split ->
+                                                if (idx > 0) {
+                                                    HorizontalDivider(
+                                                        thickness = 0.5.dp,
+                                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
                                                     )
                                                 }
+                                                val acc = accountMap[split.accountId]
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(vertical = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.weight(1f),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(24.dp)
+                                                                .clip(CircleShape)
+                                                                .background(
+                                                                    when (split.reconciledState) {
+                                                                        "y" -> MaterialTheme.colorScheme.primary
+                                                                        "c" -> MaterialTheme.colorScheme.tertiary
+                                                                        else -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                                                    }
+                                                                )
+                                                                .clickable { onToggleReconciliation(split) },
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Text(
+                                                                text = split.reconciledState.uppercase(),
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = when (split.reconciledState) {
+                                                                    "y" -> MaterialTheme.colorScheme.onPrimary
+                                                                    "c" -> MaterialTheme.colorScheme.onTertiary
+                                                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                                }
+                                                            )
+                                                        }
 
-                                                Spacer(modifier = Modifier.width(8.dp))
+                                                        Spacer(modifier = Modifier.width(10.dp))
 
-                                                Column {
-                                                    Text(
-                                                        text = acc?.let { "${it.name} (${split.currencyCode})" } ?: split.accountId,
-                                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
-                                                    )
-                                                    if (split.memo.isNotBlank()) {
-                                                        Text(
-                                                            text = split.memo,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = acc?.let { "${it.name} (${split.currencyCode})" } ?: split.accountId,
+                                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                                color = MaterialTheme.colorScheme.onSurface,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            if (split.memo.isNotBlank()) {
+                                                                Text(
+                                                                    text = split.memo,
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 2,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+                                                        }
                                                     }
+
+                                                    Spacer(modifier = Modifier.width(10.dp))
+
+                                                    Text(
+                                                        text = "${if (split.type == SplitType.DEBIT) "→ " else "← "}${CurrencyUtils.formatCents(split.amountCents, split.currencyCode, strings.language.locale)}",
+                                                        fontFamily = JetBrainsMonoFontFamily,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (split.type == SplitType.DEBIT) IncomeGreen else ExpenseRed,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
                                                 }
                                             }
-
-                                            Text(
-                                                text = "${if (split.type == SplitType.DEBIT) "→ " else "← "}${CurrencyUtils.formatCents(split.amountCents, split.currencyCode, strings.language.locale)}",
-                                                fontFamily = JetBrainsMonoFontFamily,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (split.type == SplitType.DEBIT) IncomeGreen else ExpenseRed
-                                            )
                                         }
                                     }
 
                                     if (txn.note.isNotBlank()) {
-                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Spacer(modifier = Modifier.height(8.dp))
                                         Text(
                                             text = "${strings.memoNoteLabel}: ${txn.note}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
 
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Spacer(modifier = Modifier.height(6.dp))
 
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -458,8 +520,8 @@ fun TransactionsScreen(
 
         FloatingActionButton(
             onClick = { showAddDialog = true },
-            containerColor = ForestGreenPrimary,
-            contentColor = Color.White,
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)

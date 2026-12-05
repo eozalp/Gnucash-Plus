@@ -614,14 +614,16 @@ object SmartLedgerParser {
             }
         }
 
-        val regex = if (isForward) FORWARD_ARROW_REGEX else REVERSE_ARROW_REGEX
-        val match = regex.find(workingLine) ?: return null
+        val forwardMatch = findArrowOutsideQuotes(workingLine, FORWARD_ARROW_REGEX)
+        val reverseMatch = if (forwardMatch == null) findArrowOutsideQuotes(workingLine, REVERSE_ARROW_REGEX) else null
+        val isForwardActual = forwardMatch != null
+        val match = forwardMatch ?: reverseMatch ?: return null
         val left = workingLine.substring(0, match.range.first).trim()
         val right = workingLine.substring(match.range.last + 1).trim()
         if (left.isBlank() || right.isBlank()) return null
 
-        val fromSideRaw = if (isForward) left else right
-        val toSideRaw = if (isForward) right else left
+        val fromSideRaw = if (isForwardActual) left else right
+        val toSideRaw = if (isForwardActual) right else left
 
         val globalCur = detectCurrency(line, defaultCurrency)
         val fromTokens = findMonetaryTokens(fromSideRaw)
@@ -723,10 +725,16 @@ object SmartLedgerParser {
             }
         }
 
-        // CASE 3: 1 ➔ 1 (single flow, e.g. `@nakit -> #yemek 450` or `5000 banka -> nakit`)
+        // CASE 3: 1 ➔ 1 (single flow, e.g. `@nakit -> #yemek 450`, `5000 banka -> nakit`, or `@"# 121 Nakit##" 850 -> Yemek 89 +`)
         val allTokens = findMonetaryTokens(workingLine)
+        val chosenToken = when {
+            toTokens.size == 1 && fromTokens.size == 1 -> toTokens.first()
+            toTokens.isNotEmpty() && fromTokens.isEmpty() -> toTokens.first()
+            fromTokens.isNotEmpty() && toTokens.isEmpty() -> fromTokens.first()
+            else -> allTokens.firstOrNull()
+        }
         val amountCents = leadingTotalCents
-            ?: allTokens.firstOrNull()?.let { (it.value * 100.0).roundToLong() }
+            ?: chosenToken?.let { (it.value * 100.0).roundToLong() }
             ?: parseSpokenAmountCents(normalizeText(workingLine))
             ?: return null
         if (amountCents <= 0L) return null
@@ -751,13 +759,14 @@ object SmartLedgerParser {
         Regex("""(?:^|\s)\?(?:\s|$)""").containsMatchIn(text)
 
     private fun cleanAccountSigilHint(raw: String): String {
-        var s = raw.trim(':', '-', ' ', '?')
+        var s = raw.trim(':', '-', ' ', '?', '+', ',')
         // Unwrap `@"..."` or `#"..."` or `@word` / `#word`
         val tagMatch = Regex("""^[@#](?:"([^"]+)"|(.+))$""").matchEntire(s)
         if (tagMatch != null) {
             s = (tagMatch.groupValues[1].ifBlank { tagMatch.groupValues[2] }).trim()
+            return s.trim('"', '\'')
         }
-        return s.trim('"', '\'', ':', '-', ' ')
+        return s.trim('"', '\'', ':', '-', ' ', '+', ',')
     }
 
     /**
@@ -918,8 +927,13 @@ object SmartLedgerParser {
         titleOverride: String? = null
     ): ParsedClause {
         val trimmed = rawClause.trim()
-        val atMatch = AT_TAG_REGEX.find(trimmed)
-        val hashMatch = HASH_TAG_REGEX.find(trimmed)
+        val quotedRanges = findQuotedRanges(trimmed)
+        val atMatch = AT_TAG_REGEX.findAll(trimmed).firstOrNull { m ->
+            quotedRanges.none { qr -> m.range.first > qr.first && m.range.first < qr.last }
+        }
+        val hashMatch = HASH_TAG_REGEX.findAll(trimmed).firstOrNull { m ->
+            quotedRanges.none { qr -> m.range.first > qr.first && m.range.first < qr.last }
+        }
         val explicitFrom = atMatch?.let { matchTagValue(it) } ?: inheritedSourceHint
         val explicitTo = hashMatch?.let { matchTagValue(it) }
         val isShorthand = atMatch != null || hashMatch != null || trimmed.startsWith("+") || trimmed.startsWith("-")
@@ -930,10 +944,16 @@ object SmartLedgerParser {
             else -> null
         }
 
-        // For income with `#banka` (destination asset), `#tag` is the destination (TO), while `@tag` is the source!
-        val cleanText = trimmed
-            .replace(AT_TAG_REGEX, " ")
-            .replace(HASH_TAG_REGEX, " ")
+        // Remove only top-level `@tag` and `#tag` matches (never `#` inside `@"..."`!)
+        val rangesToRemove = listOfNotNull(atMatch?.range, hashMatch?.range)
+            .sortedByDescending { it.first }
+        val strippedSb = StringBuilder(trimmed)
+        for (r in rangesToRemove) {
+            if (r.first >= 0 && r.last < strippedSb.length) {
+                strippedSb.replace(r.first, r.last + 1, " ")
+            }
+        }
+        val cleanText = strippedSb.toString()
             .replace(Regex("""^[+\-]\s*"""), "")
             .replace(Regex("""\s+"""), " ")
             .trim()
@@ -1786,10 +1806,38 @@ object SmartLedgerParser {
     // 5. Monetary, Currency, Title & Fuzzy Helpers
     // -------------------------------------------------------------------------
 
+    private fun findQuotedRanges(text: String): List<IntRange> {
+        val ranges = mutableListOf<IntRange>()
+        var openIdx = -1
+        for (i in text.indices) {
+            if (text[i] == '"') {
+                if (openIdx < 0) {
+                    openIdx = i
+                } else {
+                    ranges.add(openIdx..i)
+                    openIdx = -1
+                }
+            }
+        }
+        if (openIdx >= 0) {
+            ranges.add(openIdx until text.length)
+        }
+        return ranges
+    }
+
+    private fun findArrowOutsideQuotes(text: String, regex: Regex): MatchResult? {
+        val quoted = findQuotedRanges(text)
+        return regex.findAll(text).firstOrNull { m ->
+            quoted.none { qr -> m.range.first <= qr.last && m.range.last >= qr.first }
+        }
+    }
+
     private fun findMonetaryTokens(text: String): List<MonetaryToken> {
         val dateRanges = DATE_TOKEN_REGEX.findAll(text).map { it.range }.toList()
+        val quotedRanges = findQuotedRanges(text)
         val matches = mutableListOf<MonetaryToken>()
         for (m in MONEY_NUMBER_REGEX.findAll(text)) {
+            if (quotedRanges.any { qr -> m.range.first >= qr.first && m.range.last <= qr.last }) continue
             if (dateRanges.any { dr -> m.range.first >= dr.first && m.range.last <= dr.last }) continue
             val startIdx = m.range.first
             if (startIdx > 0 && text[startIdx - 1].isLetter()) continue // Skip e.g. "A101", "5W30"
@@ -1887,27 +1935,59 @@ object SmartLedgerParser {
         return SupportedCurrencies.normalizeCode(defaultCurrency)
     }
 
+    private fun transformOutsideQuotes(text: String, transform: (String) -> String): String {
+        val quoted = findQuotedRanges(text)
+        if (quoted.isEmpty()) return transform(text)
+        val sb = StringBuilder(text.length)
+        var cursor = 0
+        for (qr in quoted) {
+            if (qr.first > cursor) {
+                sb.append(transform(text.substring(cursor, qr.first)))
+            }
+            sb.append(text.substring(qr.first, qr.last + 1))
+            cursor = qr.last + 1
+        }
+        if (cursor < text.length) {
+            sb.append(transform(text.substring(cursor)))
+        }
+        return sb.toString()
+    }
+
     private fun stripAmountsAndCurrency(text: String): String {
-        return text
-            .replace(MONEY_NUMBER_REGEX, " ")
-            .replace(Regex("""[₺$€£]"""), " ")
-            .replace(Regex("""(?<![\p{L}\p{N}])(?:tl|try|lira\w*|usd|dolar\w*|eur|euro\w*|gbp|sterlin\w*|xau|chf|jpy)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
+        val cleaned = transformOutsideQuotes(text) { seg ->
+            seg
+                .replace(MONEY_NUMBER_REGEX, " ")
+                .replace(Regex("""[₺$€£]"""), " ")
+                .replace(Regex("""(?<![\p{L}\p{N}])(?:tl|try|lira\w*|usd|dolar\w*|eur|euro\w*|gbp|sterlin\w*|xau|chf|jpy)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE), " ")
+        }
+        return cleaned.replace(Regex("""\s+"""), " ").trim()
     }
 
     private fun stripSingleMonetaryTokenAndCurrency(text: String, rawToken: String): String {
-        val idx = text.lastIndexOf(rawToken)
-        val withoutTok = if (idx >= 0) {
-            text.substring(0, idx) + " " + text.substring(idx + rawToken.length)
+        val quoted = findQuotedRanges(text)
+        var matchIdx = -1
+        var searchFrom = text.length
+        while (searchFrom >= 0) {
+            val idx = text.lastIndexOf(rawToken, searchFrom)
+            if (idx < 0) break
+            val range = idx until (idx + rawToken.length)
+            if (quoted.none { qr -> range.first >= qr.first && range.last <= qr.last }) {
+                matchIdx = idx
+                break
+            }
+            searchFrom = idx - 1
+        }
+        val withoutTok = if (matchIdx >= 0) {
+            text.substring(0, matchIdx) + " " + text.substring(matchIdx + rawToken.length)
         } else {
             text
         }
-        return withoutTok
-            .replace(Regex("""[₺$€£]"""), " ")
-            .replace(Regex("""(?<![\p{L}\p{N}])(?:tl|try|lira\w*|usd|dolar\w*|eur|euro\w*|gbp|sterlin\w*|xau|chf|jpy)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
+        val cleaned = transformOutsideQuotes(withoutTok) { seg ->
+            seg
+                .replace(Regex("""[₺$€£]"""), " ")
+                .replace(Regex("""(?<![\p{L}\p{N}])(?:tl|try|lira\w*|usd|dolar\w*|eur|euro\w*|gbp|sterlin\w*|xau|chf|jpy)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE), " ")
+        }
+        return cleaned.replace(Regex("""\s+"""), " ").trim()
     }
 
     private fun cleanTitleCandidate(raw: String): String {

@@ -34,8 +34,33 @@ class SmartSyntaxVisualTransformation(
         val highlighted = buildAnnotatedString {
             append(raw)
 
-            // 1. Inline math expressions (`3*450+80`, `3x1250`, `1000-10%`)
+            // Collect top-level quoted ranges so `#`, `^`, operators, or math inside `@"# 121 Nakit##"` stay cleanly styled
+            val protectedTagRanges = mutableListOf<IntRange>()
+
+            // 1. `@source` / `@"Multi Word"` sigils
+            for (m in AT_HIGHLIGHT_REGEX.findAll(body)) {
+                protectedTagRanges.add(m.range)
+                addStyle(
+                    SpanStyle(color = sourceColor, fontWeight = FontWeight.Bold),
+                    m.range.first,
+                    m.range.last + 1
+                )
+            }
+
+            // 2. `#target` / `#"Multi Word"` sigils (skip `#` inside `@"..."`)
+            for (m in HASH_HIGHLIGHT_REGEX.findAll(body)) {
+                if (protectedTagRanges.any { r -> m.range.first >= r.first && m.range.first <= r.last }) continue
+                protectedTagRanges.add(m.range)
+                addStyle(
+                    SpanStyle(color = targetColor, fontWeight = FontWeight.Bold),
+                    m.range.first,
+                    m.range.last + 1
+                )
+            }
+
+            // 3. Inline math expressions (`3*450+80`, `3x1250`, `1000-10%`)
             for (r in InlineMathEvaluator.findMathHighlightRanges(body)) {
+                if (protectedTagRanges.any { pr -> r.first <= pr.last && r.last >= pr.first }) continue
                 if (r.first >= 0 && r.last < body.length) {
                     addStyle(
                         SpanStyle(color = operatorColor, fontWeight = FontWeight.Bold),
@@ -45,26 +70,9 @@ class SmartSyntaxVisualTransformation(
                 }
             }
 
-            // 2. `@source` / `@"Multi Word"` sigils
-            for (m in AT_HIGHLIGHT_REGEX.findAll(body)) {
-                addStyle(
-                    SpanStyle(color = sourceColor, fontWeight = FontWeight.Bold),
-                    m.range.first,
-                    m.range.last + 1
-                )
-            }
-
-            // 3. `#target` / `#"Multi Word"` sigils
-            for (m in HASH_HIGHLIGHT_REGEX.findAll(body)) {
-                addStyle(
-                    SpanStyle(color = targetColor, fontWeight = FontWeight.Bold),
-                    m.range.first,
-                    m.range.last + 1
-                )
-            }
-
             // 4. `^date` sigils (`^dün`, `^12.04`, `^-2g`)
             for (m in DATE_HIGHLIGHT_REGEX.findAll(body)) {
+                if (protectedTagRanges.any { pr -> m.range.first <= pr.last && m.range.last >= pr.first }) continue
                 addStyle(
                     SpanStyle(color = dateColor, fontWeight = FontWeight.Bold),
                     m.range.first,
@@ -74,6 +82,7 @@ class SmartSyntaxVisualTransformation(
 
             // 5. Flow arrows (`->`, `<-`, `=>`, `<=`), `?` remainder, nested `>`, and budget `:`
             for (m in OPERATOR_HIGHLIGHT_REGEX.findAll(body)) {
+                if (protectedTagRanges.any { pr -> m.range.first <= pr.last && m.range.last >= pr.first }) continue
                 addStyle(
                     SpanStyle(color = operatorColor, fontWeight = FontWeight.ExtraBold),
                     m.range.first,

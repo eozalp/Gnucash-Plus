@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -31,11 +32,17 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.CurrencyExchange
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShowChart
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -46,6 +53,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -97,8 +106,10 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.util.CurrencyUtils
 import com.example.ui.viewmodel.ReportPeriod
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -113,7 +124,9 @@ private enum class ReportTab {
 fun ReportsScreen(
     dashboardState: ReportsDashboardState,
     currentPeriod: ReportPeriod,
+    customRange: Pair<Long, Long>,
     onPeriodSelected: (ReportPeriod) -> Unit,
+    onCustomRangeSelected: (Long, Long) -> Unit,
     onCategoryModeChange: (Int) -> Unit,
     onSelectCategory: (String?) -> Unit,
     onSelectInspectedAccount: (String) -> Unit,
@@ -125,6 +138,7 @@ fun ReportsScreen(
     val locale = strings.language.locale
 
     var selectedTab by remember { mutableStateOf(ReportTab.OVERVIEW) }
+    var showCustomRangeDialog by remember { mutableStateOf(false) }
 
     val categoryMode = dashboardState.categoryMode
     val selectedCategoryId = dashboardState.selectedCategoryId
@@ -142,6 +156,7 @@ fun ReportsScreen(
     val periods = remember(strings) {
         listOf(
             ReportPeriod.THIS_MONTH to strings.periodThisMonth,
+            ReportPeriod.CUSTOM to strings.periodCustom,
             ReportPeriod.LAST_MONTH to strings.periodLastMonth,
             ReportPeriod.LAST_3_MONTHS to strings.periodLast3Months,
             ReportPeriod.LAST_6_MONTHS to strings.periodLast6Months,
@@ -158,27 +173,60 @@ fun ReportsScreen(
     ) {
         // Flexible Time-Range Strip
         item {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(top = 8.dp)
-            ) {
-                items(periods, key = { it.first.name }) { (period, label) ->
-                    FilterChip(
-                        selected = currentPeriod == period,
-                        onClick = { onPeriodSelected(period) },
-                        label = {
-                            Text(
-                                text = label,
-                                fontWeight = if (currentPeriod == period) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 12.sp
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ForestGreenPrimary,
-                            selectedLabelColor = Color.White
-                        ),
-                        modifier = Modifier.testTag("period_${period.name.lowercase()}")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 8.dp)
+                ) {
+                    items(periods, key = { it.first.name }) { (period, label) ->
+                        val isCustom = period == ReportPeriod.CUSTOM
+                        val isSelected = currentPeriod == period
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                if (isCustom) {
+                                    showCustomRangeDialog = true
+                                } else {
+                                    onPeriodSelected(period)
+                                }
+                            },
+                            leadingIcon = if (isCustom) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Default.DateRange,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            label = {
+                                Text(
+                                    text = label,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 12.sp
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ForestGreenPrimary,
+                                selectedLabelColor = Color.White,
+                                selectedLeadingIconColor = Color.White
+                            ),
+                            modifier = Modifier.testTag("period_${period.name.lowercase()}")
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = currentPeriod == ReportPeriod.CUSTOM) {
+                    ActiveCustomRangeBanner(
+                        startMs = customRange.first,
+                        endMs = customRange.second,
+                        locale = locale,
+                        strings = strings,
+                        onEditClick = { showCustomRangeDialog = true },
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }
             }
@@ -313,6 +361,362 @@ fun ReportsScreen(
             }
         }
     }
+
+    if (showCustomRangeDialog) {
+        CustomDateRangePickerDialog(
+            initialStartMs = customRange.first,
+            initialEndMs = customRange.second,
+            locale = locale,
+            strings = strings,
+            onDismiss = { showCustomRangeDialog = false },
+            onConfirm = { startMs, endMs ->
+                onCustomRangeSelected(startMs, endMs)
+                showCustomRangeDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun ActiveCustomRangeBanner(
+    startMs: Long,
+    endMs: Long,
+    locale: Locale,
+    strings: AppStrings,
+    onEditClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val dateFmt = remember(locale) { SimpleDateFormat("dd MMM yyyy", locale) }
+    val dayCount = (((endMs - startMs) / 86_400_000L).toInt() + 1).coerceAtLeast(1)
+
+    Surface(
+        onClick = onEditClick,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("custom_range_active_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.EditCalendar,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${dateFmt.format(Date(startMs))}  –  ${dateFmt.format(Date(endMs))}",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$dayCount ${strings.daysSuffix}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+            ) {
+                Text(
+                    text = strings.customRangeEditHint,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CustomDateRangePickerDialog(
+    initialStartMs: Long,
+    initialEndMs: Long,
+    locale: Locale,
+    strings: AppStrings,
+    onDismiss: () -> Unit,
+    onConfirm: (Long, Long) -> Unit
+) {
+    val initialStartUtc = remember(initialStartMs) { localMillisToUtcMidnight(initialStartMs) }
+    val initialEndUtc = remember(initialEndMs) { localMillisToUtcMidnight(initialEndMs) }
+
+    val pickerState = rememberDateRangePickerState(
+        initialSelectedStartDateMillis = initialStartUtc,
+        initialSelectedEndDateMillis = initialEndUtc
+    )
+
+    val shortFmt = remember(locale) {
+        SimpleDateFormat("dd MMM yyyy", locale).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+    }
+
+    val startUtc = pickerState.selectedStartDateMillis
+    val endUtc = pickerState.selectedEndDateMillis
+    val canConfirm = startUtc != null
+
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (startUtc != null) {
+                        val effectiveEndUtc = endUtc ?: startUtc
+                        val localStart = utcMidnightToLocalStartOfDay(minOf(startUtc, effectiveEndUtc))
+                        val localEnd = utcMidnightToLocalEndOfDay(maxOf(startUtc, effectiveEndUtc))
+                        onConfirm(localStart, localEnd)
+                    }
+                },
+                enabled = canConfirm,
+                modifier = Modifier.testTag("custom_range_confirm_button")
+            ) {
+                Text(strings.customRangeApplyButton)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("custom_range_cancel_button")
+            ) {
+                Text(strings.cancel)
+            }
+        }
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Quick-range preset chips for 1-tap common custom windows
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                item {
+                    QuickRangePresetChip(
+                        label = strings.presetLast7Days,
+                        testTag = "custom_preset_7d",
+                        onClick = {
+                            val (s, e) = computeQuickUtcRangeDays(7)
+                            pickerState.setSelection(s, e)
+                            pickerState.displayedMonthMillis = e
+                        }
+                    )
+                }
+                item {
+                    QuickRangePresetChip(
+                        label = strings.presetLast14Days,
+                        testTag = "custom_preset_14d",
+                        onClick = {
+                            val (s, e) = computeQuickUtcRangeDays(14)
+                            pickerState.setSelection(s, e)
+                            pickerState.displayedMonthMillis = e
+                        }
+                    )
+                }
+                item {
+                    QuickRangePresetChip(
+                        label = strings.presetLast30Days,
+                        testTag = "custom_preset_30d",
+                        onClick = {
+                            val (s, e) = computeQuickUtcRangeDays(30)
+                            pickerState.setSelection(s, e)
+                            pickerState.displayedMonthMillis = e
+                        }
+                    )
+                }
+                item {
+                    QuickRangePresetChip(
+                        label = strings.presetLastYear,
+                        testTag = "custom_preset_last_year",
+                        onClick = {
+                            val (s, e) = computeLastCalendarYearUtcRange()
+                            pickerState.setSelection(s, e)
+                            pickerState.displayedMonthMillis = s
+                        }
+                    )
+                }
+            }
+
+            DateRangePicker(
+                state = pickerState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .height(440.dp),
+                showModeToggle = true,
+                title = {
+                    Text(
+                        text = strings.customRangeDialogTitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp)
+                    )
+                },
+                headline = {
+                    val startText = startUtc?.let { shortFmt.format(Date(it)) } ?: strings.customRangeStartPlaceholder
+                    val endText = (endUtc ?: startUtc)?.let { shortFmt.format(Date(it)) } ?: strings.customRangeEndPlaceholder
+                    val selectedDays = if (startUtc != null) {
+                        val effectiveEnd = endUtc ?: startUtc
+                        (((maxOf(startUtc, effectiveEnd) - minOf(startUtc, effectiveEnd)) / 86_400_000L).toInt() + 1).coerceAtLeast(1)
+                    } else null
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 20.dp, bottom = 10.dp, top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "$startText  →  $endText",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (selectedDays != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                            ) {
+                                Text(
+                                    text = "$selectedDays ${strings.daysSuffix}",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickRangePresetChip(
+    label: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        modifier = Modifier.testTag(testTag)
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+        )
+    }
+}
+
+private fun localMillisToUtcMidnight(localMs: Long): Long {
+    val localCal = Calendar.getInstance().apply { timeInMillis = localMs }
+    val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        clear()
+        set(
+            localCal.get(Calendar.YEAR),
+            localCal.get(Calendar.MONTH),
+            localCal.get(Calendar.DAY_OF_MONTH),
+            0, 0, 0
+        )
+    }
+    return utcCal.timeInMillis
+}
+
+private fun utcMidnightToLocalStartOfDay(utcMs: Long): Long {
+    val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMs }
+    val localCal = Calendar.getInstance().apply {
+        clear()
+        set(
+            utcCal.get(Calendar.YEAR),
+            utcCal.get(Calendar.MONTH),
+            utcCal.get(Calendar.DAY_OF_MONTH),
+            0, 0, 0
+        )
+        set(Calendar.MILLISECOND, 0)
+    }
+    return localCal.timeInMillis
+}
+
+private fun utcMidnightToLocalEndOfDay(utcMs: Long): Long {
+    val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMs }
+    val localCal = Calendar.getInstance().apply {
+        clear()
+        set(
+            utcCal.get(Calendar.YEAR),
+            utcCal.get(Calendar.MONTH),
+            utcCal.get(Calendar.DAY_OF_MONTH),
+            23, 59, 59
+        )
+        set(Calendar.MILLISECOND, 999)
+    }
+    return localCal.timeInMillis
+}
+
+private fun computeQuickUtcRangeDays(days: Int): Pair<Long, Long> {
+    val endCal = Calendar.getInstance()
+    val startCal = (endCal.clone() as Calendar).apply {
+        add(Calendar.DAY_OF_YEAR, -(days - 1).coerceAtLeast(0))
+    }
+    return localMillisToUtcMidnight(startCal.timeInMillis) to localMillisToUtcMidnight(endCal.timeInMillis)
+}
+
+private fun computeLastCalendarYearUtcRange(): Pair<Long, Long> {
+    val lastYear = Calendar.getInstance().get(Calendar.YEAR) - 1
+    val startUtc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        clear()
+        set(lastYear, Calendar.JANUARY, 1, 0, 0, 0)
+    }.timeInMillis
+    val endUtc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        clear()
+        set(lastYear, Calendar.DECEMBER, 31, 0, 0, 0)
+    }.timeInMillis
+    return startUtc to endUtc
 }
 
 @Composable

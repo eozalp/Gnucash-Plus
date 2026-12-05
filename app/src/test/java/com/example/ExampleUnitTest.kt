@@ -652,6 +652,104 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun reportAnalytics_customDateRangeFiltersAndBucketsAccurately() {
+        val bank = Account(id = "a_bank", name = "Bank", type = AccountType.ASSET, currency = "TRY")
+        val income = Account(id = "a_inc", name = "Salary", type = AccountType.INCOME, currency = "TRY")
+        val food = Account(id = "a_food", name = "Food", type = AccountType.EXPENSE, currency = "TRY")
+        val accounts = listOf(bank, income, food)
+        val rates = mapOf("TRY" to 1.0)
+
+        fun dayMs(year: Int, monthZeroBased: Int, day: Int): Long =
+            java.util.GregorianCalendar(year, monthZeroBased, day, 12, 0, 0).timeInMillis
+
+        val txns = listOf(
+            // Outside range (Jan 15)
+            TransactionWithSplits(
+                id = "t_before", title = "Early", timestamp = dayMs(2026, 0, 15), currencyCode = "TRY",
+                splits = listOf(
+                    Split("s1", "t_before", "a_food", 50_000L, SplitType.DEBIT, "TRY"),
+                    Split("s2", "t_before", "a_bank", 50_000L, SplitType.CREDIT, "TRY")
+                )
+            ),
+            // Inside range (Feb 5)
+            TransactionWithSplits(
+                id = "t_in_1", title = "Salary Feb", timestamp = dayMs(2026, 1, 5), currencyCode = "TRY",
+                splits = listOf(
+                    Split("s3", "t_in_1", "a_bank", 300_000L, SplitType.DEBIT, "TRY"),
+                    Split("s4", "t_in_1", "a_inc", 300_000L, SplitType.CREDIT, "TRY")
+                )
+            ),
+            // Inside range (Feb 10)
+            TransactionWithSplits(
+                id = "t_in_2", title = "Groceries", timestamp = dayMs(2026, 1, 10), currencyCode = "TRY",
+                splits = listOf(
+                    Split("s5", "t_in_2", "a_food", 75_000L, SplitType.DEBIT, "TRY"),
+                    Split("s6", "t_in_2", "a_bank", 75_000L, SplitType.CREDIT, "TRY")
+                )
+            ),
+            // Outside range (Mar 20)
+            TransactionWithSplits(
+                id = "t_after", title = "Late", timestamp = dayMs(2026, 2, 20), currencyCode = "TRY",
+                splits = listOf(
+                    Split("s7", "t_after", "a_food", 90_000L, SplitType.DEBIT, "TRY"),
+                    Split("s8", "t_after", "a_bank", 90_000L, SplitType.CREDIT, "TRY")
+                )
+            )
+        )
+
+        val customRange = com.example.ui.reports.ReportAnalytics.resolvePeriodRange(
+            period = com.example.ui.viewmodel.ReportPeriod.CUSTOM,
+            allTransactions = txns,
+            customRange = dayMs(2026, 1, 1) to dayMs(2026, 1, 12)
+        )
+
+        val summary = com.example.ui.reports.ReportAnalytics.computeCashFlowSummary(txns, accounts, customRange, rates, "TRY")
+        assertEquals(300_000L, summary.incomeCents)
+        assertEquals(75_000L, summary.expenseCents)
+        assertEquals(2, summary.transactionCount)
+        assertEquals(12, summary.daysInPeriod)
+
+        // Short custom range (<= 35 days) creates up to 7 sub-interval bars covering only custom range
+        val shortBars = com.example.ui.reports.ReportAnalytics.computeMonthlyCashFlow(
+            transactions = txns,
+            accounts = accounts,
+            period = com.example.ui.viewmodel.ReportPeriod.CUSTOM,
+            ratesMap = rates,
+            baseCurrency = "TRY",
+            language = AppLanguage.TURKISH,
+            customRange = customRange
+        )
+        assertEquals(7, shortBars.size)
+        assertEquals(300_000L, shortBars.sumOf { it.incomeCents })
+        assertEquals(75_000L, shortBars.sumOf { it.expenseCents })
+
+        // Multi-month custom range (Jan 1 -> Mar 31) creates 3 monthly buckets
+        val multiMonthRange = com.example.ui.reports.ReportAnalytics.resolvePeriodRange(
+            period = com.example.ui.viewmodel.ReportPeriod.CUSTOM,
+            allTransactions = txns,
+            customRange = dayMs(2026, 0, 1) to dayMs(2026, 2, 31)
+        )
+        val monthBars = com.example.ui.reports.ReportAnalytics.computeMonthlyCashFlow(
+            transactions = txns,
+            accounts = accounts,
+            period = com.example.ui.viewmodel.ReportPeriod.CUSTOM,
+            ratesMap = rates,
+            baseCurrency = "TRY",
+            language = AppLanguage.TURKISH,
+            customRange = multiMonthRange
+        )
+        assertEquals(3, monthBars.size)
+        assertEquals(50_000L, monthBars[0].expenseCents)
+        assertEquals(75_000L, monthBars[1].expenseCents)
+        assertEquals(90_000L, monthBars[2].expenseCents)
+
+        val nwSeries = com.example.ui.reports.ReportAnalytics.computeNetWorthSeries(
+            txns, accounts, com.example.ui.viewmodel.ReportPeriod.CUSTOM, customRange, rates, "TRY", AppLanguage.TURKISH
+        )
+        assertTrue(nwSeries.points.size >= 2)
+    }
+
+    @Test
     fun smartParser_learnedMerchantMemoryHistoricalPayeesAndGracefulErrors() {
         val accounts = listOf(
             Account(id = "acc_cash", name = "Cüzdan (TL)", type = AccountType.ASSET, currency = "TRY"),
@@ -1195,6 +1293,317 @@ class ExampleUnitTest {
             com.example.ui.components.SmartSyntaxEditor.setDateSigil("@nakit 450 ^", "^15.11")
         )
     }
+
+    @Test
+    fun gnuCashXml_1to1RoundTrip_preservesAllMetadataAndSkipsTemplates() {
+        val rootGuid = "00000000000000000000000000000001"
+        val bankGuid = "11111111111111111111111111111111"
+        val usdGuid = "22222222222222222222222222222222"
+        val goldGuid = "33333333333333333333333333333333"
+        val tradingGuid = "44444444444444444444444444444444"
+        val expGuid = "55555555555555555555555555555555"
+        val txnGuid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        val s1Guid = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        val s2Guid = "cccccccccccccccccccccccccccccccc"
+
+        val sampleXml = """
+            <?xml version="1.0" encoding="utf-8" ?>
+            <gnc-v2
+                 xmlns:gnc="http://www.gnucash.org/XML/gnc"
+                 xmlns:act="http://www.gnucash.org/XML/act"
+                 xmlns:book="http://www.gnucash.org/XML/book"
+                 xmlns:cd="http://www.gnucash.org/XML/cd"
+                 xmlns:cmdty="http://www.gnucash.org/XML/cmdty"
+                 xmlns:slot="http://www.gnucash.org/XML/slot"
+                 xmlns:split="http://www.gnucash.org/XML/split"
+                 xmlns:sx="http://www.gnucash.org/XML/sx"
+                 xmlns:trn="http://www.gnucash.org/XML/trn"
+                 xmlns:ts="http://www.gnucash.org/XML/ts">
+              <gnc:count-data cd:type="book">1</gnc:count-data>
+              <gnc:book version="2.0.0">
+                <book:id type="guid">99999999999999999999999999999999</book:id>
+                <gnc:account version="2.0.0">
+                  <act:name>Root Account</act:name>
+                  <act:id type="guid">$rootGuid</act:id>
+                  <act:type>ROOT</act:type>
+                </gnc:account>
+                <gnc:account version="2.0.0">
+                  <act:name>Vadesiz Banka</act:name>
+                  <act:id type="guid">$bankGuid</act:id>
+                  <act:type>BANK</act:type>
+                  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></act:commodity>
+                  <act:commodity-scu>100</act:commodity-scu>
+                  <act:code>102.01</act:code>
+                  <act:description>Ana TL hesabı</act:description>
+                  <act:slots>
+                    <slot><slot:key>color</slot:key><slot:value type="string">rgb(16,185,129)</slot:value></slot>
+                  </act:slots>
+                  <act:parent type="guid">$rootGuid</act:parent>
+                </gnc:account>
+                <gnc:account version="2.0.0">
+                  <act:name>USD Hesabı</act:name>
+                  <act:id type="guid">$usdGuid</act:id>
+                  <act:type>BANK</act:type>
+                  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+                  <act:commodity-scu>100</act:commodity-scu>
+                  <act:parent type="guid">$rootGuid</act:parent>
+                </gnc:account>
+                <gnc:account version="2.0.0">
+                  <act:name>Gram Altın</act:name>
+                  <act:id type="guid">$goldGuid</act:id>
+                  <act:type>ASSET</act:type>
+                  <act:commodity><cmdty:space>NONCURRENCY</cmdty:space><cmdty:id>GRAM</cmdty:id></act:commodity>
+                  <act:commodity-scu>1000</act:commodity-scu>
+                  <act:slots>
+                    <slot><slot:key>placeholder</slot:key><slot:value type="string">true</slot:value></slot>
+                  </act:slots>
+                  <act:parent type="guid">$rootGuid</act:parent>
+                </gnc:account>
+                <gnc:account version="2.0.0">
+                  <act:name>Trading</act:name>
+                  <act:id type="guid">$tradingGuid</act:id>
+                  <act:type>TRADING</act:type>
+                  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></act:commodity>
+                  <act:parent type="guid">$rootGuid</act:parent>
+                </gnc:account>
+                <gnc:account version="2.0.0">
+                  <act:name>Yemek</act:name>
+                  <act:id type="guid">$expGuid</act:id>
+                  <act:type>EXPENSE</act:type>
+                  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></act:commodity>
+                  <act:parent type="guid">$rootGuid</act:parent>
+                </gnc:account>
+                <gnc:transaction version="2.0.0">
+                  <trn:id type="guid">$txnGuid</trn:id>
+                  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></trn:currency>
+                  <trn:num>INV-42</trn:num>
+                  <trn:date-posted><ts:date>2026-11-20 10:30:00 +0000</ts:date></trn:date-posted>
+                  <trn:date-entered><ts:date>2026-11-20 10:35:00 +0000</ts:date></trn:date-entered>
+                  <trn:description>Döviz Alımı</trn:description>
+                  <trn:slots>
+                    <slot><slot:key>notes</slot:key><slot:value type="string">Kur 34.50</slot:value></slot>
+                  </trn:slots>
+                  <trn:splits>
+                    <trn:split>
+                      <split:id type="guid">$s1Guid</split:id>
+                      <split:memo>100 USD giriş</split:memo>
+                      <split:action>Buy</split:action>
+                      <split:reconciled-state>c</split:reconciled-state>
+                      <split:value>345000/100</split:value>
+                      <split:quantity>10000/100</split:quantity>
+                      <split:account type="guid">$usdGuid</split:account>
+                      <split:slots>
+                        <slot><slot:key>online_id</slot:key><slot:value type="string">0/1</slot:value></slot>
+                      </split:slots>
+                    </trn:split>
+                    <trn:split>
+                      <split:id type="guid">$s2Guid</split:id>
+                      <split:reconciled-state>y</split:reconciled-state>
+                      <split:value>-345000/100</split:value>
+                      <split:quantity>-345000/100</split:quantity>
+                      <split:account type="guid">$bankGuid</split:account>
+                    </trn:split>
+                  </trn:splits>
+                </gnc:transaction>
+                <gnc:template-transactions>
+                  <gnc:account version="2.0.0">
+                    <act:name>Template Root</act:name>
+                    <act:id type="guid">dddddddddddddddddddddddddddddddd</act:id>
+                    <act:type>ROOT</act:type>
+                  </gnc:account>
+                  <gnc:account version="2.0.0">
+                    <act:name>Fake Sched Acc</act:name>
+                    <act:id type="guid">eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee</act:id>
+                    <act:type>BANK</act:type>
+                    <act:commodity><cmdty:space>template</cmdty:space><cmdty:id>template</cmdty:id></act:commodity>
+                  </gnc:account>
+                  <gnc:transaction version="2.0.0">
+                    <trn:id type="guid">ffffffffffffffffffffffffffffffff</trn:id>
+                    <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></trn:currency>
+                    <trn:date-posted><ts:date>2026-12-01 00:00:00 +0000</ts:date></trn:date-posted>
+                    <trn:description>Scheduled Template Should Be Skipped</trn:description>
+                    <trn:splits>
+                      <trn:split>
+                        <split:id type="guid">1234567890abcdef1234567890abcdef</split:id>
+                        <split:value>0/1</split:value>
+                        <split:quantity>0/1</split:quantity>
+                        <split:account type="guid">eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee</split:account>
+                      </trn:split>
+                    </trn:splits>
+                  </gnc:transaction>
+                </gnc:template-transactions>
+                <gnc:schedxaction version="2.0.0">
+                  <sx:id type="guid">abcdef1234567890abcdef1234567890</sx:id>
+                  <sx:name>Kira Planlı</sx:name>
+                </gnc:schedxaction>
+              </gnc:book>
+            </gnc-v2>
+        """.trimIndent()
+
+        // 1. Import GnuCash XML
+        val book = com.example.data.importexport.GnuCashImporter.parseStream(
+            sampleXml.byteInputStream(),
+            "desktop_book.gnucash",
+            "TRY"
+        )
+
+        // Templates and ROOT account must NOT pollute live accounts/transactions
+        assertEquals(5, book.accounts.size)
+        assertEquals(1, book.transactions.size)
+        assertEquals(2, book.splits.size)
+
+        val bank = book.accounts.first { it.id == bankGuid }
+        assertEquals("BANK", bank.gnuCashType)
+        assertEquals("102.01", bank.accountCode)
+        assertEquals("#10B981", bank.colorHex)
+        assertEquals(null, bank.parentId) // direct child of Root normalized to null
+
+        val gold = book.accounts.first { it.id == goldGuid }
+        assertEquals("GRAM", gold.currency)
+        assertEquals("NONCURRENCY", gold.commoditySpace)
+        assertEquals(1000, gold.commodityScu)
+        assertTrue(gold.isPlaceholder)
+
+        val trading = book.accounts.first { it.id == tradingGuid }
+        assertEquals(AccountType.EQUITY, trading.type)
+        assertEquals("TRADING", trading.gnuCashType)
+        assertTrue(trading.isHidden)
+
+        val txn = book.transactions.first()
+        assertEquals(txnGuid, txn.id)
+        assertEquals("INV-42", txn.transactionNumber)
+        assertEquals("Kur 34.50", txn.note)
+        assertTrue(txn.dateEntered > txn.timestamp)
+
+        // Verify <split:slots> did NOT overwrite <split:value> and both value/quantity preserved
+        val usdSplit = book.splits.first { it.id == s1Guid }
+        assertEquals(345_000L, usdSplit.valueCents)
+        assertEquals(10_000L, usdSplit.amountCents)
+        assertEquals("USD", usdSplit.currencyCode)
+        assertEquals("Buy", usdSplit.action)
+        assertEquals("c", usdSplit.reconciledState)
+
+        val bankSplit = book.splits.first { it.id == s2Guid }
+        assertEquals(345_000L, bankSplit.valueCents)
+        assertEquals(345_000L, bankSplit.amountCents)
+        assertEquals(SplitType.CREDIT, bankSplit.type)
+
+        // Multi-currency transaction must evaluate as balanced in transaction currency (TRY)
+        val domainTxn = TransactionWithSplits(
+            id = txn.id,
+            title = txn.title,
+            timestamp = txn.timestamp,
+            dateEntered = txn.dateEntered,
+            note = txn.note,
+            currencyCode = txn.currencyCode,
+            transactionNumber = txn.transactionNumber,
+            splits = book.splits.map {
+                Split(it.id, it.transactionId, it.accountId, it.amountCents, it.type, it.currencyCode, it.memo, it.reconciledState, it.valueCents, it.action)
+            }
+        )
+        assertTrue("Multi-currency GnuCash txn must balance via split:value", domainTxn.isBalanced)
+        assertEquals(345_000L, domainTxn.totalAmountCents)
+        assertEquals("TRY", domainTxn.primaryCurrencyCode)
+
+        // 2. Export back to 1:1 GnuCash XML
+        val sw = java.io.StringWriter()
+        com.example.data.repository.GnuCashRepository.writeExportToWriter(
+            format = com.example.data.repository.ExportFormat.GNUCASH_XML,
+            writer = sw,
+            accountsList = book.accounts,
+            accountsById = book.accounts.associateBy { it.id },
+            transactions = book.transactions,
+            splitsByTxn = book.splits.groupBy { it.transactionId }
+        )
+        val exportedXml = sw.toString()
+        assertTrue(exportedXml.contains("<book:id type=\"guid\">"))
+        assertTrue(exportedXml.contains("<act:type>ROOT</act:type>"))
+        assertTrue(exportedXml.contains("<act:type>BANK</act:type>"))
+        assertTrue(exportedXml.contains("<act:type>TRADING</act:type>"))
+        assertTrue(exportedXml.contains("<act:code>102.01</act:code>"))
+        assertTrue(exportedXml.contains("<split:value>345000/100</split:value>"))
+        assertTrue(exportedXml.contains("<split:quantity>10000/100</split:quantity>"))
+        assertTrue(exportedXml.contains("<split:action>Buy</split:action>"))
+        assertTrue(exportedXml.contains("<slot:key>notes</slot:key>"))
+
+        // 3. Re-import exported XML -> lossless 1:1 round-trip
+        val reimported = com.example.data.importexport.GnuCashImporter.parseStream(
+            exportedXml.byteInputStream(),
+            "reexported.gnucash",
+            "TRY"
+        )
+        assertEquals(book.accounts.size, reimported.accounts.size)
+        assertEquals(book.transactions.size, reimported.transactions.size)
+        assertEquals(book.splits.size, reimported.splits.size)
+
+        val reBank = reimported.accounts.first { it.id == bankGuid }
+        assertEquals(bank.gnuCashType, reBank.gnuCashType)
+        assertEquals(bank.accountCode, reBank.accountCode)
+        assertEquals(bank.colorHex, reBank.colorHex)
+
+        val reGold = reimported.accounts.first { it.id == goldGuid }
+        assertEquals("GRAM", reGold.currency)
+        assertEquals("NONCURRENCY", reGold.commoditySpace)
+        assertEquals(1000, reGold.commodityScu)
+
+        val reTxn = reimported.transactions.first()
+        assertEquals(txn.id, reTxn.id)
+        assertEquals(txn.timestamp, reTxn.timestamp)
+        assertEquals(txn.dateEntered, reTxn.dateEntered)
+        assertEquals(txn.note, reTxn.note)
+        assertEquals(txn.transactionNumber, reTxn.transactionNumber)
+
+        val reUsdSplit = reimported.splits.first { it.id == s1Guid }
+        assertEquals(345_000L, reUsdSplit.valueCents)
+        assertEquals(10_000L, reUsdSplit.amountCents)
+        assertEquals("Buy", reUsdSplit.action)
+        assertEquals("c", reUsdSplit.reconciledState)
+    }
+
+    @Test
+    fun smartParser_quotedAccountWithNumbersAndHash_neverExtractsInnerDigits() {
+        val numberedCash = Account(id = "a_121", name = "# 121 Nakit##", type = AccountType.ASSET, currency = "TRY")
+        val food = Account(id = "a_food", name = "Yemek", type = AccountType.EXPENSE, currency = "TRY")
+        val market = Account(id = "a_market", name = "Market", type = AccountType.EXPENSE, currency = "TRY")
+        val accounts = listOf(numberedCash, food, market)
+
+        // 1. Mid-typing multi-leg input from user screenshot: `@"# 121 Nakit##" 850 -> Yemek 89 + `
+        // `121` inside quotes MUST NEVER be extracted as an amount!
+        val midTyping = SmartLedgerParser.parse(
+            memoId = "m_quoted_1",
+            text = "@\"# 121 Nakit##\" 850 -> Yemek 89 + ",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(midTyping.isSuccess)
+        assertEquals(1, midTyping.proposals.size)
+        assertEquals("a_121", midTyping.proposals[0].fromAccountId)
+        assertEquals("a_food", midTyping.proposals[0].toAccountId)
+        assertEquals(8_900L, midTyping.proposals[0].amountCents)
+
+        // 2. Completing the split with `? Market` computes exact remainder 850 - 89 = 761 TL
+        val withRemainder = SmartLedgerParser.parse(
+            memoId = "m_quoted_2",
+            text = "@\"# 121 Nakit##\" 850 -> Yemek 89 + ? Market",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(withRemainder.isSuccess)
+        assertEquals(2, withRemainder.proposals.size)
+        assertEquals("a_121", withRemainder.proposals[0].fromAccountId)
+        assertEquals("a_food", withRemainder.proposals[0].toAccountId)
+        assertEquals(8_900L, withRemainder.proposals[0].amountCents)
+        assertEquals("a_121", withRemainder.proposals[1].fromAccountId)
+        assertEquals("a_market", withRemainder.proposals[1].toAccountId)
+        assertEquals(76_100L, withRemainder.proposals[1].amountCents)
+
+        // 3. Autocomplete automatically quotes account names containing digits or `#`
+        val sug = SmartAutocompleteEngine.suggest("@121", 4, accounts, emptyList())
+        assertTrue(sug.any { it.insertText == "@\"# 121 Nakit##\" " })
+    }
 }
+
 
 

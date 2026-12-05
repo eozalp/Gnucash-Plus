@@ -22,7 +22,7 @@ object CurrencyUtils {
         currencyCodeOrSymbol: String = SupportedCurrencies.DEFAULT_CODE,
         locale: Locale = Locale("tr", "TR")
     ): String {
-        val symbol = if (currencyCodeOrSymbol.length == 3 && currencyCodeOrSymbol.all { it.isLetter() }) {
+        val symbol = if (currencyCodeOrSymbol.length in 2..12 && currencyCodeOrSymbol.all { it.isLetterOrDigit() || it == '_' || it == '-' }) {
             SupportedCurrencies.symbolFor(currencyCodeOrSymbol)
         } else {
             currencyCodeOrSymbol

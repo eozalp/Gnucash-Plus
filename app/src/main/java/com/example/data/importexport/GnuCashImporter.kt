@@ -188,16 +188,28 @@ object GnuCashImporter {
         val handler = object : DefaultHandler() {
             private val textBuf = StringBuilder(64)
 
+            // Sections to ignore so scheduled-transaction templates never pollute live ledger
+            private var templateDepth = 0
+            private var schedXactionDepth = 0
+
+            // Nested <slot> depth tracker so <split:slots> or nested frame slots never overwrite real fields
+            private var slotDepth = 0
+            private val slotKeyStack = ArrayDeque<String>()
+
             private var inAccount = false
             private var accId = ""
             private var accName = ""
             private var accRawType = "ASSET"
+            private var accCode = ""
             private var accParentId: String? = null
             private var accCurrency = defaultCurrency
+            private var accCommoditySpace = "CURRENCY"
+            private var accCommodityScu = 100
             private var accDesc = ""
             private var accPlaceholder = false
+            private var accHidden = false
             private var accColor = "#00897B"
-            private var inCommodity = false
+            private var inAccCommodity = false
 
             private var inTransaction = false
             private var txnId = ""
@@ -206,20 +218,20 @@ object GnuCashImporter {
             private var txnNote = ""
             private var txnCurrency = defaultCurrency
             private var txnTimestamp = System.currentTimeMillis()
+            private var txnDateEntered = 0L
             private var inTxnCurrency = false
             private var inDatePosted = false
+            private var inDateEntered = false
             private val currentTxnSplits = ArrayList<SplitEntity>(4)
 
             private var inSplit = false
             private var splitId = ""
             private var splitMemo = ""
+            private var splitAction = ""
             private var splitReconciled = "n"
             private var splitAccountId = ""
             private var splitValueStr = ""
             private var splitQuantityStr = ""
-
-            private var inSlot = false
-            private var slotKey = ""
 
             private var inPrice = false
             private var inPriceCommodity = false
@@ -233,8 +245,18 @@ object GnuCashImporter {
 
             override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes?) {
                 textBuf.setLength(0)
-                val raw = qName ?: localName ?: ""
+                val raw = if (!qName.isNullOrEmpty()) qName else (localName ?: "")
                 val tag = localTag(raw)
+
+                if (raw.equals("gnc:template-transactions", ignoreCase = true) || tag == "template-transactions") {
+                    templateDepth++
+                    return
+                }
+                if (raw.equals("gnc:schedxaction", ignoreCase = true) || tag == "schedxaction") {
+                    schedXactionDepth++
+                    return
+                }
+                if (templateDepth > 0 || schedXactionDepth > 0) return
 
                 when {
                     raw.equals("gnc:account", ignoreCase = true) -> {
@@ -242,12 +264,18 @@ object GnuCashImporter {
                         accId = ""
                         accName = ""
                         accRawType = "ASSET"
+                        accCode = ""
                         accParentId = null
                         accCurrency = defaultCurrency
+                        accCommoditySpace = "CURRENCY"
+                        accCommodityScu = 100
                         accDesc = ""
                         accPlaceholder = false
+                        accHidden = false
                         accColor = "#00897B"
-                        inCommodity = false
+                        inAccCommodity = false
+                        slotDepth = 0
+                        slotKeyStack.clear()
                     }
                     raw.equals("gnc:transaction", ignoreCase = true) -> {
                         inTransaction = true
@@ -257,11 +285,16 @@ object GnuCashImporter {
                         txnNote = ""
                         txnCurrency = defaultCurrency
                         txnTimestamp = System.currentTimeMillis()
+                        txnDateEntered = 0L
                         inTxnCurrency = false
                         inDatePosted = false
+                        inDateEntered = false
+                        inSplit = false
+                        slotDepth = 0
+                        slotKeyStack.clear()
                         currentTxnSplits.clear()
                     }
-                    !inAccount && !inTransaction && tag == "price" -> {
+                    !inAccount && !inTransaction && (raw.equals("price", ignoreCase = true) || raw.equals("gnc:price", ignoreCase = true)) -> {
                         inPrice = true
                         inPriceCommodity = false
                         inPriceCurrency = false
@@ -272,47 +305,69 @@ object GnuCashImporter {
                         priceValueStr = ""
                         priceSource = "GNUCASH"
                     }
-                    inPrice && tag == "commodity" -> inPriceCommodity = true
-                    inPrice && tag == "currency" -> inPriceCurrency = true
-                    inPrice && tag == "time" -> inPriceTime = true
-                    inAccount && tag == "commodity" -> inCommodity = true
-                    inTransaction && tag == "currency" -> inTxnCurrency = true
-                    inTransaction && tag == "date-posted" -> inDatePosted = true
-                    inTransaction && tag == "split" -> {
+                    (inAccount || inTransaction || inSplit) && tag == "slot" -> {
+                        slotDepth++
+                        slotKeyStack.addLast("")
+                    }
+                    slotDepth > 0 -> Unit
+                    inPrice && (raw.equals("price:commodity", ignoreCase = true) || tag == "commodity") -> inPriceCommodity = true
+                    inPrice && (raw.equals("price:currency", ignoreCase = true) || tag == "currency") -> inPriceCurrency = true
+                    inPrice && (raw.equals("price:time", ignoreCase = true) || tag == "time") -> inPriceTime = true
+                    inAccount && (raw.equals("act:commodity", ignoreCase = true) || tag == "commodity") -> inAccCommodity = true
+                    inTransaction && !inSplit && (raw.equals("trn:currency", ignoreCase = true) || tag == "currency") -> inTxnCurrency = true
+                    inTransaction && !inSplit && (raw.equals("trn:date-posted", ignoreCase = true) || tag == "date-posted") -> inDatePosted = true
+                    inTransaction && !inSplit && (raw.equals("trn:date-entered", ignoreCase = true) || tag == "date-entered") -> inDateEntered = true
+                    inTransaction && (raw.equals("trn:split", ignoreCase = true) || tag == "split") -> {
                         inSplit = true
                         splitId = ""
                         splitMemo = ""
+                        splitAction = ""
                         splitReconciled = "n"
                         splitAccountId = ""
                         splitValueStr = ""
                         splitQuantityStr = ""
                     }
-                    (inAccount || inTransaction) && tag == "slot" -> {
-                        inSlot = true
-                        slotKey = ""
-                    }
                 }
             }
 
             override fun characters(ch: CharArray?, start: Int, length: Int) {
+                if (templateDepth > 0 || schedXactionDepth > 0) return
                 if (ch != null && length > 0) {
                     textBuf.append(ch, start, length)
                 }
             }
 
             override fun endElement(uri: String?, localName: String?, qName: String?) {
-                val raw = qName ?: localName ?: ""
+                val raw = if (!qName.isNullOrEmpty()) qName else (localName ?: "")
                 val tag = localTag(raw)
+
+                if (raw.equals("gnc:template-transactions", ignoreCase = true) || tag == "template-transactions") {
+                    if (templateDepth > 0) templateDepth--
+                    textBuf.setLength(0)
+                    return
+                }
+                if (raw.equals("gnc:schedxaction", ignoreCase = true) || tag == "schedxaction") {
+                    if (schedXactionDepth > 0) schedXactionDepth--
+                    textBuf.setLength(0)
+                    return
+                }
+                if (templateDepth > 0 || schedXactionDepth > 0) {
+                    textBuf.setLength(0)
+                    return
+                }
+
                 val text = textBuf.toString().trim()
 
                 when {
                     raw.equals("gnc:account", ignoreCase = true) -> {
                         val finalId = accId.ifBlank { UUID.randomUUID().toString() }
+                        val isTemplateCommodity = accCommoditySpace.equals("template", ignoreCase = true)
                         val isRoot = accRawType == "ROOT" || accName.equals("Root Account", ignoreCase = true)
                         if (isRoot) {
                             rootAccountIds.add(finalId)
-                        } else if (accName.isNotBlank()) {
+                        } else if (accName.isNotBlank() && !isTemplateCommodity) {
                             val mappedType = mapGnuCashAccountType(accRawType)
+                            val isTrading = accRawType.equals("TRADING", ignoreCase = true)
                             val resolvedColor = if (accColor == "#00897B") defaultColorForType(mappedType) else accColor
                             accounts.add(
                                 AccountEntity(
@@ -324,14 +379,19 @@ object GnuCashImporter {
                                     colorHex = resolvedColor,
                                     description = accDesc,
                                     isPlaceholder = accPlaceholder,
-                                    isHidden = false
+                                    isHidden = accHidden || isTrading,
+                                    gnuCashType = accRawType,
+                                    accountCode = accCode,
+                                    commoditySpace = accCommoditySpace,
+                                    commodityScu = accCommodityScu
                                 )
                             )
                             if (accounts.size % 25 == 0) maybeEmitProgress()
                         }
                         inAccount = false
-                        inCommodity = false
-                        inSlot = false
+                        inAccCommodity = false
+                        slotDepth = 0
+                        slotKeyStack.clear()
                     }
                     raw.equals("gnc:transaction", ignoreCase = true) -> {
                         if (currentTxnSplits.isNotEmpty()) {
@@ -343,7 +403,8 @@ object GnuCashImporter {
                                     timestamp = txnTimestamp,
                                     note = txnNote,
                                     transactionNumber = txnNum,
-                                    currencyCode = txnCurrency
+                                    currencyCode = txnCurrency,
+                                    dateEntered = if (txnDateEntered > 0L) txnDateEntered else txnTimestamp
                                 )
                             )
                             for (sp in currentTxnSplits) {
@@ -354,30 +415,68 @@ object GnuCashImporter {
                         inTransaction = false
                         inTxnCurrency = false
                         inDatePosted = false
+                        inDateEntered = false
                         inSplit = false
-                        inSlot = false
+                        slotDepth = 0
+                        slotKeyStack.clear()
+                    }
+                    slotDepth > 0 -> {
+                        when {
+                            tag == "slot" -> {
+                                slotDepth--
+                                if (slotKeyStack.isNotEmpty()) slotKeyStack.removeLast()
+                            }
+                            raw.equals("slot:key", ignoreCase = true) || tag == "key" -> {
+                                if (slotKeyStack.isNotEmpty()) {
+                                    slotKeyStack[slotKeyStack.lastIndex] = text.lowercase(Locale.US)
+                                }
+                            }
+                            raw.equals("slot:value", ignoreCase = true) || tag == "value" -> {
+                                // Only apply top-level slots (ignore nested frame slots)
+                                if (slotDepth == 1 && slotKeyStack.isNotEmpty()) {
+                                    val activeKey = slotKeyStack.last()
+                                    when {
+                                        inAccount && !inSplit -> when (activeKey) {
+                                            "placeholder" -> accPlaceholder = text.equals("true", ignoreCase = true)
+                                            "hidden" -> accHidden = text.equals("true", ignoreCase = true)
+                                            "color" -> parseGnuCashColorHex(text)?.let { accColor = it }
+                                        }
+                                        inTransaction && !inSplit -> when (activeKey) {
+                                            "notes" -> txnNote = text
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     inSplit -> {
-                        when (tag) {
-                            "id" -> if (splitId.isBlank()) splitId = text
-                            "memo" -> splitMemo = text
-                            "reconciled-state" -> splitReconciled = text.ifBlank { "n" }
-                            "value" -> splitValueStr = text
-                            "quantity" -> splitQuantityStr = text
-                            "account" -> splitAccountId = text
-                            "split" -> {
+                        when {
+                            raw.equals("split:id", ignoreCase = true) || tag == "id" -> if (splitId.isBlank()) splitId = text
+                            raw.equals("split:memo", ignoreCase = true) || tag == "memo" -> splitMemo = text
+                            raw.equals("split:action", ignoreCase = true) || tag == "action" -> splitAction = text
+                            raw.equals("split:reconciled-state", ignoreCase = true) || tag == "reconciled-state" -> splitReconciled = text.ifBlank { "n" }
+                            raw.equals("split:value", ignoreCase = true) || tag == "value" -> splitValueStr = text
+                            raw.equals("split:quantity", ignoreCase = true) || tag == "quantity" -> splitQuantityStr = text
+                            raw.equals("split:account", ignoreCase = true) || tag == "account" -> splitAccountId = text
+                            raw.equals("trn:split", ignoreCase = true) || tag == "split" -> {
                                 if (splitAccountId.isNotBlank()) {
-                                    val signedCents = parseGnuCashFractionToCents(splitQuantityStr.ifBlank { splitValueStr })
+                                    val effectiveValueStr = splitValueStr.ifBlank { splitQuantityStr }
+                                    val effectiveQtyStr = splitQuantityStr.ifBlank { splitValueStr }
+                                    val signedValueCents = parseGnuCashFractionToCents(effectiveValueStr)
+                                    val signedQtyCents = parseGnuCashFractionToCents(effectiveQtyStr)
+                                    val signReference = if (signedValueCents != 0L) signedValueCents else signedQtyCents
                                     currentTxnSplits.add(
                                         SplitEntity(
                                             id = splitId.ifBlank { UUID.randomUUID().toString() },
                                             transactionId = txnId.ifBlank { "pending" },
                                             accountId = splitAccountId,
-                                            amountCents = abs(signedCents),
-                                            type = if (signedCents < 0L) SplitType.CREDIT else SplitType.DEBIT,
+                                            amountCents = abs(signedQtyCents),
+                                            type = if (signReference < 0L) SplitType.CREDIT else SplitType.DEBIT,
                                             currencyCode = txnCurrency,
                                             memo = splitMemo,
-                                            reconciledState = splitReconciled
+                                            reconciledState = splitReconciled,
+                                            valueCents = abs(signedValueCents),
+                                            action = splitAction
                                         )
                                     )
                                 }
@@ -386,78 +485,70 @@ object GnuCashImporter {
                         }
                     }
                     inAccount -> {
-                        when (tag) {
-                            "commodity" -> inCommodity = false
-                            "slot" -> {
-                                inSlot = false
-                                slotKey = ""
+                        when {
+                            raw.equals("act:commodity", ignoreCase = true) || tag == "commodity" -> inAccCommodity = false
+                            raw.equals("cmdty:space", ignoreCase = true) || (inAccCommodity && tag == "space") -> {
+                                if (text.isNotBlank()) accCommoditySpace = text
                             }
-                            "id" -> {
-                                if (inCommodity) {
-                                    if (text.isNotBlank()) accCurrency = normalizeImportedCurrency(text, defaultCurrency)
-                                } else if (accId.isBlank()) {
-                                    accId = text
-                                }
+                            raw.equals("cmdty:id", ignoreCase = true) || (inAccCommodity && tag == "id") -> {
+                                if (text.isNotBlank()) accCurrency = normalizeImportedCurrency(text, defaultCurrency)
                             }
-                            "name" -> if (accName.isBlank()) accName = text
-                            "type" -> if (text.isNotBlank()) accRawType = text.uppercase(Locale.US)
-                            "parent" -> if (text.isNotBlank()) accParentId = text
-                            "description" -> accDesc = text
-                            "key" -> if (inSlot) slotKey = text.lowercase(Locale.US)
-                            "value" -> if (inSlot) {
-                                when (slotKey) {
-                                    "placeholder" -> accPlaceholder = text.equals("true", ignoreCase = true)
-                                    "color" -> if (text.startsWith("#") && (text.length == 7 || text.length == 9)) {
-                                        accColor = text
-                                    }
-                                }
+                            raw.equals("act:id", ignoreCase = true) || (!inAccCommodity && tag == "id") -> {
+                                if (accId.isBlank()) accId = text
                             }
+                            raw.equals("act:name", ignoreCase = true) || tag == "name" -> if (accName.isBlank()) accName = text
+                            raw.equals("act:type", ignoreCase = true) || tag == "type" -> if (text.isNotBlank()) accRawType = text.uppercase(Locale.US)
+                            raw.equals("act:code", ignoreCase = true) || tag == "code" -> accCode = text
+                            raw.equals("act:commodity-scu", ignoreCase = true) || tag == "commodity-scu" -> {
+                                text.toIntOrNull()?.takeIf { it > 0 }?.let { accCommodityScu = it }
+                            }
+                            raw.equals("act:parent", ignoreCase = true) || tag == "parent" -> if (text.isNotBlank()) accParentId = text
+                            raw.equals("act:description", ignoreCase = true) || tag == "description" -> accDesc = text
                         }
                     }
                     inTransaction -> {
-                        when (tag) {
-                            "currency" -> inTxnCurrency = false
-                            "date-posted" -> inDatePosted = false
-                            "slot" -> {
-                                inSlot = false
-                                slotKey = ""
+                        when {
+                            raw.equals("trn:currency", ignoreCase = true) || tag == "currency" -> inTxnCurrency = false
+                            raw.equals("trn:date-posted", ignoreCase = true) || tag == "date-posted" -> inDatePosted = false
+                            raw.equals("trn:date-entered", ignoreCase = true) || tag == "date-entered" -> inDateEntered = false
+                            raw.equals("cmdty:id", ignoreCase = true) || (inTxnCurrency && tag == "id") -> {
+                                if (text.isNotBlank()) txnCurrency = normalizeImportedCurrency(text, defaultCurrency)
                             }
-                            "id" -> {
-                                if (inTxnCurrency) {
-                                    if (text.isNotBlank()) txnCurrency = normalizeImportedCurrency(text, defaultCurrency)
-                                } else if (txnId.isBlank()) {
-                                    txnId = text
+                            raw.equals("trn:id", ignoreCase = true) || (!inTxnCurrency && tag == "id") -> {
+                                if (txnId.isBlank()) txnId = text
+                            }
+                            raw.equals("trn:num", ignoreCase = true) || tag == "num" -> txnNum = text
+                            raw.equals("trn:description", ignoreCase = true) || tag == "description" -> txnTitle = text
+                            raw.equals("ts:date", ignoreCase = true) || tag == "date" -> {
+                                if (text.isNotBlank()) {
+                                    if (inDatePosted) txnTimestamp = dateParser.parse(text)
+                                    else if (inDateEntered) txnDateEntered = dateParser.parse(text)
                                 }
                             }
-                            "num" -> txnNum = text
-                            "description" -> txnTitle = text
-                            "date" -> if (inDatePosted && text.isNotBlank()) txnTimestamp = dateParser.parse(text)
-                            "key" -> if (inSlot) slotKey = text.lowercase(Locale.US)
-                            "value" -> if (inSlot && slotKey == "notes") txnNote = text
                         }
                     }
                     inPrice -> {
-                        when (tag) {
-                            "commodity" -> inPriceCommodity = false
-                            "currency" -> inPriceCurrency = false
-                            "time" -> inPriceTime = false
-                            "id" -> {
+                        when {
+                            raw.equals("price:commodity", ignoreCase = true) || tag == "commodity" -> inPriceCommodity = false
+                            raw.equals("price:currency", ignoreCase = true) || tag == "currency" -> inPriceCurrency = false
+                            raw.equals("price:time", ignoreCase = true) || tag == "time" -> inPriceTime = false
+                            raw.equals("cmdty:id", ignoreCase = true) || tag == "id" -> {
                                 if (inPriceCommodity && text.isNotBlank()) {
                                     priceCommodity = normalizeImportedCurrency(text, "")
                                 } else if (inPriceCurrency && text.isNotBlank()) {
                                     priceCurrency = normalizeImportedCurrency(text, "")
                                 }
                             }
-                            "date" -> if (inPriceTime && text.isNotBlank()) {
+                            raw.equals("ts:date", ignoreCase = true) || tag == "date" -> if (inPriceTime && text.isNotBlank()) {
                                 priceDateKey = if (text.length >= 10 && text[4] == '-' && text[7] == '-') {
                                     text.substring(0, 10)
                                 } else {
                                     isoDateFormatter.format(java.util.Date(dateParser.parse(text)))
                                 }
                             }
-                            "source" -> if (text.isNotBlank()) priceSource = text.take(24)
-                            "value" -> priceValueStr = text
-                            "price" -> {
+                            raw.equals("price:source", ignoreCase = true) || tag == "source" -> if (text.isNotBlank()) priceSource = text.take(24)
+                            raw.equals("price:value", ignoreCase = true) || tag == "value" -> priceValueStr = text
+                            raw.equals("price", ignoreCase = true) || raw.equals("gnc:price", ignoreCase = true) -> {
                                 val numericRate = parseGnuCashFractionToDouble(priceValueStr)
                                 if (numericRate > 0.0 && priceDateKey.length == 10 && priceCommodity.isNotBlank() && priceCurrency.isNotBlank()) {
                                     when {
@@ -515,15 +606,19 @@ object GnuCashImporter {
             )
         }
 
+        val validTxnIds = HashSet<String>(validSplits.size)
+        for (s in validSplits) validTxnIds.add(s.transactionId)
+        val validTransactions = transactions.filter { it.id in validTxnIds }
+
         val currencies = HashSet<String>()
         normalizedAccounts.forEach { currencies.add(it.currency) }
-        transactions.forEach { currencies.add(it.currencyCode) }
+        validTransactions.forEach { currencies.add(it.currencyCode) }
         historicalRates.forEach { currencies.add(it.currencyCode) }
 
         return ParsedGnuCashBook(
             formatLabel = "GnuCash XML",
             accounts = normalizedAccounts,
-            transactions = transactions,
+            transactions = validTransactions,
             splits = validSplits,
             detectedCurrencies = currencies,
             historicalRates = historicalRates
@@ -964,19 +1059,38 @@ object GnuCashImporter {
 
     private fun normalizeImportedCurrency(raw: String, fallback: String): String {
         val trimmed = raw.trim().uppercase(Locale.US)
-        if (trimmed.isBlank()) return fallback
+        if (trimmed.isBlank() || trimmed.equals("TEMPLATE", ignoreCase = true)) return fallback
         val known = SupportedCurrencies.ALL.firstOrNull { it.code == trimmed }
         if (known != null) return known.code
-        if (trimmed.length == 3 && trimmed.all { it.isLetter() }) return trimmed
+        // Preserve standard ISO 4217 currencies (e.g. JPY, CAD, AUD) and custom GnuCash commodities/stocks (e.g. GRAM, AAPL, USDT)
+        if (trimmed.length in 2..12 && trimmed.all { it.isLetterOrDigit() || it == '_' || it == '-' }) {
+            return trimmed
+        }
         return SupportedCurrencies.normalizeCode(trimmed)
     }
 
+    private fun parseGnuCashColorHex(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("#") && (trimmed.length == 7 || trimmed.length == 9)) {
+            return trimmed
+        }
+        val rgbMatch = Regex("""^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$""", RegexOption.IGNORE_CASE)
+            .matchEntire(trimmed)
+        if (rgbMatch != null) {
+            val r = rgbMatch.groupValues[1].toIntOrNull()?.coerceIn(0, 255) ?: return null
+            val g = rgbMatch.groupValues[2].toIntOrNull()?.coerceIn(0, 255) ?: return null
+            val b = rgbMatch.groupValues[3].toIntOrNull()?.coerceIn(0, 255) ?: return null
+            return String.format(Locale.US, "#%02X%02X%02X", r, g, b)
+        }
+        return null
+    }
+
     private fun mapGnuCashAccountType(raw: String): AccountType = when (raw.uppercase(Locale.US)) {
-        "ASSET", "BANK", "CASH", "STOCK", "MUTUAL", "RECEIVABLE", "TRADING" -> AccountType.ASSET
+        "ASSET", "BANK", "CASH", "STOCK", "MUTUAL", "RECEIVABLE" -> AccountType.ASSET
         "LIABILITY", "CREDIT", "PAYABLE" -> AccountType.LIABILITY
         "INCOME" -> AccountType.INCOME
         "EXPENSE" -> AccountType.EXPENSE
-        "EQUITY" -> AccountType.EQUITY
+        "EQUITY", "TRADING" -> AccountType.EQUITY
         else -> AccountType.ASSET
     }
 
@@ -1032,6 +1146,7 @@ object GnuCashImporter {
      */
     private class FastDateParser {
         private val cal = GregorianCalendar()
+        private val utcCal = GregorianCalendar(java.util.TimeZone.getTimeZone("UTC"))
         private val fallbackFormats: List<SimpleDateFormat> by lazy {
             listOf(
                 "yyyy-MM-dd HH:mm:ss Z",
@@ -1056,6 +1171,7 @@ object GnuCashImporter {
                     var hh = 12
                     var mm = 0
                     var ss = 0
+                    var tzOffsetMinutes: Int? = null
                     if (s.length >= 19 && (s[10] == ' ' || s[10] == 'T') && s[13] == ':' && s[16] == ':') {
                         val hParsed = parseDigits(s, 11, 2)
                         val mParsed = parseDigits(s, 14, 2)
@@ -1064,7 +1180,31 @@ object GnuCashImporter {
                             hh = hParsed
                             mm = mParsed
                             ss = sParsed
+                            // Parse optional GnuCash timezone offset: " +0300", " -0500", "+03:00", or "Z"
+                            var idx = 19
+                            while (idx < s.length && s[idx] == ' ') idx++
+                            if (idx < s.length) {
+                                when (val ch = s[idx]) {
+                                    'Z', 'z' -> tzOffsetMinutes = 0
+                                    '+', '-' -> {
+                                        val sign = if (ch == '-') -1 else 1
+                                        val rest = s.substring(idx + 1).replace(":", "")
+                                        if (rest.length >= 4) {
+                                            val offH = parseDigits(rest, 0, 2)
+                                            val offM = parseDigits(rest, 2, 2)
+                                            if (offH in 0..23 && offM in 0..59) {
+                                                tzOffsetMinutes = sign * (offH * 60 + offM)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
+                    }
+                    if (tzOffsetMinutes != null) {
+                        utcCal.clear()
+                        utcCal.set(y, m - 1, d, hh, mm, ss)
+                        return utcCal.timeInMillis - tzOffsetMinutes * 60_000L
                     }
                     cal.clear()
                     cal.set(y, m - 1, d, hh, mm, ss)

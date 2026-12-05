@@ -23,7 +23,11 @@ data class AccountEntity(
     val colorHex: String? = null,
     val description: String = "",
     val isPlaceholder: Boolean = false,
-    val isHidden: Boolean = false
+    val isHidden: Boolean = false,
+    val gnuCashType: String? = null,
+    val accountCode: String = "",
+    val commoditySpace: String = "CURRENCY",
+    val commodityScu: Int = 100
 )
 
 @Entity(
@@ -38,7 +42,8 @@ data class TransactionEntity(
     val transactionNumber: String = "",
     val currencyCode: String = SupportedCurrencies.DEFAULT_CODE,
     val isRecurring: Boolean = false,
-    val recurrenceRule: String? = null
+    val recurrenceRule: String? = null,
+    val dateEntered: Long = 0L
 )
 
 @Entity(
@@ -67,7 +72,9 @@ data class SplitEntity(
     val type: SplitType,
     val currencyCode: String = SupportedCurrencies.DEFAULT_CODE,
     val memo: String = "",
-    val reconciledState: String = "n"
+    val reconciledState: String = "n",
+    val valueCents: Long = amountCents,
+    val action: String = ""
 )
 
 @Entity(tableName = "scheduled_transactions")

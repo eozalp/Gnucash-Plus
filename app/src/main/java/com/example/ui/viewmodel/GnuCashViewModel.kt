@@ -82,7 +82,8 @@ enum class ReportPeriod {
     LAST_6_MONTHS,
     THIS_YEAR,
     LAST_12_MONTHS,
-    ALL_TIME
+    ALL_TIME,
+    CUSTOM
 }
 
 data class CategoryExpense(
@@ -185,6 +186,9 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     private val _reportPeriod = MutableStateFlow(ReportPeriod.THIS_MONTH)
     val reportPeriod: StateFlow<ReportPeriod> = _reportPeriod.asStateFlow()
 
+    private val _customReportRange = MutableStateFlow(loadInitialCustomReportRange())
+    val customReportRange: StateFlow<Pair<Long, Long>> = _customReportRange.asStateFlow()
+
     private val _reportCategoryMode = MutableStateFlow(0) // 0 = Expense, 1 = Income
     private val _reportSelectedCategoryId = MutableStateFlow<String?>(null)
     private val _reportInspectedAccountId = MutableStateFlow("")
@@ -273,6 +277,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     // Background-Computed Rich Reports Dashboard (0 main-thread math, uses historical FX snapshots)
     private data class ReportFilterTuple(
         val period: ReportPeriod,
+        val customRange: Pair<Long, Long>,
         val categoryMode: Int,
         val selectedCategoryId: String?,
         val inspectedAccountId: String,
@@ -281,13 +286,13 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     )
 
     private val reportFilterFlow = combine(
-        _reportPeriod,
+        combine(_reportPeriod, _customReportRange) { period, custom -> period to custom },
         _reportCategoryMode,
         _reportSelectedCategoryId,
         _reportInspectedAccountId,
         combine(_baseCurrency, _language) { bc, lang -> bc to lang }
-    ) { period, catMode, selCat, inspAcc, (bc, lang) ->
-        ReportFilterTuple(period, catMode, selCat, inspAcc, bc, lang)
+    ) { (period, custom), catMode, selCat, inspAcc, (bc, lang) ->
+        ReportFilterTuple(period, custom, catMode, selCat, inspAcc, bc, lang)
     }
 
     val reportsDashboardState: StateFlow<ReportsDashboardState> = combine(
@@ -307,12 +312,25 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             ?: inspectable.firstOrNull()?.id.orEmpty()
 
         val inspectedAcc = inspectable.firstOrNull { it.id == resolvedInspectedId }
-        val range = ReportAnalytics.resolvePeriodRange(filters.period, txns)
+        val range = ReportAnalytics.resolvePeriodRange(
+            period = filters.period,
+            allTransactions = txns,
+            customRange = filters.customRange
+        )
         val targetType = if (filters.categoryMode == 0) AccountType.EXPENSE else AccountType.INCOME
 
         val cashFlow = ReportAnalytics.computeCashFlowSummary(txns, accounts, range, rates, filters.baseCurrency, histRates)
         val netWorthSeries = ReportAnalytics.computeNetWorthSeries(txns, accounts, filters.period, range, rates, filters.baseCurrency, filters.language, histRates)
-        val monthlyFlow = ReportAnalytics.computeMonthlyCashFlow(txns, accounts, filters.period, rates, filters.baseCurrency, filters.language, historicalRates = histRates)
+        val monthlyFlow = ReportAnalytics.computeMonthlyCashFlow(
+            transactions = txns,
+            accounts = accounts,
+            period = filters.period,
+            ratesMap = rates,
+            baseCurrency = filters.baseCurrency,
+            language = filters.language,
+            historicalRates = histRates,
+            customRange = if (filters.period == ReportPeriod.CUSTOM) range else null
+        )
         val categoryItems = ReportAnalytics.computeCategoryBreakdown(txns, accounts, targetType, range, rates, filters.baseCurrency, histRates)
         val topTxns = ReportAnalytics.computeTopTransactions(
             transactions = txns,
@@ -344,6 +362,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         ReportsDashboardState(
             isReady = true,
             period = filters.period,
+            rangeStartMs = range.first,
+            rangeEndMs = range.second,
             categoryMode = filters.categoryMode,
             selectedCategoryId = filters.selectedCategoryId,
             inspectedAccountId = resolvedInspectedId,
@@ -635,6 +655,49 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     fun setReportPeriod(period: ReportPeriod) {
         _reportPeriod.value = period
         _reportSelectedCategoryId.value = null
+    }
+
+    fun setCustomReportRange(startMs: Long, endMs: Long) {
+        val normalized = normalizeCustomRange(startMs, endMs)
+        _customReportRange.value = normalized
+        sharedPrefs.edit()
+            .putLong("custom_report_start_ms", normalized.first)
+            .putLong("custom_report_end_ms", normalized.second)
+            .apply()
+        _reportPeriod.value = ReportPeriod.CUSTOM
+        _reportSelectedCategoryId.value = null
+    }
+
+    private fun loadInitialCustomReportRange(): Pair<Long, Long> {
+        val savedStart = sharedPrefs.getLong("custom_report_start_ms", 0L)
+        val savedEnd = sharedPrefs.getLong("custom_report_end_ms", 0L)
+        if (savedStart > 0L && savedEnd > 0L) {
+            return normalizeCustomRange(savedStart, savedEnd)
+        }
+        val cal = Calendar.getInstance()
+        val end = cal.timeInMillis
+        cal.add(Calendar.DAY_OF_YEAR, -29)
+        return normalizeCustomRange(cal.timeInMillis, end)
+    }
+
+    private fun normalizeCustomRange(a: Long, b: Long): Pair<Long, Long> {
+        val low = minOf(a, b)
+        val high = maxOf(a, b)
+        val startCal = Calendar.getInstance().apply {
+            timeInMillis = low
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val endCal = Calendar.getInstance().apply {
+            timeInMillis = high
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        }
+        return startCal.timeInMillis to endCal.timeInMillis
     }
 
     fun setReportCategoryMode(mode: Int) {
@@ -1233,6 +1296,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 cal.timeInMillis to end
             }
             ReportPeriod.ALL_TIME -> 0L to Long.MAX_VALUE
+            ReportPeriod.CUSTOM -> _customReportRange.value
         }
     }
 }

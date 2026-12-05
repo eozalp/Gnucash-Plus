@@ -170,6 +170,7 @@ class MainActivity : ComponentActivity() {
                         val txnFilterAccount by viewModel.txnFilterAccount.collectAsStateWithLifecycle()
 
                         val reportPeriod by viewModel.reportPeriod.collectAsStateWithLifecycle()
+                        val customReportRange by viewModel.customReportRange.collectAsStateWithLifecycle()
                         val reportsDashboardState by viewModel.reportsDashboardState.collectAsStateWithLifecycle()
 
                         val selectedAccountId by viewModel.selectedAccountId.collectAsStateWithLifecycle()
@@ -468,7 +469,11 @@ class MainActivity : ComponentActivity() {
                                             ReportsScreen(
                                                 dashboardState = reportsDashboardState,
                                                 currentPeriod = reportPeriod,
+                                                customRange = customReportRange,
                                                 onPeriodSelected = { viewModel.setReportPeriod(it) },
+                                                onCustomRangeSelected = { startMs, endMs ->
+                                                    viewModel.setCustomReportRange(startMs, endMs)
+                                                },
                                                 onCategoryModeChange = { viewModel.setReportCategoryMode(it) },
                                                 onSelectCategory = { viewModel.setReportSelectedCategory(it) },
                                                 onSelectInspectedAccount = { viewModel.setReportInspectedAccount(it) },

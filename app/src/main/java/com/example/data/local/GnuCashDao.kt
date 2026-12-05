@@ -7,6 +7,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.Upsert
 import com.example.model.VoiceMemoStatus
 import kotlinx.coroutines.flow.Flow
 
@@ -28,10 +29,10 @@ interface GnuCashDao {
     @Query("SELECT * FROM accounts WHERE id = :id LIMIT 1")
     suspend fun getAccountById(id: String): AccountEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertAccount(account: AccountEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertAccounts(accounts: List<AccountEntity>)
 
     @Update
@@ -53,10 +54,10 @@ interface GnuCashDao {
     @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
     suspend fun getTransactionById(id: String): TransactionEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertTransaction(transaction: TransactionEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertTransactions(transactions: List<TransactionEntity>)
 
     @Query("DELETE FROM transactions WHERE id = :id")
@@ -75,7 +76,7 @@ interface GnuCashDao {
     @Query("SELECT * FROM splits WHERE accountId = :accountId")
     fun getSplitsForAccountFlow(accountId: String): Flow<List<SplitEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertSplits(splits: List<SplitEntity>)
 
     @Query("DELETE FROM splits WHERE transactionId = :transactionId")

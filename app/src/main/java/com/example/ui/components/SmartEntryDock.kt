@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -379,113 +380,124 @@ fun SmartEntryDock(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 12.dp, vertical = if (showCalculator) 6.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (showCalculator) 5.dp else 8.dp)
             ) {
-                // 1. Borderless Interactive Live Preview Strip
-                AnimatedVisibility(
-                    visible = currentText.trim().length >= 2 && (livePreview != null || activeMathAtCursor != null),
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically()
+                // Upper contextual area (Live Preview + Autosuggestions) shrinks/scrolls if vertical space is tight,
+                // guaranteeing the composer row and all 6 rows of the Calculator Keyboard are NEVER clipped.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(if (showCalculator) 5.dp else 8.dp)
                 ) {
-                    LiveSmartPreviewCard(
-                        preview = livePreview,
-                        activeMath = activeMathAtCursor,
-                        accountMap = accountMap,
-                        quickSources = quickSourceAccounts,
-                        quickTargets = quickTargetAccounts,
-                        pickerMode = activePickerMode,
-                        expanded = previewExpanded,
-                        isTurkish = isTurkish,
-                        onToggleExpand = { previewExpanded = !previewExpanded },
-                        onTogglePicker = { mode ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            activePickerMode = if (activePickerMode == mode) PreviewPickerMode.NONE else mode
-                        },
-                        onPickSourceAccount = { acc ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            setFullText(SmartSyntaxEditor.replaceSourceAccount(currentText, acc.name))
-                            activePickerMode = PreviewPickerMode.NONE
-                        },
-                        onPickTargetAccount = { acc ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            setFullText(SmartSyntaxEditor.replaceTargetAccount(currentText, acc.name))
-                            activePickerMode = PreviewPickerMode.NONE
-                        },
-                        onSwapFlow = { fromName, toName ->
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            setFullText(SmartSyntaxEditor.swapFlowDirection(currentText, fromName, toName))
-                            activePickerMode = PreviewPickerMode.NONE
-                        },
-                        onPickDateToken = { token ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            setFullText(SmartSyntaxEditor.setDateSigil(currentText, token))
-                            activePickerMode = PreviewPickerMode.NONE
-                        },
-                        onOpenCalendarPicker = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            activePickerMode = PreviewPickerMode.NONE
-                            showDatePickerDialog = true
-                        },
-                        onEvaluateMath = { evaluateActiveMathInline() }
-                    )
-                }
-
-                // 2. Context-Guided Autosuggestion Strip (Borderless Tonal Pills)
-                AnimatedVisibility(
-                    visible = autocompleteResult.suggestions.isNotEmpty(),
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("autosuggestion_strip"),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    // 1. Borderless Interactive Live Preview Strip
+                    AnimatedVisibility(
+                        visible = currentText.trim().length >= 2 && (livePreview != null || activeMathAtCursor != null),
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
                     ) {
-                        if (autocompleteResult.contextLabel.isNotBlank()) {
-                            Text(
-                                text = autocompleteResult.contextLabel.uppercase(),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.6.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 2.dp, end = 4.dp),
-                                maxLines = 1
-                            )
-                        }
+                        LiveSmartPreviewCard(
+                            preview = livePreview,
+                            activeMath = activeMathAtCursor,
+                            accountMap = accountMap,
+                            quickSources = quickSourceAccounts,
+                            quickTargets = quickTargetAccounts,
+                            pickerMode = activePickerMode,
+                            expanded = previewExpanded,
+                            compactMode = showCalculator,
+                            isTurkish = isTurkish,
+                            onToggleExpand = { previewExpanded = !previewExpanded },
+                            onTogglePicker = { mode ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                activePickerMode = if (activePickerMode == mode) PreviewPickerMode.NONE else mode
+                            },
+                            onPickSourceAccount = { acc ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                setFullText(SmartSyntaxEditor.replaceSourceAccount(currentText, acc.name))
+                                activePickerMode = PreviewPickerMode.NONE
+                            },
+                            onPickTargetAccount = { acc ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                setFullText(SmartSyntaxEditor.replaceTargetAccount(currentText, acc.name))
+                                activePickerMode = PreviewPickerMode.NONE
+                            },
+                            onSwapFlow = { fromName, toName ->
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                setFullText(SmartSyntaxEditor.swapFlowDirection(currentText, fromName, toName))
+                                activePickerMode = PreviewPickerMode.NONE
+                            },
+                            onPickDateToken = { token ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                setFullText(SmartSyntaxEditor.setDateSigil(currentText, token))
+                                activePickerMode = PreviewPickerMode.NONE
+                            },
+                            onOpenCalendarPicker = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                activePickerMode = PreviewPickerMode.NONE
+                                showDatePickerDialog = true
+                            },
+                            onEvaluateMath = { evaluateActiveMathInline() }
+                        )
+                    }
 
-                        autocompleteResult.suggestions.forEach { sug ->
-                            SuggestionChipItem(
-                                suggestion = sug,
-                                primaryAccent = primaryAccent,
-                                dateAccent = dateAccent,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (sug.id == SmartAutocompleteEngine.DATE_CALENDAR_PICKER_ID) {
-                                        activePickerMode = PreviewPickerMode.NONE
-                                        showDatePickerDialog = true
-                                    } else {
-                                        val prevText = inputValue.text
-                                        val prevCursor = inputValue.selection.end
-                                        val updated = replaceRangeAtCursor(
-                                            start = sug.replaceRange.first,
-                                            end = sug.replaceRange.last + 1,
-                                            insertion = sug.insertText
-                                        )
-                                        applyAutoSwitchIfEnabled(
-                                            newValue = updated,
-                                            trigger = SmartInputTrigger.PICKED_SUGGESTION,
-                                            previousText = prevText,
-                                            previousCursorPos = prevCursor,
-                                            suggestionKind = sug.kind,
-                                            insertedText = sug.insertText
-                                        )
+                    // 2. Context-Guided Autosuggestion Strip (Borderless Tonal Pills)
+                    AnimatedVisibility(
+                        visible = autocompleteResult.suggestions.isNotEmpty(),
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .testTag("autosuggestion_strip"),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (autocompleteResult.contextLabel.isNotBlank()) {
+                                Text(
+                                    text = autocompleteResult.contextLabel.uppercase(),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.6.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 2.dp, end = 4.dp),
+                                    maxLines = 1
+                                )
+                            }
+
+                            autocompleteResult.suggestions.forEach { sug ->
+                                SuggestionChipItem(
+                                    suggestion = sug,
+                                    primaryAccent = primaryAccent,
+                                    dateAccent = dateAccent,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (sug.id == SmartAutocompleteEngine.DATE_CALENDAR_PICKER_ID) {
+                                            activePickerMode = PreviewPickerMode.NONE
+                                            showDatePickerDialog = true
+                                        } else {
+                                            val prevText = inputValue.text
+                                            val prevCursor = inputValue.selection.end
+                                            val updated = replaceRangeAtCursor(
+                                                start = sug.replaceRange.first,
+                                                end = sug.replaceRange.last + 1,
+                                                insertion = sug.insertText
+                                            )
+                                            applyAutoSwitchIfEnabled(
+                                                newValue = updated,
+                                                trigger = SmartInputTrigger.PICKED_SUGGESTION,
+                                                previousText = prevText,
+                                                previousCursorPos = prevCursor,
+                                                suggestionKind = sug.kind,
+                                                insertedText = sug.insertText
+                                            )
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }
@@ -699,7 +711,7 @@ fun SmartEntryDock(
                                     }
                                     .testTag("voice_manual_input"),
                                 shape = RoundedCornerShape(16.dp),
-                                maxLines = 3,
+                                maxLines = if (showCalculator) 2 else 3,
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 14.sp,
@@ -874,6 +886,7 @@ private fun LiveSmartPreviewCard(
     quickTargets: List<Account>,
     pickerMode: PreviewPickerMode,
     expanded: Boolean,
+    compactMode: Boolean = false,
     isTurkish: Boolean,
     onToggleExpand: () -> Unit,
     onTogglePicker: (PreviewPickerMode) -> Unit,
@@ -906,8 +919,8 @@ private fun LiveSmartPreviewCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 12.dp, vertical = if (compactMode) 7.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactMode) 5.dp else 8.dp)
         ) {
             if (hasValidParse) {
                 val proposals = preview!!.proposals
@@ -1035,8 +1048,9 @@ private fun LiveSmartPreviewCard(
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1
                                 )
+                                val legsVisible = expanded || (!compactMode && proposals.size <= 3)
                                 Icon(
-                                    imageVector = if (expanded || proposals.size <= 3) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    imageVector = if (legsVisible) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
@@ -1262,12 +1276,12 @@ private fun LiveSmartPreviewCard(
                     }
                 }
 
-                // Multi-Split Legs Breakdown
-                val showLegs = proposals.size >= 2 && (proposals.size <= 3 || expanded)
+                // Multi-Split Legs Breakdown (auto-collapsed while calculator keyboard is open unless tapped)
+                val showLegs = proposals.size >= 2 && (expanded || (!compactMode && proposals.size <= 3))
                 if (showLegs) {
                     val grandSumCents = proposals.sumOf { it.amountCents }.coerceAtLeast(1L)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         proposals.forEach { p ->
                             val fromName = accountMap[p.fromAccountId]?.name ?: "?"
                             val toName = accountMap[p.toAccountId]?.name ?: "?"
@@ -1423,7 +1437,7 @@ private fun InlineCalculatorKeyboard(
     }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         modifier = Modifier
             .fillMaxWidth()
@@ -1432,26 +1446,26 @@ private fun InlineCalculatorKeyboard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             // Top Utility Row: [ABC] + Currencies + Space + Luminous `= Result` Pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
                     onClick = onSwitchToText,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
                     modifier = Modifier
-                        .height(40.dp)
+                        .height(34.dp)
                         .testTag("calc_switch_text_button")
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 11.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp)
                     ) {
                         Text(
                             text = "ABC",
@@ -1466,11 +1480,11 @@ private fun InlineCalculatorKeyboard(
                 quickCurrencies.forEach { (sym, ins) ->
                     Surface(
                         onClick = { onKey(ins) },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier
-                            .height(40.dp)
-                            .width(40.dp)
+                            .height(34.dp)
+                            .width(38.dp)
                             .testTag("calc_cur_$sym")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -1487,10 +1501,10 @@ private fun InlineCalculatorKeyboard(
 
                 Surface(
                     onClick = { onKey(" ") },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier
-                        .height(40.dp)
+                        .height(34.dp)
                         .weight(1f)
                         .testTag("calc_space_key")
                 ) {
@@ -1507,21 +1521,21 @@ private fun InlineCalculatorKeyboard(
                 Surface(
                     onClick = { if (activeMath != null) onEvaluate() },
                     enabled = activeMath != null,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = if (activeMath != null) primaryAccent else MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier
-                        .height(40.dp)
+                        .height(34.dp)
                         .testTag("calc_eval_button")
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 14.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp)
                     ) {
                         Text(
                             text = if (activeMath != null) "= ${activeMath.formattedResult}" else "=",
                             fontFamily = SpaceGroteskFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
+                            fontSize = 13.sp,
                             color = if (activeMath != null) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                             maxLines = 1
                         )
@@ -1541,7 +1555,7 @@ private fun InlineCalculatorKeyboard(
             rows.forEach { rowKeys ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     rowKeys.forEach { key ->
                         val isOperator = key in setOf("÷", "×", "−", "+", "%", "()")
@@ -1573,11 +1587,11 @@ private fun InlineCalculatorKeyboard(
                                     else -> onKey(key)
                                 }
                             },
-                            shape = RoundedCornerShape(13.dp),
+                            shape = RoundedCornerShape(11.dp),
                             color = bg,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .height(42.dp)
                                 .testTag("calc_key_$key")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -1586,13 +1600,13 @@ private fun InlineCalculatorKeyboard(
                                         imageVector = Icons.AutoMirrored.Filled.Backspace,
                                         contentDescription = if (isTurkish) "Sil" else "Backspace",
                                         tint = fg,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 } else {
                                     Text(
                                         text = key,
                                         fontFamily = SpaceGroteskFontFamily,
-                                        fontSize = if (key == "AC" || key == "()" || key == "00") 15.sp else 19.sp,
+                                        fontSize = if (key == "AC" || key == "()" || key == "00") 14.sp else 18.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = fg
                                     )
