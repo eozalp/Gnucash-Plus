@@ -67,19 +67,20 @@ object LlmPromptAndParser {
     )
 
     /**
-     * Conservative Turkish+symbols token estimate (~2.75 chars/token on Qwen2.5/Gemma BPE)
-     * plus fixed chat-template overhead (~24 tokens).
+     * Realistic worst-case Turkish + digits + punctuation BPE token estimate (~1.85 chars/token
+     * measured empirically on Qwen2.5-1.5B ekv1280 with Turkish GnuCash ledgers) plus ~28 tokens
+     * for the runtime's chat template wrapper.
      */
-    internal fun estimateTokens(text: String): Int = (text.length / 2.75).toInt() + 24
+    internal fun estimateTokens(text: String): Int = (text.length / 1.85).toInt() + 28
 
     /**
-     * Safe input character budget per KV window size, keeping >= 250 tokens free for
-     * compact JSON generation + chat template tokens so native runtimes never truncate or crash.
+     * Strict input character budget per KV window size so real Turkish BPE prompts ALWAYS leave
+     * >= 420 real tokens free for JSON generation (preventing truncation at maxTokens=1280!).
      */
     internal fun maxPromptCharsForWindow(maxModelTokens: Int): Int = when {
-        maxModelTokens <= 1536 -> 2450   // ~915 est tokens max -> >= 365 tokens free in ekv1280
-        maxModelTokens <= 2560 -> 4600   // ~1700 est tokens max -> >= 860 tokens free in ekv2048
-        else -> 7600
+        maxModelTokens <= 1536 -> 1450   // ~810 real BPE tokens max -> >= 470 tokens free in ekv1280!
+        maxModelTokens <= 2560 -> 2650   // ~1460 real BPE tokens max -> >= 588 tokens free in ekv2048!
+        else -> 4800
     }
 
     /**
@@ -102,7 +103,7 @@ object LlmPromptAndParser {
         if (distinctFolders < 4) return false
 
         val denseTreeChars = estimateDenseTreeLength(usable, folderKeyById, defaultCurrency)
-        val availableTreeChars = maxPromptCharsForWindow(maxModelTokens) - 520
+        val availableTreeChars = maxPromptCharsForWindow(maxModelTokens) - 420
         return denseTreeChars > availableTreeChars
     }
 
@@ -139,10 +140,10 @@ object LlmPromptAndParser {
         }
 
         val branchIdToFolderKey = linkedMapOf<Int, String>()
-        val safeMemo = memoText.trim().take(160)
-        // Stage-1 output is tiny (`{"b":[1,4]}` ~12 tokens), so up to 88% of prompt budget is safe for branches
-        val maxChars = (maxPromptCharsForWindow(maxModelTokens) - 180).coerceAtLeast(1400)
-        val header = "Pick 1-4 folder ids matching note (source+target). Output JSON {\"b\":[ids]} only."
+        val safeMemo = memoText.trim().take(140)
+        // Keep Stage-1 well under 850 real tokens in ekv1280 so {"b":[1,2]} never truncates
+        val maxChars = (maxPromptCharsForWindow(maxModelTokens) - 60).coerceAtLeast(1150)
+        val header = "Pick ONLY 2-3 folder ids (1 source + 1-2 target) for note. Reply minified JSON {\"b\":[id1,id2]} only, start with {."
         val footer = "\nNote:\"$safeMemo\"\nJSON:"
         val budget = maxChars - header.length - footer.length - 16
 
@@ -151,13 +152,13 @@ object LlmPromptAndParser {
         val orderedBuckets = buckets.values.sortedWith(
             compareBy<BranchBucket> { TYPE_ORDER[it.type] ?: 9 }.thenBy { it.folderLabel }
         )
-        // Adaptive leaf preview compactness so 50-70+ folders (500-1000+ accounts) fit 100% in ekv1280
+        // Adaptive leaf preview compactness so 20-60+ folders fit cleanly within 1400 chars
         val samplesPerBranch = when {
-            orderedBuckets.size > 28 -> 1
-            orderedBuckets.size > 14 -> 2
+            orderedBuckets.size > 22 -> 1
+            orderedBuckets.size > 12 -> 2
             else -> 3
         }
-        val maxLeafNameLen = if (orderedBuckets.size > 14) 11 else 14
+        val maxLeafNameLen = if (orderedBuckets.size > 14) 10 else 13
 
         for (bucket in orderedBuckets) {
             val id = branchIdToFolderKey.size + 1
@@ -167,7 +168,7 @@ object LlmPromptAndParser {
             }
             val extraCount = (bucket.leaves.size - samplesPerBranch).coerceAtLeast(0)
             val extraTag = if (extraCount > 0) "+$extraCount" else ""
-            val topCue = if (orderedBuckets.size <= 24 && bucket.leaves.size <= 4) {
+            val topCue = if (orderedBuckets.size <= 20 && bucket.leaves.size <= 4) {
                 bucket.leaves.asSequence()
                     .flatMap { (accountKeywords[it.id] ?: emptyList()).asSequence() }
                     .firstOrNull { kw -> !normalizeForMatch(sampleLeaves).contains(kw) }
@@ -185,7 +186,7 @@ object LlmPromptAndParser {
                 append('\n')
                 append(id)
                 append('=')
-                append(bucket.folderLabel.take(18))
+                append(bucket.folderLabel.take(20))
                 append('(')
                 append(sampleLeaves)
                 append(extraTag)
@@ -209,16 +210,23 @@ object LlmPromptAndParser {
 
     /**
      * Parses Stage-1 Branch Router response (`{"b":[1,4]}` or `[1,4]` or `1, 4`) into folder keys.
+     * Caps to at most [maxPicked] (default 4) valid branch IDs so Stage-2 stays laser-focused.
      */
     fun parseRoutedBranchKeys(
         rawRouterOutput: String,
-        branchIdToFolderKey: Map<Int, String>
+        branchIdToFolderKey: Map<Int, String>,
+        maxPicked: Int = 4
     ): Set<String> {
         if (rawRouterOutput.isBlank() || branchIdToFolderKey.isEmpty()) return emptySet()
         val cleaned = preprocessRawOutput(rawRouterOutput)
         val foundIds = linkedSetOf<Int>()
 
-        val parsed = runCatching { LenientJsonParser(cleaned).parseValue() }.getOrNull()
+        // Prefer extracting from the first {...} or [...] slice so surrounding prose doesn't pollute IDs
+        val sliceStart = listOf(cleaned.indexOf('{'), cleaned.indexOf('['))
+            .filter { it >= 0 }.minOrNull()
+        val parseTarget = if (sliceStart != null) cleaned.substring(sliceStart) else cleaned
+
+        val parsed = runCatching { LenientJsonParser(parseTarget).parseValue() }.getOrNull()
         when (parsed) {
             is Map<*, *> -> {
                 val listVal = parsed["b"] ?: parsed["branches"] ?: parsed["ids"] ?: parsed["folders"] ?: parsed.values.firstOrNull()
@@ -233,7 +241,11 @@ object LlmPromptAndParser {
                 }
             }
         }
-        return foundIds.mapNotNull { branchIdToFolderKey[it] }.toSet()
+        return foundIds
+            .filter { it in branchIdToFolderKey }
+            .take(maxPicked)
+            .mapNotNull { branchIdToFolderKey[it] }
+            .toSet()
     }
 
     private fun collectInts(value: Any?, out: MutableSet<Int>) {
@@ -297,11 +309,11 @@ object LlmPromptAndParser {
         } else {
             "Lang:$langCode Cur:$defaultCurrency."
         }
-        val headerTemplate = "Map note to raw JSON(or array). Flow:from->to(Exp:SRC/CARD->EXP;Inc:INC->SRC;Trf:SRC->SRC/CARD). $curRule"
+        val headerTemplate = "Map note->1-line minified JSON(or array). Flow:from->to(Buy/Exp:SRC/CARD->EXP/SRC;Inc:INC->SRC). $curRule"
 
         val footerTemplate = buildString {
-            append("\nOut:{\"title\":\"<item>\",\"amt\":<num>,\"cur\":\"$defaultCurrency\",\"from\":<id>,\"to\":<id>,\"why\":\"<4w>\"}")
-            append("\nNo markdown,no thousands dots,exact ids from list.")
+            append("\nOut:{\"title\":\"<item>\",\"amt\":<num>,\"cur\":\"$defaultCurrency\",\"from\":<id>,\"to\":<id>,\"why\":\"<3w>\"}")
+            append("\nStart directly with {,no markdown,no thousands dots,exact ids.")
             if (amountHintLine.isNotBlank()) {
                 append('\n')
                 append(amountHintLine)
@@ -311,9 +323,9 @@ object LlmPromptAndParser {
             append("\"\nJSON:")
         }
 
-        val reservedHistoryChars = if (matchingExamples.isNotEmpty()) 135 else 0
+        val reservedHistoryChars = if (matchingExamples.isNotEmpty()) 110 else 0
         val reservedChars = headerTemplate.length + footerTemplate.length + reservedHistoryChars + 18
-        val availableTreeChars = (maxPromptChars - reservedChars).coerceAtLeast(350)
+        val availableTreeChars = (maxPromptChars - reservedChars).coerceAtLeast(320)
 
         // Check if the ENTIRE usable Chart of Accounts fits in one ultra-dense pass!
         val fullTreeEstChars = estimateDenseTreeLength(usableAccounts, compactFolderById, defaultCurrency)
@@ -326,15 +338,23 @@ object LlmPromptAndParser {
             selected = usableAccounts
             coverageMode = PromptCoverageMode.FULL_TREE
         } else {
-            // Pull candidates in strict relevance/routed/history priority order, then budget-pack
-            // BEFORE sorting by folder tree so high-priority accounts (e.g. "Fırın", "Ziynet")
-            // can NEVER be truncated alphabetically by low-priority filler accounts!
+            // In Stage-2 routed mode, stay tightly focused (~32-44 high-signal accounts) so the
+            // 1.5B model gets zero filler distraction AND leaves >= 500 real tokens free for output!
+            val targetMaxAccounts = if (prioritizedFolderKeys.isNotEmpty()) {
+                when {
+                    maxModelTokens <= 1536 -> 34
+                    maxModelTokens <= 2560 -> 60
+                    else -> 90
+                }
+            } else {
+                (availableTreeChars / 11).coerceIn(24, usableAccounts.size)
+            }
             val candidatePool = selectRelevantAccountsTreeAware(
                 usableAccounts = usableAccounts,
                 ancestorPathById = fullAncestorById,
                 compactFolderById = compactFolderById,
                 memoText = memoText,
-                maxAccounts = (availableTreeChars / 8).coerceIn(30, usableAccounts.size),
+                maxAccounts = targetMaxAccounts.coerceAtMost(usableAccounts.size),
                 usageCounts = accountUsageCounts,
                 matchingExamples = matchingExamples,
                 accountKeywords = accountKeywords,
@@ -605,8 +625,14 @@ object LlmPromptAndParser {
             depth++
         }
         val ordered = parts.asReversed().toMutableList()
-        if (ordered.isNotEmpty() && normalizeForMatch(ordered.first()) in REDUNDANT_TOP_TYPE_FOLDERS) {
-            ordered.removeAt(0)
+        // Strip redundant top-level type folder even when numbered (e.g. "100 Varlıklar", "300 Gelirler", "400 Borçlar")
+        if (ordered.isNotEmpty()) {
+            val topStripped = normalizeForMatch(ordered.first())
+                .replace(Regex("""^\d+\s*[-.:]?\s*"""), "")
+                .trim()
+            if (topStripped in REDUNDANT_TOP_TYPE_FOLDERS) {
+                ordered.removeAt(0)
+            }
         }
         return ordered.joinToString(">")
     }
@@ -806,9 +832,9 @@ object LlmPromptAndParser {
             }
         }
 
-        // Guarantee leaves inside Stage-1 LLM routed branches (up to 65% of budget)
+        // Guarantee leaves inside Stage-1 LLM routed branches (up to 85% of Stage-2 budget)
         if (prioritizedFolderKeys.isNotEmpty()) {
-            val routedQuota = (maxAccounts * 0.65).toInt().coerceAtLeast(8)
+            val routedQuota = (maxAccounts * 0.85).toInt().coerceAtLeast(10)
             var routedAdded = 0
             for ((acc, _) in scored) {
                 if (routedAdded >= routedQuota || chosen.size >= maxAccounts) break

@@ -444,11 +444,11 @@ class ExampleUnitTest {
             accountUsageCounts = mapOf(cashGuid to 40, bakeryGuid to 15)
         )
 
-        // Strict context bounds for ekv1280 models (ultra-dense compression packs far more accounts safely!)
+        // Strict realistic Turkish BPE context bounds for ekv1280 (leaves >= 420 real tokens free for JSON output!)
         assertEquals(500, ctx.totalUsableAccounts)
-        assertTrue("Selected accounts must stay safely bounded (got ${ctx.selectedAccountCount})", ctx.selectedAccountCount in 40..220)
-        assertTrue("Prompt must stay <= 2550 chars (got ${ctx.prompt.length})", ctx.prompt.length <= 2550)
-        assertTrue("Estimated tokens must leave safe generation margin under 1280 (got ${ctx.estimatedPromptTokens})", ctx.estimatedPromptTokens < 980)
+        assertTrue("Selected accounts must stay safely bounded (got ${ctx.selectedAccountCount})", ctx.selectedAccountCount in 20..120)
+        assertTrue("Prompt must stay <= 1520 chars for Turkish BPE (got ${ctx.prompt.length})", ctx.prompt.length <= 1520)
+        assertTrue("Real BPE token estimate must leave >= 400 tokens free in ekv1280 (got ${ctx.estimatedPromptTokens})", ctx.estimatedPromptTokens <= 880)
         // Raw 32-char GUIDs and redundant default currency "(TRY)" must NOT bloat the prompt
         assertFalse(ctx.prompt.contains(cashGuid))
         assertFalse(ctx.prompt.contains(bakeryGuid))
@@ -481,18 +481,19 @@ class ExampleUnitTest {
 
     @Test
     fun llmContextOptimizer_buildsHierarchyTreeIncludesSiblingsAndMatchesLedgerHistory() {
-        val rootExp = Account(id = "p_exp", name = "Giderler", type = AccountType.EXPENSE, currency = "TRY", isPlaceholder = true)
+        val rootExp = Account(id = "p_exp", name = "500 Giderler", type = AccountType.EXPENSE, currency = "TRY", isPlaceholder = true)
         val personalFolder = Account(id = "p_pers", name = "Kişisel", type = AccountType.EXPENSE, parentId = "p_exp", currency = "TRY", isPlaceholder = true)
         val jewelryAcc = Account(id = "a_jewelry", name = "Aksesuar ve Takı", type = AccountType.EXPENSE, parentId = "p_pers", currency = "TRY")
         val clothingSibling = Account(id = "a_clothing", name = "Giyim", type = AccountType.EXPENSE, parentId = "p_pers", currency = "TRY")
         val obscureCustomAcc = Account(id = "a_special", name = "Özel Koleksiyon", type = AccountType.EXPENSE, parentId = "p_pers", currency = "TRY")
-        val cashFolder = Account(id = "p_cash", name = "Nakit Varlıklar", type = AccountType.ASSET, currency = "TRY", isPlaceholder = true)
+        val rootAsset = Account(id = "p_asset", name = "100 Varlıklar", type = AccountType.ASSET, currency = "TRY", isPlaceholder = true)
+        val cashFolder = Account(id = "p_cash", name = "120 Para", type = AccountType.ASSET, parentId = "p_asset", currency = "TRY", isPlaceholder = true)
         val cashAcc = Account(id = "a_cash", name = "Ev Kasası", type = AccountType.ASSET, parentId = "p_cash", currency = "TRY")
         val usdAcc = Account(id = "a_usd", name = "Dolar Kasası", type = AccountType.ASSET, parentId = "p_cash", currency = "USD")
 
-        val accounts = mutableListOf(rootExp, personalFolder, jewelryAcc, clothingSibling, obscureCustomAcc, cashFolder, cashAcc, usdAcc)
-        // Add 121 unrelated filler accounts -> 126 usable accounts total (matches real GnuCash book!)
-        for (i in 1..121) {
+        val accounts = mutableListOf(rootExp, personalFolder, jewelryAcc, clothingSibling, obscureCustomAcc, rootAsset, cashFolder, cashAcc, usdAcc)
+        // Add 35 filler accounts -> 40 usable accounts total (fits 100% FULL_TREE inside realistic 1450-char Turkish ekv1280 budget!)
+        for (i in 1..35) {
             accounts.add(
                 Account(
                     id = "filler_$i",
@@ -504,7 +505,7 @@ class ExampleUnitTest {
             )
         }
 
-        // 1. ALL 126 usable accounts fit 100% inside ekv1280 with ultra-dense compression!
+        // 1. Small/medium book fits 100% FULL_TREE & strips numbered root prefixes like '100 Varlıklar' & '500 Giderler'
         val ctxTree = LlmPromptAndParser.buildPromptContext(
             memoText = "50.000 lira nakit ile gümüş erkek yüzük",
             accounts = accounts,
@@ -514,7 +515,10 @@ class ExampleUnitTest {
         )
         assertEquals(com.example.ai.PromptCoverageMode.FULL_TREE, ctxTree.coverageMode)
         assertEquals(100, ctxTree.coveragePercent)
-        assertTrue("Compact tree strips redundant 'Giderler>' and keeps 'Kişisel:'", ctxTree.prompt.contains("Kişisel:"))
+        assertFalse("Numbered root '100 Varlıklar' should be stripped to save tokens", ctxTree.prompt.contains("100 Varlıklar"))
+        assertFalse("Numbered root '500 Giderler' should be stripped to save tokens", ctxTree.prompt.contains("500 Giderler"))
+        assertTrue("Compact tree keeps 'Kişisel:'", ctxTree.prompt.contains("Kişisel:"))
+        assertTrue("Compact tree keeps '120 Para:'", ctxTree.prompt.contains("120 Para:"))
         assertTrue("Foreign currency account keeps [USD] tag", ctxTree.prompt.contains("[USD]"))
         assertTrue("Single Turkish thousands number normalized in Hint", ctxTree.prompt.contains("Hint:amt=50000 cur=TRY"))
         assertTrue("Jewelry account present", ctxTree.indexToAccount.values.any { it.id == "a_jewelry" })
@@ -576,22 +580,27 @@ class ExampleUnitTest {
             LlmPromptAndParser.shouldUseTwoStageRouting(accounts, "TRY", 1280)
         )
 
-        // Stage 1: Branch Router includes the obscure "Ziynet" folder inside tight budget
+        // Stage 1: Branch Router includes the obscure "Ziynet" folder inside strict Turkish BPE budget
         val routerCtx = LlmPromptAndParser.buildBranchRouterContext(
             memoText = "50.000 lira nakit ile gümüş erkek yüzük",
             accounts = accounts,
             defaultCurrency = "TRY",
             maxModelTokens = 1280
         )
-        assertTrue("Router prompt should stay compact (< 700 tokens, got ${routerCtx.estimatedPromptTokens})", routerCtx.estimatedPromptTokens < 700)
+        assertTrue("Router prompt should stay compact (< 820 real tokens, got ${routerCtx.estimatedPromptTokens})", routerCtx.estimatedPromptTokens < 820)
         val ziynetBranchId = routerCtx.branchIdToFolderKey.entries.firstOrNull { it.value.contains("Ziynet") }?.key
         assertTrue("Obscure 'Ziynet' branch must be visible in Stage-1 router", ziynetBranchId != null)
+
+        // Verify parseRoutedBranchKeys caps noisy outputs to at most 4 branches
+        val noisyIds = routerCtx.branchIdToFolderKey.keys.take(10).joinToString(",")
+        val cappedKeys = LlmPromptAndParser.parseRoutedBranchKeys("""{"b":[$noisyIds]}""", routerCtx.branchIdToFolderKey, maxPicked = 4)
+        assertEquals(4, cappedKeys.size)
 
         // Simulate LLM picking Ziynet branch in Stage 1
         val routedKeys = LlmPromptAndParser.parseRoutedBranchKeys("""{"b":[$ziynetBranchId]}""", routerCtx.branchIdToFolderKey)
         assertTrue(routedKeys.any { it.contains("Ziynet") })
 
-        // Stage 2: Leaf grounding expands the routed branch and includes secretLeaf
+        // Stage 2: Leaf grounding stays laser-focused (<= 34 accounts, <= 1500 chars) so ekv1280 NEVER truncates!
         val leafCtx = LlmPromptAndParser.buildPromptContext(
             memoText = "50.000 lira nakit ile gümüş erkek yüzük",
             accounts = accounts,
@@ -601,6 +610,8 @@ class ExampleUnitTest {
             prioritizedFolderKeys = routedKeys
         )
         assertEquals(com.example.ai.PromptCoverageMode.ROUTED_TWO_STAGE, leafCtx.coverageMode)
+        assertTrue("Stage-2 must stay focused <= 34 accounts (got ${leafCtx.selectedAccountCount})", leafCtx.selectedAccountCount <= 34)
+        assertTrue("Stage-2 prompt must stay <= 1500 chars for ekv1280 (got ${leafCtx.prompt.length})", leafCtx.prompt.length <= 1500)
         val cashIdx = leafCtx.indexToAccount.entries.first { it.value.id == "a_cash" }.key
         val leafIdx = leafCtx.indexToAccount.entries.first { it.value.id == "a_gumus" }.key
 

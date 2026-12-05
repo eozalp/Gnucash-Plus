@@ -494,10 +494,14 @@ class LocalLlmEngine(context: Context) {
                             )
                             val rStart = System.currentTimeMillis()
                             val rawBranches = activeRunner.generate(routerCtx.prompt)
-                            val picked = LlmPromptAndParser.parseRoutedBranchKeys(rawBranches, routerCtx.branchIdToFolderKey)
+                            val picked = LlmPromptAndParser.parseRoutedBranchKeys(
+                                rawRouterOutput = rawBranches,
+                                branchIdToFolderKey = routerCtx.branchIdToFolderKey,
+                                maxPicked = 4
+                            )
                             AppDebugLog.i(
                                 "LLM",
-                                "Stage-1 Branch Router (${System.currentTimeMillis() - rStart}ms): branches=${routerCtx.totalBranches}, estTokens~${routerCtx.estimatedPromptTokens}/$effectiveMaxTokens, picked=${picked.size} (${picked.joinToString(",")})"
+                                "Stage-1 Branch Router (${System.currentTimeMillis() - rStart}ms): branches=${routerCtx.totalBranches}, chars=${routerCtx.prompt.length}, estTokens~${routerCtx.estimatedPromptTokens}/$effectiveMaxTokens, picked=${picked.size} (${picked.joinToString(",")}) | raw=${rawBranches.replace('\n', ' ').take(90)}"
                             )
                             picked
                         } else {
