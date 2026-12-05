@@ -828,6 +828,174 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun llmMixedPaymentSources_splitsGroupsGuardsParentsAndSanitizesPlaceholders() {
+        val exactMemo = "nakit ile 700 gümüş yüzük 800 bijuteri kolye, banka ile 600 Kehribar kolye 700 yemek"
+        val analysis = LlmPromptAndParser.analyzeMultiItemMemo(exactMemo)
+        assertTrue(analysis.isMultiItem)
+        assertTrue("Must detect mixed payment sources (nakit vs banka)", analysis.hasMixedPaymentSources)
+        assertEquals(listOf(700.0, 800.0, 600.0, 700.0), analysis.itemAmounts)
+        assertEquals(4, analysis.subMemoClauses.size)
+        assertTrue(analysis.subMemoClauses[0].contains("nakit", ignoreCase = true) && analysis.subMemoClauses[0].contains("700 gümüş yüzük"))
+        assertTrue(analysis.subMemoClauses[1].contains("nakit", ignoreCase = true) && analysis.subMemoClauses[1].contains("800 bijuteri kolye"))
+        assertFalse("Clause 2 must NOT contain 'banka ile'", analysis.subMemoClauses[1].contains("banka", ignoreCase = true))
+        assertTrue(analysis.subMemoClauses[2].contains("banka", ignoreCase = true) && analysis.subMemoClauses[2].contains("600 Kehribar kolye"))
+        assertFalse("Clause 3 must NOT inherit 'nakit'", analysis.subMemoClauses[2].contains("nakit", ignoreCase = true))
+        assertTrue(analysis.subMemoClauses[3].contains("banka", ignoreCase = true) && analysis.subMemoClauses[3].contains("700 yemek"))
+        assertFalse("Clause 4 must NOT inherit 'nakit'", analysis.subMemoClauses[3].contains("nakit", ignoreCase = true))
+
+        // Unpunctuated spoken version must ALSO switch payment context mid-stream cleanly
+        val noCommaMemo = "nakit ile 700 gümüş yüzük 800 bijuteri kolye banka ile 600 Kehribar kolye 700 yemek"
+        val noCommaAnalysis = LlmPromptAndParser.analyzeMultiItemMemo(noCommaMemo)
+        assertEquals(4, noCommaAnalysis.subMemoClauses.size)
+        assertTrue(noCommaAnalysis.hasMixedPaymentSources)
+        assertTrue(noCommaAnalysis.subMemoClauses[2].contains("banka", ignoreCase = true))
+        assertFalse(noCommaAnalysis.subMemoClauses[3].contains("nakit", ignoreCase = true))
+
+        // Mirror user's exact GnuCash book where "110 Mal" is NOT marked placeholder even though it has children!
+        val accPara = Account(id = "p_120", name = "120 Para", type = AccountType.ASSET, isPlaceholder = true)
+        val accNakit = Account(id = "a_nakit", name = "# 121 Nakit##", type = AccountType.ASSET, parentId = "p_120")
+        val accBanka = Account(id = "a_banka", name = "Garanti Banka", type = AccountType.ASSET, parentId = "p_120")
+        val accMalParent = Account(id = "a_110_mal", name = "110 Mal", type = AccountType.ASSET, isPlaceholder = false)
+        val accDemirbas = Account(id = "a_demirbas", name = "Demirbaş", type = AccountType.ASSET, parentId = "a_110_mal")
+        val accGumus = Account(id = "a_gumus", name = "Gümüş Yüzük", type = AccountType.ASSET, parentId = "a_110_mal")
+        val accBijuteri = Account(id = "a_bijuteri", name = "Bijuteri", type = AccountType.ASSET, parentId = "a_110_mal")
+        val accKehribar = Account(id = "a_kehribar", name = "Kehribar", type = AccountType.ASSET, parentId = "a_110_mal")
+        val accYemek = Account(id = "a_yemek", name = "Yemek", type = AccountType.EXPENSE)
+        val accounts = listOf(accPara, accNakit, accBanka, accMalParent, accDemirbas, accGumus, accBijuteri, accKehribar, accYemek)
+
+        // Prompt MUST NOT contain angle-bracket placeholders like <3w>, <id>, <item>
+        val promptCtx = LlmPromptAndParser.buildPromptContext(analysis.subMemoClauses[2], accounts, AppLanguage.TURKISH, "TRY", 1280)
+        assertFalse(promptCtx.prompt.contains("<3w>"))
+        assertFalse(promptCtx.prompt.contains("<id>"))
+        assertFalse(promptCtx.prompt.contains("<item>"))
+
+        // Simulate worst-case noisy 1.5B outputs (echoed <3w>, "nakit ile" title, wrong parent "110 Mal", wrong Cash on "banka ile")
+        val malIdx = promptCtx.indexToAccount.entries.first { it.value.id == "a_110_mal" }.key
+        val nakitIdx = promptCtx.indexToAccount.entries.first { it.value.id == "a_nakit" }.key
+
+        val p1 = LlmPromptAndParser.parseProposals(
+            rawLlmOutput = """{"title":"Gümüş yüzük","amt":700,"cur":"TRY","from":"<id>","to":"<id>","why":"<3w>"}""",
+            sourceMemoId = "m1", sourceText = analysis.subMemoClauses[0], accounts = accounts, defaultCurrency = "TRY", indexToAccount = promptCtx.indexToAccount
+        ).first()
+        assertEquals("Gümüş yüzük", p1.title)
+        assertEquals("", p1.reasoning)
+        assertEquals("a_nakit", p1.fromAccountId)
+        assertEquals("a_gumus", p1.toAccountId)
+
+        val p2 = LlmPromptAndParser.parseProposals(
+            rawLlmOutput = """{"title":"nakit ile","amt":800,"cur":"TRY","from":$nakitIdx,"to":$malIdx,"why":"banka ile"}""",
+            sourceMemoId = "m1", sourceText = analysis.subMemoClauses[1], accounts = accounts, defaultCurrency = "TRY", indexToAccount = promptCtx.indexToAccount
+        ).first()
+        assertEquals("Bijuteri kolye", p2.title)
+        assertEquals("", p2.reasoning)
+        assertEquals("a_nakit", p2.fromAccountId)
+        assertEquals("a_bijuteri", p2.toAccountId)
+
+        val p3 = LlmPromptAndParser.parseProposals(
+            rawLlmOutput = """{"title":"Kehribar kolye","amt":600,"cur":"TRY","from":$nakitIdx,"to":$malIdx,"why":"<3w>"}""",
+            sourceMemoId = "m1", sourceText = analysis.subMemoClauses[2], accounts = accounts, defaultCurrency = "TRY", indexToAccount = promptCtx.indexToAccount
+        ).first()
+        assertEquals("Kehribar kolye", p3.title)
+        assertEquals("", p3.reasoning)
+        assertEquals("a_banka", p3.fromAccountId)
+        assertEquals("a_kehribar", p3.toAccountId)
+
+        val p4 = LlmPromptAndParser.parseProposals(
+            rawLlmOutput = """{"title":"Nakit ile. 700 yemek","amt":700,"cur":"TRY","from":$nakitIdx,"to":$malIdx,"why":"Nakit ile. 700 yemek"}""",
+            sourceMemoId = "m1", sourceText = analysis.subMemoClauses[3], accounts = accounts, defaultCurrency = "TRY", indexToAccount = promptCtx.indexToAccount
+        ).first()
+        assertEquals("Yemek", p4.title)
+        assertEquals("a_banka", p4.fromAccountId)
+        assertEquals("a_yemek", p4.toAccountId)
+        assertEquals(280_000L, p1.amountCents + p2.amountCents + p3.amountCents + p4.amountCents)
+    }
+
+    @Test
+    fun llmUniversalLedger_learnsBehavioralRolesDeepNestingAndEverydaySplitSpeech() {
+        // 1. Completely non-jewelry multi-domain chart: Auto workshop + Bakery + Neo-bank ("Revolut") + 8-level nesting
+        val l1 = Account(id = "l1", name = "Operations", type = AccountType.ASSET, isPlaceholder = true)
+        val l2 = Account(id = "l2", name = "Workshop", type = AccountType.ASSET, parentId = "l1", isPlaceholder = true)
+        val l3 = Account(id = "l3", name = "Bay2", type = AccountType.ASSET, parentId = "l2", isPlaceholder = true)
+        val l4 = Account(id = "l4", name = "Drivetrain", type = AccountType.ASSET, parentId = "l3", isPlaceholder = true)
+        val l5 = Account(id = "l5", name = "Lubricants", type = AccountType.ASSET, parentId = "l4", isPlaceholder = true)
+        val l6 = Account(id = "l6", name = "Synthetic", type = AccountType.ASSET, parentId = "l5", isPlaceholder = true)
+        val l7 = Account(id = "l7", name = "HeavyDuty", type = AccountType.ASSET, parentId = "l6", isPlaceholder = true)
+        val motorOil = Account(id = "a_oil", name = "Motor Yağı 5W30", type = AccountType.ASSET, parentId = "l7", currency = "TRY")
+
+        val revolut = Account(id = "a_revolut", name = "Revolut", type = AccountType.ASSET, currency = "TRY")
+        val cashBox = Account(id = "a_cash", name = "Kasa Nakit", type = AccountType.ASSET, currency = "TRY")
+        val spareParts = Account(id = "a_parts", name = "Yedek Parça", type = AccountType.ASSET, currency = "TRY")
+        val card = Account(id = "a_card", name = "Corporate Visa", type = AccountType.LIABILITY, currency = "TRY")
+        val electric = Account(id = "a_elec", name = "Elektrik Faturası", type = AccountType.EXPENSE, currency = "TRY")
+        val accounts = listOf(l1, l2, l3, l4, l5, l6, l7, motorOil, revolut, cashBox, spareParts, card, electric)
+
+        // Behavioral history learned from the user's own ledger (Revolut pays out often; Motor Oil & Spare Parts receive inflows)
+        val flowRoles = mapOf(
+            "a_revolut" to (42 to 5),
+            "a_oil" to (1 to 18),
+            "a_parts" to (0 to 24)
+        )
+
+        // Deep 8-level path must NOT be truncated at depth 6, and compact display preserves deepest folders
+        val fullPath = LlmPromptAndParser.buildAncestorFolderPath(motorOil, accounts.associateBy { it.id })
+        assertEquals("Operations>Workshop>Bay2>Drivetrain>Lubricants>Synthetic>HeavyDuty", fullPath)
+        val displayFolder = LlmPromptAndParser.compactDisplayFolder(fullPath, 26)
+        assertTrue("Expected tail-preserving folder, got: $displayFolder", displayFolder.endsWith("Synthetic>HeavyDuty"))
+
+        // Prompt partitions Revolut (custom name!) into FROM: and Motor Yağı / Yedek Parça into TO: purely from ledger behavior
+        val ctx = LlmPromptAndParser.buildPromptContext(
+            memoText = "banka ile 4500 motor yağı",
+            accounts = accounts,
+            language = AppLanguage.TURKISH,
+            defaultCurrency = "TRY",
+            maxModelTokens = 1280,
+            accountFlowRoles = flowRoles
+        )
+        val fromPart = ctx.prompt.substringAfter("FROM:").substringBefore("TO:")
+        val toPart = ctx.prompt.substringAfter("TO:")
+        assertTrue("Expected behavioral liquid Revolut in FROM:, got:\n$fromPart", fromPart.contains("Revolut"))
+        assertTrue("Expected Motor Yağı in TO:, got:\n$toPart", toPart.contains("Motor Yağı"))
+        assertTrue("Expected Yedek Parça in TO:, got:\n$toPart", toPart.contains("Yedek Parça"))
+
+        // Payment-cue guard upgrades Cash -> behavioral digital liquid Revolut when memo says "banka ile"
+        val cashIdx = ctx.indexToAccount.entries.first { it.value.id == "a_cash" }.key
+        val oilIdx = ctx.indexToAccount.entries.first { it.value.id == "a_oil" }.key
+        val parsed = LlmPromptAndParser.parseProposals(
+            rawLlmOutput = """{"title":"Motor Yağı","amt":4500,"cur":"TRY","from":$cashIdx,"to":$oilIdx}""",
+            sourceMemoId = "m_uni",
+            sourceText = "banka ile 4500 motor yağı",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            indexToAccount = ctx.indexToAccount,
+            accountFlowRoles = flowRoles
+        ).first()
+        assertEquals("a_revolut", parsed.fromAccountId)
+        assertEquals("a_oil", parsed.toAccountId)
+
+        // 2. Everyday unpunctuated Turkish speech with "ve" conjunction before payment switch
+        val trSpeech = LlmPromptAndParser.analyzeMultiItemMemo(
+            "nakit ile 500 un 300 şeker ve banka ile 1200 elektrik faturası"
+        )
+        assertTrue(trSpeech.isMultiItem)
+        assertTrue(trSpeech.hasMixedPaymentSources)
+        assertEquals(listOf(500.0, 300.0, 1200.0), trSpeech.itemAmounts)
+        assertEquals("nakit ile: 500 un", trSpeech.subMemoClauses[0])
+        assertEquals("nakit ile: 300 şeker", trSpeech.subMemoClauses[1])
+        assertEquals("banka ile: 1200 elektrik faturası", trSpeech.subMemoClauses[2])
+
+        // 3. Everyday unpunctuated English speech with "and" conjunction before payment switch
+        val enSpeech = LlmPromptAndParser.analyzeMultiItemMemo(
+            "cash 40 groceries 15 coffee and by card 80 fuel"
+        )
+        assertTrue(enSpeech.isMultiItem)
+        assertTrue(enSpeech.hasMixedPaymentSources)
+        assertEquals(listOf(40.0, 15.0, 80.0), enSpeech.itemAmounts)
+        assertEquals("cash: 40 groceries", enSpeech.subMemoClauses[0])
+        assertEquals("cash: 15 coffee", enSpeech.subMemoClauses[1])
+        assertEquals("by card: 80 fuel", enSpeech.subMemoClauses[2])
+    }
+
+    @Test
     fun gnuCashImporter_emitsLiveProgressAndParsesFastIsoDates() {
         val xml = """
             <?xml version="1.0" encoding="utf-8" ?>

@@ -402,64 +402,137 @@ fun VoiceAiScreen(
                     )
                 }
 
-                // Batch Review Ribbon
+                // Batch Review Ribbon with Live Grand Total & Per-Source Breakdown
                 item {
+                    val activeBatch = remember(pendingProposals) {
+                        val sel = pendingProposals.filter { it.isSelected }
+                        sel.ifEmpty { pendingProposals }
+                    }
                     val selectedCount = pendingProposals.count { it.isSelected }
+                    val totalsByCurrency = remember(activeBatch) {
+                        activeBatch.groupBy { it.currencyCode }
+                            .mapValues { (_, list) -> list.sumOf { it.amountCents } }
+                    }
+                    val totalSummaryText = remember(totalsByCurrency, strings.language) {
+                        totalsByCurrency.entries.joinToString(" + ") { (cur, cents) ->
+                            CurrencyUtils.formatCents(cents, cur, strings.language.locale)
+                        }
+                    }
+                    val perSourceBreakdown = remember(activeBatch, accountMap, strings.language) {
+                        val grouped = activeBatch.groupBy { it.fromAccountId to it.currencyCode }
+                        if (grouped.size >= 2) {
+                            grouped.entries.joinToString("  ·  ") { (key, list) ->
+                                val (accId, cur) = key
+                                val accName = accountMap[accId]?.name ?: accId
+                                val sum = list.sumOf { it.amountCents }
+                                "$accName: ${CurrencyUtils.formatCents(sum, cur, strings.language.locale)}"
+                            }
+                        } else {
+                            ""
+                        }
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
-                        modifier = Modifier.fillMaxWidth()
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("batch_total_summary_card")
                     ) {
-                        FlowRow(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Button(
-                                onClick = {
-                                    if (selectedCount in 1 until pendingProposals.size) onAcceptSelected()
-                                    else onAcceptAll()
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = ForestGreenPrimary),
-                                modifier = Modifier
-                                    .height(46.dp)
-                                    .testTag("batch_accept_button")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (strings.language == com.example.ui.i18n.AppLanguage.TURKISH)
+                                            "TOPLAM (${activeBatch.size} işlem)"
+                                        else
+                                            "TOTAL (${activeBatch.size} items)",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (perSourceBreakdown.isNotBlank()) {
+                                        Text(
+                                            text = perSourceBreakdown,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (selectedCount in 1 until pendingProposals.size)
-                                        "${strings.acceptSelected} ($selectedCount)"
-                                    else
-                                        "${strings.acceptAll} (${pendingProposals.size})",
-                                    fontWeight = FontWeight.Bold
+                                    text = totalSummaryText,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
 
-                            OutlinedButton(
-                                onClick = {
-                                    if (selectedCount in 1 until pendingProposals.size) onDenySelected()
-                                    else onDenyAll()
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ExpenseRed),
-                                border = BorderStroke(1.dp, ExpenseRed.copy(alpha = 0.5f)),
-                                modifier = Modifier
-                                    .height(46.dp)
-                                    .testTag("batch_deny_button")
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = if (selectedCount in 1 until pendingProposals.size)
-                                        "${strings.denySelected} ($selectedCount)"
-                                    else
-                                        strings.denyAll
-                                )
+                                Button(
+                                    onClick = {
+                                        if (selectedCount in 1 until pendingProposals.size) onAcceptSelected()
+                                        else onAcceptAll()
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = ForestGreenPrimary,
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier
+                                        .height(46.dp)
+                                        .testTag("batch_accept_button")
+                                ) {
+                                    Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (selectedCount in 1 until pendingProposals.size)
+                                            "${strings.acceptSelected} ($selectedCount)"
+                                        else
+                                            "${strings.acceptAll} (${pendingProposals.size})",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        if (selectedCount in 1 until pendingProposals.size) onDenySelected()
+                                        else onDenyAll()
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ExpenseRed),
+                                    border = BorderStroke(1.dp, ExpenseRed.copy(alpha = 0.5f)),
+                                    modifier = Modifier
+                                        .height(46.dp)
+                                        .testTag("batch_deny_button")
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = if (selectedCount in 1 until pendingProposals.size)
+                                            "${strings.denySelected} ($selectedCount)"
+                                        else
+                                            strings.denyAll
+                                    )
+                                }
                             }
                         }
                     }

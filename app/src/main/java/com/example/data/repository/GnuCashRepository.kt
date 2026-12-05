@@ -311,27 +311,32 @@ class GnuCashRepository(
 
     data class LedgerGroundingBundle(
         val examples: List<HistoricalLedgerExample>,
-        val accountKeywords: Map<String, List<String>>
+        val accountKeywords: Map<String, List<String>>,
+        val accountFlowRoles: Map<String, Pair<Int, Int>> = emptyMap()
     )
 
     /**
-     * Single-pass scan over the user's ledger building BOTH:
+     * Single-pass scan over the user's ledger building:
      * 1. Deduplicated newest-first [HistoricalLedgerExample] pairs (title -> from -> to)
-     * 2. Per-account top recurring payee tokens ([accountKeywords]) so even generically named
-     *    accounts (e.g. "Özel", "Diğer") ground cleanly to real payees in the user's history.
+     * 2. Per-account top recurring payee tokens ([accountKeywords]) across ALL splits (including multi-split txns)
+     * 3. Universal behavioral flow profiles ([accountFlowRoles]: outflowCreditCount to inflowDebitCount)
+     *    so ANY custom account in ANY domain (bakery, auto shop, SaaS, personal, retail) self-classifies
+     *    as a payment source vs acquirable target purely from the user's own ledger behavior.
      */
     suspend fun getLedgerGroundingBundle(
         exampleLimit: Int = 800,
         maxKeywordsPerAccount: Int = 6
     ): LedgerGroundingBundle = withContext(Dispatchers.IO) {
         val txns = dao.getAllTransactions()
-        if (txns.isEmpty()) return@withContext LedgerGroundingBundle(emptyList(), emptyMap())
+        if (txns.isEmpty()) return@withContext LedgerGroundingBundle(emptyList(), emptyMap(), emptyMap())
         val splitsByTxn = dao.getAllSplits().groupBy { it.transactionId }
         val trLocale = Locale("tr", "TR")
         val seenPairs = HashSet<String>(exampleLimit * 2)
         val titleCounts = HashMap<String, Int>()
         val examples = ArrayList<HistoricalLedgerExample>(exampleLimit.coerceAtMost(txns.size))
         val accTokenFreq = HashMap<String, HashMap<String, Int>>()
+        val outflowCounts = HashMap<String, Int>()
+        val inflowCounts = HashMap<String, Int>()
         val stopWords = setOf(
             "tl", "try", "lira", "usd", "eur", "ile", "icin", "bir", "ve", "bu", "odeme",
             "harcama", "islem", "transfer", "havale", "eft", "nakit", "kart", "kredi", "banka",
@@ -340,21 +345,34 @@ class GnuCashRepository(
 
         for (txn in txns) {
             val cleanTitle = txn.title.trim()
-            if (cleanTitle.length < 2) continue
             val splits = splitsByTxn[txn.id] ?: continue
             if (splits.size < 2) continue
 
-            val fromSplit = splits.filter { it.type == SplitType.CREDIT }.maxByOrNull { it.amountCents } ?: continue
-            val toSplit = splits.filter { it.type == SplitType.DEBIT }.maxByOrNull { it.amountCents } ?: continue
+            // Accumulate universal behavioral flow direction across ALL splits (supports multi-split transactions!)
+            for (s in splits) {
+                if (s.type == SplitType.CREDIT) {
+                    outflowCounts[s.accountId] = (outflowCounts[s.accountId] ?: 0) + 1
+                } else {
+                    inflowCounts[s.accountId] = (inflowCounts[s.accountId] ?: 0) + 1
+                }
+            }
+
+            if (cleanTitle.length < 2) continue
+            val creditSplits = splits.filter { it.type == SplitType.CREDIT }
+            val debitSplits = splits.filter { it.type == SplitType.DEBIT }
+            val fromSplit = creditSplits.maxByOrNull { it.amountCents } ?: continue
+            val toSplit = debitSplits.maxByOrNull { it.amountCents } ?: continue
             if (fromSplit.accountId == toSplit.accountId) continue
 
-            // Accumulate recurring payee tokens for the destination account
+            // Accumulate recurring payee tokens for EVERY destination split (not only the largest split)
             val normTitleAscii = com.example.ai.LlmPromptAndParser.normalizeForMatch(cleanTitle)
             val tokens = normTitleAscii.split(Regex("[^a-z]+")).filter { it.length >= 4 && it !in stopWords }.distinct()
             if (tokens.isNotEmpty()) {
-                val freqMap = accTokenFreq.getOrPut(toSplit.accountId) { HashMap() }
-                for (tok in tokens) {
-                    freqMap[tok] = (freqMap[tok] ?: 0) + 1
+                for (ds in debitSplits) {
+                    val freqMap = accTokenFreq.getOrPut(ds.accountId) { HashMap() }
+                    for (tok in tokens) {
+                        freqMap[tok] = (freqMap[tok] ?: 0) + 1
+                    }
                 }
             }
 
@@ -384,7 +402,15 @@ class GnuCashRepository(
                 .take(maxKeywordsPerAccount)
                 .map { it.key }
         }
-        LedgerGroundingBundle(examples = examples, accountKeywords = keywordsByAccount)
+        val allFlowAccIds = outflowCounts.keys + inflowCounts.keys
+        val flowRoles = allFlowAccIds.associateWith { id ->
+            (outflowCounts[id] ?: 0) to (inflowCounts[id] ?: 0)
+        }
+        LedgerGroundingBundle(
+            examples = examples,
+            accountKeywords = keywordsByAccount,
+            accountFlowRoles = flowRoles
+        )
     }
 
     suspend fun getRecentLedgerExamples(limit: Int = 800): List<HistoricalLedgerExample> =

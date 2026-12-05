@@ -65,7 +65,8 @@ data class BranchRouterContext(
 data class MultiItemAnalysis(
     val itemAmounts: List<Double>,
     val isSplitPayment: Boolean,
-    val subMemoClauses: List<String>
+    val subMemoClauses: List<String>,
+    val hasMixedPaymentSources: Boolean = false
 ) {
     val isMultiItem: Boolean get() = itemAmounts.size >= 2
 }
@@ -118,7 +119,8 @@ object LlmPromptAndParser {
         accounts: List<Account>,
         defaultCurrency: String,
         maxModelTokens: Int,
-        memoText: String = ""
+        memoText: String = "",
+        accountFlowRoles: Map<String, Pair<Int, Int>> = emptyMap()
     ): Boolean {
         val usable = accounts.filter { !it.isPlaceholder && !it.isHidden }
             .ifEmpty { accounts.filter { !it.isPlaceholder } }
@@ -127,7 +129,7 @@ object LlmPromptAndParser {
         val effectiveUsable = if (memoText.isNotBlank()) {
             val fullPathById = usable.associate { it.id to buildAncestorFolderPath(it, accountById) }
             val scope = detectFlowActionScope(memoText)
-            partitionAccountsByActionScope(usable, fullPathById, scope).scopedAccounts
+            partitionAccountsByActionScope(usable, fullPathById, scope, accountFlowRoles).scopedAccounts
         } else {
             usable
         }
@@ -153,7 +155,8 @@ object LlmPromptAndParser {
         accounts: List<Account>,
         defaultCurrency: String = SupportedCurrencies.DEFAULT_CODE,
         maxModelTokens: Int = 1280,
-        accountKeywords: Map<String, List<String>> = emptyMap()
+        accountKeywords: Map<String, List<String>> = emptyMap(),
+        accountFlowRoles: Map<String, Pair<Int, Int>> = emptyMap()
     ): BranchRouterContext {
         val usable = accounts.filter { !it.isPlaceholder && !it.isHidden }
             .ifEmpty { accounts.filter { !it.isPlaceholder } }
@@ -161,7 +164,7 @@ object LlmPromptAndParser {
         val fullPathById = usable.associate { it.id to buildAncestorFolderPath(it, accountById) }
 
         val scope = detectFlowActionScope(memoText)
-        val partition = partitionAccountsByActionScope(usable, fullPathById, scope)
+        val partition = partitionAccountsByActionScope(usable, fullPathById, scope, accountFlowRoles)
         val scopedUsable = partition.scopedAccounts
         val prunedCount = (usable.size - scopedUsable.size).coerceAtLeast(0)
 
@@ -241,7 +244,7 @@ object LlmPromptAndParser {
                 append('\n')
                 append(id)
                 append('=')
-                append(bucket.folderLabel.take(20))
+                append(compactDisplayFolder(bucket.folderLabel, 20))
                 append('(')
                 append(sampleLeaves)
                 append(extraTag)
@@ -336,7 +339,8 @@ object LlmPromptAndParser {
         historicalExamples: List<HistoricalLedgerExample> = emptyList(),
         merchantRules: List<MerchantRuleEntity> = emptyList(),
         accountKeywords: Map<String, List<String>> = emptyMap(),
-        prioritizedFolderKeys: Set<String> = emptySet()
+        prioritizedFolderKeys: Set<String> = emptySet(),
+        accountFlowRoles: Map<String, Pair<Int, Int>> = emptyMap()
     ): BuiltPromptContext {
         val usableAccounts = accounts.filter { !it.isPlaceholder && !it.isHidden }
             .ifEmpty { accounts.filter { !it.isPlaceholder } }
@@ -351,7 +355,7 @@ object LlmPromptAndParser {
 
         // Action-Type Interaction Matrix: prune impossible AccountTypes & partition into FROM: / TO:
         val actionScope = detectFlowActionScope(memoText)
-        val partition = partitionAccountsByActionScope(usableAccounts, fullAncestorById, actionScope)
+        val partition = partitionAccountsByActionScope(usableAccounts, fullAncestorById, actionScope, accountFlowRoles)
         val scopedAccounts = partition.scopedAccounts
         val prunedAccountCount = (usableAccounts.size - scopedAccounts.size).coerceAtLeast(0)
 
@@ -396,11 +400,11 @@ object LlmPromptAndParser {
 
         val footerTemplate = buildString {
             if (multi.isMultiItem) {
-                append("\nOut:[{\"title\":\"<item>\",\"amt\":<num>,\"cur\":\"$defaultCurrency\",\"from\":<id>,\"to\":<id>,\"why\":\"<2w>\"},...]")
-                append("\nStart directly with [,emit EXACTLY ${multi.itemAmounts.size} objects,no markdown,exact ids.")
+                append("\nFormat:[{\"title\":\"...\",\"amt\":100,\"cur\":\"$defaultCurrency\",\"from\":1,\"to\":4},...]")
+                append("\nStart directly with [,emit EXACTLY ${multi.itemAmounts.size} objects,integer ids from FROM/TO,no markdown.")
             } else {
-                append("\nOut:{\"title\":\"<item>\",\"amt\":<num>,\"cur\":\"$defaultCurrency\",\"from\":<id>,\"to\":<id>,\"why\":\"<3w>\"}")
-                append("\nStart directly with {,no markdown,no thousands dots,exact ids.")
+                append("\nFormat:{\"title\":\"...\",\"amt\":100,\"cur\":\"$defaultCurrency\",\"from\":1,\"to\":4}")
+                append("\nStart directly with {,integer ids from FROM/TO,no markdown,no thousands dots.")
             }
             if (amountHintLine.isNotBlank()) {
                 append('\n')
@@ -424,6 +428,7 @@ object LlmPromptAndParser {
         )
         val canFitFullTree = fullTreeEstChars <= availableTreeChars && prioritizedFolderKeys.isEmpty()
 
+        val parentAccountIds = accounts.mapNotNull { it.parentId }.toSet()
         val selected: List<Account>
         val coverageMode: PromptCoverageMode
 
@@ -451,7 +456,9 @@ object LlmPromptAndParser {
                 accountKeywords = accountKeywords,
                 prioritizedFolderKeys = prioritizedFolderKeys,
                 actionScope = actionScope,
-                partition = partition
+                partition = partition,
+                parentAccountIds = parentAccountIds,
+                accountFlowRoles = accountFlowRoles
             )
             selected = fitPriorityAccountsToBudget(
                 prioritized = candidatePool,
@@ -484,7 +491,7 @@ object LlmPromptAndParser {
         for (acc in orderedForTree) {
             val nextIdx = indexToAccount.size + 1
             val roleBucket = partition.roleOf(acc.id)
-            val folderPath = compactFolderById[acc.id].orEmpty().take(26)
+            val folderPath = compactDisplayFolder(compactFolderById[acc.id].orEmpty(), 26)
             val cleanName = acc.name.replace('|', ' ').replace('=', ' ').replace('\n', ' ').trim().take(22)
             val curSuffix = if (!acc.currency.equals(defaultCurrency, ignoreCase = true)) "[${acc.currency}]" else ""
             val itemText = "$nextIdx=$cleanName$curSuffix"
@@ -634,7 +641,7 @@ object LlmPromptAndParser {
         var estLen = 0
 
         for (acc in prioritized) {
-            val folder = compactFolderById[acc.id].orEmpty().take(26)
+            val folder = compactDisplayFolder(compactFolderById[acc.id].orEmpty(), 26)
             val section = roleByAccountId[acc.id]?.header ?: "${shortTypeCode(acc.type)}:"
             val folderKey = "$section|$folder"
             var delta = 0
@@ -701,6 +708,26 @@ object LlmPromptAndParser {
      * or split payments (e.g. "5000 TL yüzük, 3000 nakit 2000 kartla"), producing normalized
      * expected amounts AND self-contained per-item sub-memo clauses preserving shared payment context.
      */
+    private val TRAILING_PAYMENT_SWITCH_REGEX = Regex(
+        """(?:\s+|,\s*|\.\s+)((?:hepsi\s+|t[üu]m[üu]\s+)?(?:kredi\s+kart[ıi](?:yla|\s+ile)?|kartla|karttan|kart\s+ile|banka(?:dan|\s+ile)?|nakit(?:\s+ile)?|elden|havale(?:\s+ile)?|eft(?:\s+ile)?|c[üu]zdan(?:dan|\s+ile)?|with\s+cash|with\s+card|by\s+bank|by\s+card|cash|bank|card))\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun hasDistinctPaymentCues(clauses: List<String>): Boolean {
+        if (clauses.size < 2) return false
+        val cues = clauses.map { c ->
+            val norm = normalizeForMatch(c)
+            detectPaymentSourceCue(norm, detectFlowActionScope(c))
+        }.filter { it != PaymentSourceCue.NONE }.distinct()
+        return cues.size >= 2
+    }
+
+    /**
+     * Analyzes a voice memo to detect multi-item purchases (including mixed payment sources like
+     * "nakit ile 700 gümüş yüzük 800 bijuteri kolye, banka ile 600 Kehribar kolye 700 yemek")
+     * or split payments (e.g. "5000 TL yüzük, 3000 nakit 2000 kartla"), producing normalized
+     * expected amounts AND self-contained per-item sub-memo clauses preserving each group's payment source.
+     */
     fun analyzeMultiItemMemo(memoText: String): MultiItemAnalysis {
         val text = memoText.trim()
         val tokens = findMonetaryTokens(text)
@@ -708,7 +735,8 @@ object LlmPromptAndParser {
             return MultiItemAnalysis(
                 itemAmounts = tokens.map { it.value },
                 isSplitPayment = false,
-                subMemoClauses = if (text.isNotBlank()) listOf(text) else emptyList()
+                subMemoClauses = if (text.isNotBlank()) listOf(text) else emptyList(),
+                hasMixedPaymentSources = false
             )
         }
 
@@ -726,7 +754,8 @@ object LlmPromptAndParser {
                 return MultiItemAnalysis(
                     itemAmounts = legTokens.map { it.value },
                     isSplitPayment = true,
-                    subMemoClauses = clauses
+                    subMemoClauses = clauses,
+                    hasMixedPaymentSources = hasDistinctPaymentCues(clauses)
                 )
             }
             val lastVal = tokens.last().value
@@ -740,67 +769,112 @@ object LlmPromptAndParser {
                 return MultiItemAnalysis(
                     itemAmounts = legTokens.map { it.value },
                     isSplitPayment = true,
-                    subMemoClauses = clauses
+                    subMemoClauses = clauses,
+                    hasMixedPaymentSources = hasDistinctPaymentCues(clauses)
                 )
             }
         }
 
-        // 2. Comma / semicolon / newline delimited items where each chunk has 1 monetary amount
+        // 2. Comma / semicolon / newline delimited groups (supports BOTH 1 item per comma AND multiple items per payment-source group!)
         val rawPunctParts = text.split(Regex("""[,;\n]+""")).map { it.trim() }.filter { it.isNotBlank() }
         if (rawPunctParts.size >= 2) {
             val partTokens = rawPunctParts.map { findMonetaryTokens(it) }
-            val partsWithOneAmount = partTokens.count { it.size == 1 }
-            val preambleParts = mutableListOf<String>()
-            val suffixParts = mutableListOf<String>()
-            val itemParts = mutableListOf<String>()
-            var seenItem = false
-            rawPunctParts.forEachIndexed { idx, part ->
-                val count = partTokens[idx].size
-                if (count == 0) {
-                    if (!seenItem) preambleParts.add(part) else suffixParts.add(part)
-                } else {
-                    seenItem = true
-                    itemParts.add(part)
-                }
-            }
-            if (partsWithOneAmount == tokens.size && itemParts.size == tokens.size) {
-                val sharedPre = preambleParts.joinToString(". ")
-                var sharedSuf = suffixParts.joinToString(". ")
-                // Also extract trailing shared payment phrase from the last item if present (e.g. "... 400 hepsi nakit")
-                if (sharedPre.isBlank() && sharedSuf.isBlank() && itemParts.isNotEmpty()) {
-                    val lastItem = itemParts.last()
-                    val hepsiIdx = lastItem.lowercase(Locale("tr", "TR")).indexOf("hepsi")
-                    if (hepsiIdx > 3) {
-                        sharedSuf = lastItem.substring(hepsiIdx).trim()
+            val partsWithMoneyCount = partTokens.count { it.isNotEmpty() }
+            if (partsWithMoneyCount >= 2) {
+                val leadingPreambleParts = mutableListOf<String>()
+                val trailingSuffixParts = mutableListOf<String>()
+                var seenAnyMoney = false
+                rawPunctParts.forEachIndexed { idx, part ->
+                    if (partTokens[idx].isEmpty()) {
+                        if (!seenAnyMoney) leadingPreambleParts.add(part) else trailingSuffixParts.add(part)
+                    } else {
+                        seenAnyMoney = true
                     }
                 }
-                val clauses = itemParts.map { item ->
-                    buildString {
-                        if (sharedPre.isNotBlank()) {
-                            append(sharedPre)
-                            append(". ")
+
+                var activePreamble = leadingPreambleParts.joinToString(". ").trim()
+                val collectedAmounts = mutableListOf<Double>()
+                val collectedClauses = mutableListOf<String>()
+
+                rawPunctParts.forEachIndexed { idx, part ->
+                    val pToks = partTokens[idx]
+                    if (pToks.isEmpty()) return@forEachIndexed
+
+                    val partPreamble = part.substring(0, pToks.first().range.first).trim(',', ';', '-', ' ')
+                    val partHasOwnPaymentCue = SHARED_PAYMENT_CUE_REGEX.containsMatchIn(partPreamble)
+                    if (partHasOwnPaymentCue) {
+                        activePreamble = partPreamble
+                    }
+
+                    if (pToks.size == 1) {
+                        collectedAmounts.add(pToks.first().value)
+                        val effectivePre = if (partHasOwnPaymentCue) "" else activePreamble
+                        val clause = if (effectivePre.isNotBlank() && !SHARED_PAYMENT_CUE_REGEX.containsMatchIn(part)) {
+                            "$effectivePre: $part"
+                        } else {
+                            part
                         }
-                        append(item)
-                        if (sharedSuf.isNotBlank() && !item.contains(sharedSuf, ignoreCase = true)) {
-                            append(" (")
-                            append(sharedSuf)
-                            append(')')
-                        }
-                    }.trim()
+                        collectedClauses.add(clause.trim())
+                    } else {
+                        // Multiple items inside this comma-delimited payment group (e.g. "banka ile 600 Kehribar kolye 700 yemek")
+                        val subClauses = splitUnpunctuatedStream(
+                            text = part,
+                            tokens = pToks,
+                            inheritedPreamble = if (partHasOwnPaymentCue) "" else activePreamble
+                        )
+                        collectedAmounts.addAll(pToks.map { it.value })
+                        collectedClauses.addAll(subClauses)
+                    }
                 }
-                return MultiItemAnalysis(
-                    itemAmounts = tokens.map { it.value },
-                    isSplitPayment = false,
-                    subMemoClauses = clauses
-                )
+
+                val sharedSuffix = trailingSuffixParts.joinToString(". ").trim()
+                val finalClauses = if (sharedSuffix.isNotBlank()) {
+                    collectedClauses.map { cl ->
+                        if (SHARED_PAYMENT_CUE_REGEX.containsMatchIn(cl)) cl else "$cl ($sharedSuffix)"
+                    }
+                } else {
+                    collectedClauses
+                }
+
+                if (collectedAmounts.size >= 2 && finalClauses.size == collectedAmounts.size) {
+                    return MultiItemAnalysis(
+                        itemAmounts = collectedAmounts,
+                        isSplitPayment = false,
+                        subMemoClauses = finalClauses,
+                        hasMixedPaymentSources = hasDistinctPaymentCues(finalClauses)
+                    )
+                }
             }
         }
 
-        // 3. Natural spoken stream without commas: distinguish "amount-first" vs "item-first"
+        // 3. Natural spoken stream without commas (handles mid-stream payment-source switches too!)
+        val clauses = splitUnpunctuatedStream(text, tokens, inheritedPreamble = "")
+        return MultiItemAnalysis(
+            itemAmounts = tokens.map { it.value },
+            isSplitPayment = false,
+            subMemoClauses = clauses.ifEmpty { listOf(text) },
+            hasMixedPaymentSources = hasDistinctPaymentCues(clauses)
+        )
+    }
+
+    private fun splitUnpunctuatedStream(
+        text: String,
+        tokens: List<MonetaryTokenMatch>,
+        inheritedPreamble: String = ""
+    ): List<String> {
+        if (tokens.size < 2) {
+            return listOf(
+                if (inheritedPreamble.isNotBlank() && !SHARED_PAYMENT_CUE_REGEX.containsMatchIn(text)) {
+                    "$inheritedPreamble: $text"
+                } else {
+                    text
+                }
+            )
+        }
         val between01 = text.substring(tokens[0].range.last + 1, tokens[1].range.first)
         val isItemBeforeAmount = CURRENCY_CONNECTOR_ONLY_REGEX.matches(between01)
 
-        val clauses = if (isItemBeforeAmount) {
+        return if (isItemBeforeAmount) {
             // Pattern B: "gümüş yüzük 3000 TL gümüş kolye 4000 TL"
             val result = mutableListOf<String>()
             var cursor = 0
@@ -810,30 +884,29 @@ object LlmPromptAndParser {
             } else {
                 ""
             }
-            tokens.forEachIndexed { idx, tok ->
+            tokens.forEach { tok ->
                 val endIdx = (tok.range.last + 1).coerceAtMost(text.length)
                 val seg = text.substring(cursor, endIdx).trim(',', '.', ';', '-', ' ')
                 cursor = endIdx
-                val combined = if (sharedTail.isNotBlank() && !seg.contains(sharedTail, ignoreCase = true)) {
-                    "$seg ($sharedTail)"
+                val withPre = if (inheritedPreamble.isNotBlank() && !SHARED_PAYMENT_CUE_REGEX.containsMatchIn(seg)) {
+                    "$inheritedPreamble: $seg"
                 } else {
                     seg
+                }
+                val combined = if (sharedTail.isNotBlank() && !withPre.contains(sharedTail, ignoreCase = true)) {
+                    "$withPre ($sharedTail)"
+                } else {
+                    withPre
                 }
                 if (combined.isNotBlank()) result.add(combined)
             }
             result
         } else {
-            // Pattern A (user's exact spoken format!):
-            // "hepsi nakit ile alındı. 3000 gümüş erkek yüzük 4000 gümüş kolye 400 bijuteri yüzük"
-            val preamble = text.substring(0, tokens.first().range.first).trim(',', ';', '-', ' ')
-            buildClausesFromAmountStarts(text, tokens, sharedPreamble = preamble)
+            // Pattern A: "nakit ile 700 gümüş yüzük 800 bijuteri kolye"
+            val ownPreamble = text.substring(0, tokens.first().range.first).trim(',', ';', '-', ' ')
+            val effectivePre = ownPreamble.ifBlank { inheritedPreamble }
+            buildClausesFromAmountStarts(text, tokens, sharedPreamble = effectivePre)
         }
-
-        return MultiItemAnalysis(
-            itemAmounts = tokens.map { it.value },
-            isSplitPayment = false,
-            subMemoClauses = clauses.ifEmpty { listOf(text) }
-        )
     }
 
     private fun buildClausesFromAmountStarts(
@@ -863,21 +936,46 @@ object LlmPromptAndParser {
             }
         }
 
-        val cleanPre = sharedPreamble.trim()
-        return rawSlices.map { slice ->
-            buildString {
-                if (cleanPre.isNotBlank()) {
-                    append(cleanPre)
-                    if (!cleanPre.endsWith('.') && !cleanPre.endsWith(':')) append('.')
+        // Detect mid-stream payment source switches (e.g. "... 300 şeker ve banka ile | 1200 elektrik" or "... 15 coffee and by card | 80 fuel")
+        val trailingConjRegex = Regex("""(?:\s+(?:ve|ile|and|plus|ayr[ıi]ca)|\s*\+)\s*$""", RegexOption.IGNORE_CASE)
+        val leadingConjRegex = Regex("""^(?:(?:ve|and)\s+|\+\s*)""", RegexOption.IGNORE_CASE)
+        var currentPreamble = sharedPreamble.trim()
+        val finalClauses = ArrayList<String>(rawSlices.size)
+        for (i in rawSlices.indices) {
+            var slice = leadingConjRegex.replace(rawSlices[i], "").trim(',', ';', '-', ' ')
+            var nextPreambleSwitch: String? = null
+            if (i < rawSlices.lastIndex) {
+                val switchMatch = TRAILING_PAYMENT_SWITCH_REGEX.find(slice)
+                if (switchMatch != null) {
+                    val beforeSwitch = trailingConjRegex
+                        .replace(slice.substring(0, switchMatch.range.first).trim(',', '.', ';', '-', ' '), "")
+                        .trim(',', '.', ';', '-', ' ')
+                    if (beforeSwitch.isNotBlank()) {
+                        nextPreambleSwitch = switchMatch.groupValues[1].trim(',', '.', ';', '-', ' ')
+                        slice = beforeSwitch
+                    }
+                } else {
+                    slice = trailingConjRegex.replace(slice, "").trim(',', ';', '-', ' ')
+                }
+            }
+            val combined = buildString {
+                if (currentPreamble.isNotBlank()) {
+                    append(currentPreamble)
+                    if (!currentPreamble.endsWith('.') && !currentPreamble.endsWith(':')) append(':')
                     append(' ')
                 }
                 append(slice)
-                if (effectiveSuffix.isNotBlank() && !slice.contains(effectiveSuffix, ignoreCase = true)) {
+                if (effectiveSuffix.isNotBlank() && !slice.contains(effectiveSuffix, ignoreCase = true) && currentPreamble.isBlank()) {
                     append(". ")
                     append(effectiveSuffix)
                 }
             }.trim()
+            finalClauses.add(combined)
+            if (!nextPreambleSwitch.isNullOrBlank()) {
+                currentPreamble = nextPreambleSwitch
+            }
         }
+        return finalClauses
     }
 
     private fun formatPlainAmount(value: Double): String =
@@ -917,7 +1015,7 @@ object LlmPromptAndParser {
         val visited = hashSetOf(account.id)
         var currParentId = account.parentId
         var depth = 0
-        while (currParentId != null && depth < 6 && visited.add(currParentId)) {
+        while (currParentId != null && depth < 12 && visited.add(currParentId)) {
             val parent = accountById[currParentId] ?: break
             val clean = parent.name.replace('|', ' ').replace('\n', ' ').trim()
             if (clean.isNotBlank() && normalizeForMatch(clean) !in GENERIC_ROOT_NAMES) {
@@ -932,7 +1030,7 @@ object LlmPromptAndParser {
     /**
      * Compact folder path for dense serialization: strips the redundant top-level type folder
      * (e.g. `Giderler>Kişisel` under `EXP:` becomes `Kişisel`), cutting ~3-4 tokens per folder
-     * while preserving 100% of meaningful sub-hierarchy depth (`Kişisel>Aksesuar`).
+     * while preserving deep sub-hierarchy depth up to 12 levels.
      */
     internal fun buildCompactFolderPath(
         account: Account,
@@ -942,7 +1040,7 @@ object LlmPromptAndParser {
         val visited = hashSetOf(account.id)
         var currParentId = account.parentId
         var depth = 0
-        while (currParentId != null && depth < 6 && visited.add(currParentId)) {
+        while (currParentId != null && depth < 12 && visited.add(currParentId)) {
             val parent = accountById[currParentId] ?: break
             val clean = parent.name.replace('|', ' ').replace('=', ' ').replace('\n', ' ').trim()
             if (clean.isNotBlank() && normalizeForMatch(clean) !in GENERIC_ROOT_NAMES) {
@@ -962,6 +1060,32 @@ object LlmPromptAndParser {
             }
         }
         return ordered.joinToString(">")
+    }
+
+    /**
+     * Truncates deeply nested paths from the LEFT (keeping the deepest, most specific parent folders)
+     * so 8-12 level GnuCash trees never lose their leaf-parent context inside tight KV windows.
+     */
+    internal fun compactDisplayFolder(path: String, maxLen: Int): String {
+        if (path.length <= maxLen) return path
+        val segments = path.split('>').filter { it.isNotBlank() }
+        if (segments.size <= 1) return path.take(maxLen)
+        val kept = ArrayDeque<String>()
+        var len = 0
+        for (i in segments.lastIndex downTo 0) {
+            val seg = segments[i]
+            val extra = if (kept.isEmpty()) seg.length else seg.length + 1
+            if (kept.isNotEmpty() && len + extra + 2 > maxLen) break
+            kept.addFirst(seg)
+            len += extra
+        }
+        val tail = kept.joinToString(">")
+        return if (kept.size < segments.size) {
+            val prefixed = "…>$tail"
+            if (prefixed.length <= maxLen) prefixed else tail.takeLast(maxLen)
+        } else {
+            tail.takeLast(maxLen)
+        }
     }
 
     private fun findMatchingHistoricalExamples(
@@ -1033,14 +1157,26 @@ object LlmPromptAndParser {
         "teb", "ing", "iban", "pos", "102", "120"
     )
     private val INVENTORY_ASSET_TOKENS = setOf(
-        "mal", "stok", "urun", "urunler", "emtia", "ticari", "gumus", "altin", "bijuteri", "taki",
-        "yuzuk", "kolye", "kupe", "bileklik", "saat", "ziynet", "demirbas", "arac", "ekipman",
-        "makine", "inventory", "stock", "goods", "merchandise", "jewelry", "silver", "gold",
-        "ring", "necklace", "110", "150", "153", "253", "255"
+        "mal", "stok", "urun", "urunler", "emtia", "ticari", "hammadde", "malzeme",
+        "demirbas", "ekipman", "makine", "arac", "tasit", "gayrimenkul", "emlak", "yatirim",
+        "inventory", "stock", "goods", "merchandise", "supplies", "materials", "equipment",
+        "machinery", "vehicle", "property", "fixed", "investment",
+        "110", "150", "153", "253", "254", "255"
     )
 
-    private fun classifyAssetSubRole(acc: Account, fullPath: String): AssetSubRole {
-        // Strip top-level root like "100 Varlıklar>" so root numbering never poisons sub-branches like "110 Mal"
+    /**
+     * Classifies an ASSET account universally using:
+     * 1. Standard accounting taxonomy markers (Receivable / Liquid Cash-Bank / Inventory-Fixed Asset)
+     * 2. Behavioral ledger role discovery from [accountFlowRoles] (outflowCreditCount to inflowDebitCount)
+     *    so ANY custom-named account in any industry or neo-bank (e.g. "Revolut", "Un & Maya", "Yedek Parça")
+     *    automatically discovers whether it behaves as a payment source or an acquirable asset.
+     */
+    private fun classifyAssetSubRole(
+        acc: Account,
+        fullPath: String,
+        accountFlowRoles: Map<String, Pair<Int, Int>> = emptyMap()
+    ): AssetSubRole {
+        // Strip top-level root like "100 Varlıklar>" so root numbering never poisons sub-branches
         val pathParts = fullPath.split('>').map { it.trim() }.filter { it.isNotBlank() }.toMutableList()
         if (pathParts.isNotEmpty()) {
             val topStripped = normalizeForMatch(pathParts.first())
@@ -1067,11 +1203,23 @@ object LlmPromptAndParser {
             return AssetSubRole.LIQUID
         }
         if (words.any { it in INVENTORY_ASSET_TOKENS } ||
-            norm.contains("stok") || norm.contains("urun") || norm.contains("gumus") ||
-            norm.contains("bijuteri") || norm.contains("yuzuk") || norm.contains("kolye") ||
-            norm.contains("taki") || norm.contains("inventory") || norm.contains("merchandise")
+            norm.contains("stok") || norm.contains("urun") || norm.contains("demirbas") ||
+            norm.contains("malzeme") || norm.contains("ekipman") || norm.contains("inventory") ||
+            norm.contains("merchandise") || norm.contains("equipment") || norm.contains("supplies")
         ) {
             return AssetSubRole.INVENTORY
+        }
+
+        // Universal Behavioral Role Discovery from the user's own historical transactions
+        val flowRole = accountFlowRoles[acc.id]
+        if (flowRole != null) {
+            val (outflowCount, inflowCount) = flowRole
+            if (inflowCount >= 2 && inflowCount > outflowCount * 1.5) {
+                return AssetSubRole.INVENTORY
+            }
+            if (outflowCount >= 2 && outflowCount >= inflowCount) {
+                return AssetSubRole.LIQUID
+            }
         }
         return AssetSubRole.GENERAL
     }
@@ -1112,11 +1260,12 @@ object LlmPromptAndParser {
         )
         if (strictTransferHints.any { norm.contains(it) }) return FlowActionScope.TRANSFER
 
-        // "havale/eft" without an expense/purchase keyword is a transfer; with "kira/fatura/yuzuk/aldim" it is a bank-funded purchase!
+        // "havale/eft" without an expense/purchase keyword is a transfer; with a purchase/bill keyword it is a bank-funded purchase!
         if (norm.contains("havale") || norm.contains("eft")) {
             val bankExpenseCues = listOf(
-                "aldim", "alindi", "kira", "fatura", "elektrik", "su ", "dogalgaz", "internet",
-                "market", "yemek", "yuzuk", "kolye", "bijuteri", "gumus", "harcama", "ucret", "aidat"
+                "aldim", "alindi", "ode", "kira", "fatura", "elektrik", "su ", "dogalgaz", "internet",
+                "market", "yemek", "harcama", "ucret", "aidat", "malzeme", "stok", "siparis",
+                "bought", "paid", "bill", "rent", "invoice", "purchase", "order"
             )
             if (bankExpenseCues.none { norm.contains(it) }) {
                 return FlowActionScope.TRANSFER
@@ -1144,11 +1293,14 @@ object LlmPromptAndParser {
         }
         return when {
             normMemo.contains("kredi karti") || normMemo.contains("kartla") || normMemo.contains("karttan") ||
-                normMemo.contains("kart ile") || normMemo.contains("credit card") -> PaymentSourceCue.CARD
+                normMemo.contains("kart ile") || normMemo.contains("credit card") ||
+                normMemo.contains("debit card") || normMemo.contains("by card") ||
+                normMemo.contains("with card") || Regex("""\bcard\b""").containsMatchIn(normMemo) -> PaymentSourceCue.CARD
             normMemo.contains("nakit") || normMemo.contains("elden") || normMemo.contains("kasa") ||
                 normMemo.contains("pesin") || normMemo.contains("cash") -> PaymentSourceCue.CASH
             normMemo.contains("banka") || normMemo.contains("havale") || normMemo.contains("eft") ||
-                normMemo.contains("iban") || normMemo.contains("hesaptan") || normMemo.contains("bank") -> PaymentSourceCue.BANK
+                normMemo.contains("iban") || normMemo.contains("hesaptan") || normMemo.contains("bank") ||
+                normMemo.contains("wire") -> PaymentSourceCue.BANK
             else -> PaymentSourceCue.NONE
         }
     }
@@ -1161,7 +1313,8 @@ object LlmPromptAndParser {
     private fun partitionAccountsByActionScope(
         usableAccounts: List<Account>,
         fullPathById: Map<String, String>,
-        scope: FlowActionScope
+        scope: FlowActionScope,
+        accountFlowRoles: Map<String, Pair<Int, Int>> = emptyMap()
     ): ActionScopePartition {
         if (usableAccounts.isEmpty()) {
             return ActionScopePartition(scope, false, emptyList(), emptyMap())
@@ -1169,7 +1322,7 @@ object LlmPromptAndParser {
 
         val assetRoleById = usableAccounts
             .filter { it.type == AccountType.ASSET }
-            .associate { it.id to classifyAssetSubRole(it, fullPathById[it.id].orEmpty()) }
+            .associate { it.id to classifyAssetSubRole(it, fullPathById[it.id].orEmpty(), accountFlowRoles) }
 
         // TRANSFER & EQUITY_FLOW use a pruned shared ACCOUNTS: pool (either direction valid)
         if (scope == FlowActionScope.TRANSFER || scope == FlowActionScope.EQUITY_FLOW) {
@@ -1226,11 +1379,12 @@ object LlmPromptAndParser {
             }
         }
 
-        // Place neutral GENERAL assets where needed without dropping them
+        // Place uncategorized GENERAL assets cleanly: when FROM already has liquid/liability sources,
+        // custom-named assets (e.g. "Camera Gear", "Yedek Parça", "Un & Maya") belong in TO: as acquirable targets!
         if (generalAssets.isNotEmpty()) {
             when (scope) {
                 FlowActionScope.EXPENSE_OR_BUY -> {
-                    if (toList.isEmpty() && fromList.isNotEmpty()) {
+                    if (fromList.isNotEmpty()) {
                         toList.addAll(generalAssets)
                     } else {
                         fromList.addAll(generalAssets)
@@ -1286,7 +1440,9 @@ object LlmPromptAndParser {
         accountKeywords: Map<String, List<String>>,
         prioritizedFolderKeys: Set<String>,
         actionScope: FlowActionScope = detectFlowActionScope(memoText),
-        partition: ActionScopePartition? = null
+        partition: ActionScopePartition? = null,
+        parentAccountIds: Set<String> = emptySet(),
+        accountFlowRoles: Map<String, Pair<Int, Int>> = emptyMap()
     ): List<Account> {
         if (usableAccounts.size <= maxAccounts) return usableAccounts
 
@@ -1320,9 +1476,16 @@ object LlmPromptAndParser {
             val normFullPath = normalizeForMatch("$fullFolder ${acc.name} ${acc.description}")
             val accTokens = extractSearchStems(normFullPath)
             val historicalPayees = accountKeywords[acc.id].orEmpty()
-            val assetSubRole = if (acc.type == AccountType.ASSET) classifyAssetSubRole(acc, fullFolder) else null
+            val assetSubRole = if (acc.type == AccountType.ASSET) {
+                classifyAssetSubRole(acc, fullFolder, accountFlowRoles)
+            } else null
 
             var score = historyAccountBoost[acc.id] ?: 0.0
+
+            // Penalize non-leaf parent containers (e.g. "110 Mal" without GnuCash placeholder flag)
+            if (acc.id in parentAccountIds) {
+                score -= 28.0
+            }
 
             // 0. Stage-1 LLM Branch Router boost (highest structural priority for 2-stage grounding!)
             if (prioritizedFolderKeys.isNotEmpty() && folderKey in prioritizedFolderKeys) {
@@ -1356,29 +1519,30 @@ object LlmPromptAndParser {
                 }
             }
 
-            // 3. Payment-source instrument cue boost (Cash vs Credit Card vs Bank)
+            // 3. Payment-source instrument cue boost (Cash vs Credit Card vs Bank/Behavioral Liquid)
+            val isPureCashName = normName.contains("nakit") || normName.contains("kasa") || normName.contains("cuzdan") || normName.contains("cash")
+            val isBankName = isBankAccountText(normFullPath) ||
+                (assetSubRole == AssetSubRole.LIQUID && !isPureCashName)
             when (paymentCue) {
                 PaymentSourceCue.CASH -> {
-                    if (acc.type == AccountType.ASSET && assetSubRole == AssetSubRole.LIQUID &&
-                        (normFullPath.contains("nakit") || normFullPath.contains("kasa") ||
-                            normFullPath.contains("cuzdan") || normFullPath.contains("cash") ||
-                            normFullPath.contains("para"))
-                    ) {
-                        score += 28.0
+                    if (acc.type == AccountType.ASSET && assetSubRole == AssetSubRole.LIQUID && isPureCashName) {
+                        score += 36.0
+                    } else if (acc.type == AccountType.LIABILITY || (isBankName && !isPureCashName)) {
+                        score -= 12.0
                     }
                 }
                 PaymentSourceCue.CARD -> {
                     if (acc.type == AccountType.LIABILITY) {
-                        score += 28.0
+                        score += 36.0
+                    } else if (isPureCashName) {
+                        score -= 12.0
                     }
                 }
                 PaymentSourceCue.BANK -> {
-                    if (acc.type == AccountType.ASSET && assetSubRole == AssetSubRole.LIQUID &&
-                        (normFullPath.contains("banka") || normFullPath.contains("vadesiz") ||
-                            normFullPath.contains("bank") || normFullPath.contains("checking") ||
-                            normFullPath.contains("para"))
-                    ) {
-                        score += 26.0
+                    if (acc.type == AccountType.ASSET && assetSubRole == AssetSubRole.LIQUID && isBankName) {
+                        score += 36.0
+                    } else if (isPureCashName && !isBankName) {
+                        score -= 14.0
                     }
                 }
                 PaymentSourceCue.NONE -> Unit
@@ -1557,7 +1721,8 @@ object LlmPromptAndParser {
         sourceText: String,
         accounts: List<Account>,
         defaultCurrency: String = SupportedCurrencies.DEFAULT_CODE,
-        indexToAccount: Map<Int, Account> = emptyMap()
+        indexToAccount: Map<Int, Account> = emptyMap(),
+        accountFlowRoles: Map<String, Pair<Int, Int>> = emptyMap()
     ): List<PendingAiProposal> {
         val usableAccounts = accounts.filter { !it.isPlaceholder }
         if (usableAccounts.isEmpty()) return emptyList()
@@ -1570,21 +1735,45 @@ object LlmPromptAndParser {
         if (maps.isEmpty()) return emptyList()
 
         val actionScope = detectFlowActionScope(sourceText)
+        val paymentCue = detectPaymentSourceCue(normalizeForMatch(sourceText), actionScope)
         val accountById = accounts.associateBy { it.id }
+        val parentAccountIds = accounts.mapNotNull { it.parentId }.toSet()
         val fullPathById = usableAccounts.associate { it.id to buildAncestorFolderPath(it, accountById) }
-        val partition = partitionAccountsByActionScope(usableAccounts, fullPathById, actionScope)
+        val partition = partitionAccountsByActionScope(usableAccounts, fullPathById, actionScope, accountFlowRoles)
 
-        val defaultFrom = indexToAccount.values.firstOrNull { partition.roleOf(it.id) == PromptRoleBucket.FROM }
-            ?: indexToAccount.values.firstOrNull { it.type == AccountType.ASSET }
-            ?: usableAccounts.firstOrNull { partition.roleOf(it.id) == PromptRoleBucket.FROM }
-            ?: usableAccounts.firstOrNull { it.type == AccountType.ASSET }
-            ?: usableAccounts.first()
-        val defaultTo = indexToAccount.values.firstOrNull { it.id != defaultFrom.id && partition.roleOf(it.id) == PromptRoleBucket.TO }
-            ?: indexToAccount.values.firstOrNull { it.id != defaultFrom.id && it.type == AccountType.EXPENSE }
-            ?: usableAccounts.firstOrNull { it.id != defaultFrom.id && partition.roleOf(it.id) == PromptRoleBucket.TO }
-            ?: usableAccounts.firstOrNull { it.id != defaultFrom.id && it.type == AccountType.EXPENSE }
-            ?: usableAccounts.firstOrNull { it.id != defaultFrom.id }
-            ?: defaultFrom
+        val candidatePool = if (indexToAccount.isNotEmpty()) {
+            (indexToAccount.values + usableAccounts).distinctBy { it.id }
+        } else {
+            usableAccounts
+        }
+        val fromCandidates = candidatePool.filter { partition.roleOf(it.id) == PromptRoleBucket.FROM }
+            .ifEmpty { candidatePool.filter { it.type == AccountType.ASSET || it.type == AccountType.LIABILITY } }
+            .ifEmpty { candidatePool }
+        val toCandidates = candidatePool.filter { partition.roleOf(it.id) == PromptRoleBucket.TO }
+            .ifEmpty { candidatePool.filter { it.type == AccountType.EXPENSE } }
+            .ifEmpty { candidatePool }
+
+        val bestSemanticFrom = rankBestAccountForRole(
+            candidates = fromCandidates,
+            isFromRole = true,
+            sourceText = sourceText,
+            fullPathById = fullPathById,
+            parentAccountIds = parentAccountIds,
+            paymentCue = paymentCue,
+            accountFlowRoles = accountFlowRoles
+        )?.first ?: usableAccounts.first()
+
+        val bestSemanticToPair = rankBestAccountForRole(
+            candidates = toCandidates.filter { it.id != bestSemanticFrom.id }.ifEmpty { toCandidates },
+            isFromRole = false,
+            sourceText = sourceText,
+            fullPathById = fullPathById,
+            parentAccountIds = parentAccountIds,
+            paymentCue = paymentCue,
+            accountFlowRoles = accountFlowRoles
+        )
+        val bestSemanticTo = bestSemanticToPair?.first ?: usableAccounts.firstOrNull { it.id != bestSemanticFrom.id } ?: bestSemanticFrom
+        val bestSemanticToScore = bestSemanticToPair?.second ?: 0.0
 
         return maps.map { rawMap ->
             val map = rawMap.entries.associate { (k, v) -> k.lowercase(Locale.ROOT) to v }
@@ -1619,22 +1808,22 @@ object LlmPromptAndParser {
             val fromIdCand = str("from", "f", "fromAccountId", "from_account_id", "sourceAccountId", "creditAccountId", "fromId", "kaynakHesap")
             val fromNameCand = str("fromAccount", "from_account", "source", "credit", "kaynak")
             var resolvedFrom = resolveAccount(fromIdCand, fromNameCand, usableAccounts, indexToAccount)
-            val fromWasGrounded = resolvedFrom != null
-            if (resolvedFrom == null) resolvedFrom = defaultFrom
+            var fromWasGrounded = resolvedFrom != null
+            if (resolvedFrom == null) resolvedFrom = bestSemanticFrom
 
             val toIdCand = str("to", "toAccountId", "to_account_id", "targetAccountId", "destinationAccountId", "debitAccountId", "toId", "hedefHesap")
             val toNameCand = str("toAccount", "to_account", "destination", "category", "debit", "hedef")
             var resolvedTo = resolveAccount(toIdCand, toNameCand, usableAccounts, indexToAccount)
-            val toWasGrounded = resolvedTo != null
-            if (resolvedTo == null) resolvedTo = defaultTo
+            var toWasGrounded = resolvedTo != null
+            if (resolvedTo == null) resolvedTo = bestSemanticTo
 
             // Post-Inference Action-Matrix Flow Guard: auto-repairs inverted from/to for small LLMs
             if (fromWasGrounded && toWasGrounded && resolvedFrom.id != resolvedTo.id) {
                 val fromSub = if (resolvedFrom.type == AccountType.ASSET) {
-                    classifyAssetSubRole(resolvedFrom, fullPathById[resolvedFrom.id].orEmpty())
+                    classifyAssetSubRole(resolvedFrom, fullPathById[resolvedFrom.id].orEmpty(), accountFlowRoles)
                 } else null
                 val toSub = if (resolvedTo.type == AccountType.ASSET) {
-                    classifyAssetSubRole(resolvedTo, fullPathById[resolvedTo.id].orEmpty())
+                    classifyAssetSubRole(resolvedTo, fullPathById[resolvedTo.id].orEmpty(), accountFlowRoles)
                 } else null
 
                 val invertedByMatrix = when (actionScope) {
@@ -1664,14 +1853,72 @@ object LlmPromptAndParser {
                 }
             }
 
+            // Hard Payment-Cue Contradiction Guard (e.g. memo explicitly says "banka ile", model lazily picked Cash)
+            if (actionScope == FlowActionScope.EXPENSE_OR_BUY || actionScope == FlowActionScope.DEBT_PAYMENT) {
+                val normFrom = normalizeForMatch("${fullPathById[resolvedFrom.id].orEmpty()} ${resolvedFrom.name}")
+                val fromIsPureCash = (normFrom.contains("nakit") || normFrom.contains("kasa") || normFrom.contains("cuzdan")) &&
+                    !isBankAccountText(normFrom)
+                val fromIsPureBank = isBankAccountText(normFrom) && !fromIsPureCash
+                val fromIsCard = resolvedFrom.type == AccountType.LIABILITY
+
+                when (paymentCue) {
+                    PaymentSourceCue.BANK -> if (fromIsPureCash || fromIsCard) {
+                        val bankMatch = fromCandidates.firstOrNull {
+                            it.type == AccountType.ASSET &&
+                                isBankAccountText(normalizeForMatch("${fullPathById[it.id].orEmpty()} ${it.name}")) &&
+                                it.id !in parentAccountIds
+                        } ?: fromCandidates.firstOrNull {
+                            it.type == AccountType.ASSET &&
+                                isBankAccountText(normalizeForMatch("${fullPathById[it.id].orEmpty()} ${it.name}"))
+                        } ?: fromCandidates.firstOrNull {
+                            val n = normalizeForMatch("${fullPathById[it.id].orEmpty()} ${it.name}")
+                            val isCashAcc = n.contains("nakit") || n.contains("kasa") || n.contains("cuzdan") || n.contains("cash")
+                            it.type == AccountType.ASSET &&
+                                !isCashAcc &&
+                                it.id !in parentAccountIds &&
+                                classifyAssetSubRole(it, fullPathById[it.id].orEmpty(), accountFlowRoles) == AssetSubRole.LIQUID
+                        }
+                        if (bankMatch != null) {
+                            resolvedFrom = bankMatch
+                            fromWasGrounded = true
+                        }
+                    }
+                    PaymentSourceCue.CARD -> if (fromIsPureCash || fromIsPureBank) {
+                        val cardMatch = fromCandidates.firstOrNull {
+                            it.type == AccountType.LIABILITY && it.id !in parentAccountIds
+                        } ?: fromCandidates.firstOrNull { it.type == AccountType.LIABILITY }
+                        if (cardMatch != null) {
+                            resolvedFrom = cardMatch
+                            fromWasGrounded = true
+                        }
+                    }
+                    PaymentSourceCue.CASH -> if (fromIsCard || fromIsPureBank) {
+                        val cashMatch = fromCandidates.firstOrNull {
+                            val n = normalizeForMatch("${fullPathById[it.id].orEmpty()} ${it.name}")
+                            it.type == AccountType.ASSET &&
+                                (n.contains("nakit") || n.contains("kasa") || n.contains("cuzdan") || n.contains("cash")) &&
+                                !isBankAccountText(n) &&
+                                it.id !in parentAccountIds
+                        }
+                        if (cashMatch != null) {
+                            resolvedFrom = cashMatch
+                            fromWasGrounded = true
+                        }
+                    }
+                    PaymentSourceCue.NONE -> Unit
+                }
+            }
+
+            // Non-Leaf Parent Container Guard: if model picked a parent folder like "110 Mal" when a real leaf matches strongly, upgrade to that leaf
+            if (resolvedTo.id in parentAccountIds && bestSemanticTo.id !in parentAccountIds && bestSemanticToScore >= 20.0) {
+                resolvedTo = bestSemanticTo
+                toWasGrounded = true
+            }
+
             if (resolvedTo.id == resolvedFrom.id && usableAccounts.size > 1) {
-                resolvedTo = indexToAccount.values.firstOrNull {
-                    it.id != resolvedFrom.id && partition.roleOf(it.id) == PromptRoleBucket.TO
-                } ?: indexToAccount.values.firstOrNull {
-                    it.id != resolvedFrom.id && it.type == AccountType.EXPENSE
-                } ?: usableAccounts.firstOrNull {
-                    it.id != resolvedFrom.id && it.type == AccountType.EXPENSE
-                } ?: usableAccounts.first { it.id != resolvedFrom.id }
+                resolvedTo = toCandidates.firstOrNull { it.id != resolvedFrom.id && it.id !in parentAccountIds }
+                    ?: toCandidates.firstOrNull { it.id != resolvedFrom.id }
+                    ?: usableAccounts.first { it.id != resolvedFrom.id }
             }
 
             val rawTitle = str("title", "t", "description", "payee", "merchant", "baslik", "aciklama").trim()
@@ -1681,11 +1928,16 @@ object LlmPromptAndParser {
             val baseConfidence = when (val c = map["confidence"] ?: map["conf"]) {
                 is Number -> c.toDouble()
                 is String -> c.replace(',', '.').toDoubleOrNull() ?: 0.84
-                else -> if (fromWasGrounded && toWasGrounded) 0.86 else 0.65
+                else -> when {
+                    fromWasGrounded && toWasGrounded -> 0.88
+                    fromWasGrounded || toWasGrounded -> 0.78
+                    else -> 0.68
+                }
             }
             val confidence = baseConfidence.toFloat().coerceIn(0.1f, 1.0f)
 
-            val reasoning = str("why", "reasoning", "reason", "explanation", "gerekce").trim()
+            val rawReasoning = str("why", "reasoning", "reason", "explanation", "gerekce").trim()
+            val reasoning = sanitizeProposalReasoning(rawReasoning, sourceText)
 
             PendingAiProposal(
                 id = UUID.randomUUID().toString(),
@@ -1703,6 +1955,86 @@ object LlmPromptAndParser {
                 isSelected = true
             )
         }
+    }
+
+    private fun isBankAccountText(normText: String): Boolean {
+        val bankTokens = listOf(
+            "banka", "bank", "vadesiz", "checking", "iban", "garanti", "akbank", "isbank", "is bank",
+            "yapikredi", "yapi kredi", "ziraat", "vakif", "halkbank", "qnb", "finansbank",
+            "enpara", "kuveyt", "denizbank", "teb", "ing", "papara"
+        )
+        return bankTokens.any { normText.contains(it) }
+    }
+
+    private fun rankBestAccountForRole(
+        candidates: List<Account>,
+        isFromRole: Boolean,
+        sourceText: String,
+        fullPathById: Map<String, String>,
+        parentAccountIds: Set<String>,
+        paymentCue: PaymentSourceCue,
+        accountFlowRoles: Map<String, Pair<Int, Int>> = emptyMap()
+    ): Pair<Account, Double>? {
+        if (candidates.isEmpty()) return null
+        val normMemo = normalizeForMatch(sourceText)
+        val memoTokens = extractSearchStems(sourceText)
+        val expanded = mutableSetOf<String>()
+        expanded.addAll(memoTokens)
+        for ((triggers, targets) in DOMAIN_SYNONYMS) {
+            if (triggers.any { t -> normMemo.contains(t) || memoTokens.any { stemMatch(it, t) } }) {
+                expanded.addAll(targets)
+            }
+        }
+
+        var bestAcc = candidates.first()
+        var bestScore = Double.NEGATIVE_INFINITY
+        for (acc in candidates) {
+            val fullPath = fullPathById[acc.id].orEmpty()
+            val normName = normalizeForMatch(acc.name)
+            val normPath = normalizeForMatch("$fullPath ${acc.name} ${acc.description}")
+            val accTokens = extractSearchStems(normPath)
+            var sc = if (acc.id in parentAccountIds) -25.0 else 0.0
+
+            if (isFromRole) {
+                val isCash = (normPath.contains("nakit") || normPath.contains("kasa") || normPath.contains("cuzdan") || normPath.contains("cash")) && !isBankAccountText(normPath)
+                val isBehavioralDigitalLiquid = acc.type == AccountType.ASSET &&
+                    !isCash &&
+                    classifyAssetSubRole(acc, fullPath, accountFlowRoles) == AssetSubRole.LIQUID
+                val isBank = isBankAccountText(normPath) || isBehavioralDigitalLiquid
+                when (paymentCue) {
+                    PaymentSourceCue.CASH -> if (isCash) sc += 50.0 else if (isBank || acc.type == AccountType.LIABILITY) sc -= 15.0
+                    PaymentSourceCue.BANK -> if (isBank && acc.type == AccountType.ASSET) sc += 50.0 else if (isCash) sc -= 15.0
+                    PaymentSourceCue.CARD -> if (acc.type == AccountType.LIABILITY) sc += 50.0 else if (isCash) sc -= 15.0
+                    PaymentSourceCue.NONE -> if (isCash || isBank) sc += 8.0
+                }
+            } else {
+                for (tok in memoTokens) {
+                    if (tok.length >= 3 && tok !in TITLE_STOP_WORDS) {
+                        when {
+                            normName == tok -> sc += 55.0
+                            normName.contains(tok) -> sc += 38.0
+                            normPath.contains(tok) -> sc += 26.0
+                            accTokens.any { stemMatch(it, tok) } -> sc += 22.0
+                        }
+                    }
+                }
+                for (kw in expanded) {
+                    if (kw.length >= 3 && kw !in TITLE_STOP_WORDS) {
+                        when {
+                            normName.contains(kw) -> sc += 20.0
+                            normPath.contains(kw) -> sc += 12.0
+                            accTokens.any { stemMatch(it, kw) } -> sc += 8.0
+                        }
+                    }
+                }
+            }
+
+            if (sc > bestScore) {
+                bestScore = sc
+                bestAcc = acc
+            }
+        }
+        return bestAcc to bestScore
     }
 
     internal fun stripMarkdownFences(input: String): String {
@@ -1757,8 +2089,17 @@ object LlmPromptAndParser {
     private fun sanitizeProposalTitle(rawTitle: String, sourceText: String): String {
         val normSource = normalizeForMatch(sourceText)
         val normTitle = normalizeForMatch(rawTitle)
+        val titleWords = normTitle.split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }
+        val isOnlyPaymentOrStopWords = titleWords.isNotEmpty() && titleWords.all { it in TITLE_STOP_WORDS }
+        val hasRawPaymentPrefixAndNumber = titleWords.firstOrNull() in setOf("nakit", "banka", "kart", "kartla", "hepsi", "tumu") &&
+            Regex("""\b\d+\b""").containsMatchIn(rawTitle)
+
         val looksLikePlaceholder = rawTitle.isBlank() ||
+            rawTitle == "..." ||
             rawTitle.startsWith("<") ||
+            rawTitle.contains(">") ||
+            isOnlyPaymentOrStopWords ||
+            hasRawPaymentPrefixAndNumber ||
             normTitle in setOf("short title from note", "item", "title", "baslik", "islem", "transaction", "expense") ||
             (normTitle == "market" && !normSource.contains("market") && !normSource.contains("bakkal") && !normSource.contains("migros"))
 
@@ -1786,17 +2127,33 @@ object LlmPromptAndParser {
         }
     }
 
+    private fun sanitizeProposalReasoning(rawReasoning: String, sourceText: String): String {
+        val trimmed = rawReasoning.trim()
+        if (trimmed.isBlank()) return ""
+        if (trimmed == "..." || trimmed.startsWith("<") || trimmed.endsWith(">") || Regex("""<\w+>""").containsMatchIn(trimmed)) {
+            return ""
+        }
+        val norm = normalizeForMatch(trimmed)
+        val normSource = normalizeForMatch(sourceText)
+        if (norm == normSource) return ""
+        val words = norm.split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }
+        if (words.isEmpty() || words.all { it in TITLE_STOP_WORDS }) return ""
+        return trimmed.take(90)
+    }
+
     private val STEM_STOP_WORDS = setOf(
         "tl", "try", "lira", "kurus", "usd", "eur", "gbp", "ile", "icin", "bir", "ve", "bu", "su",
-        "aldim", "odedim", "harcadim", "verdim", "yaptim", "bugun", "dun", "tane", "adet",
+        "aldim", "alindi", "odedim", "odendi", "harcadim", "verdim", "yaptim", "bugun", "dun", "tane", "adet",
+        "hepsi", "tumu", "tamami",
         "paid", "spent", "bought", "with", "for", "from", "the", "and"
     )
 
     private val TITLE_STOP_WORDS = setOf(
         "tl", "try", "lira", "liralik", "kurus", "usd", "dolar", "eur", "euro", "gbp", "sterlin",
-        "nakit", "kart", "kartla", "karttan", "kredi", "kartiyla", "banka", "bankadan", "cuzdan",
+        "nakit", "kart", "kartla", "karttan", "kredi", "kartiyla", "banka", "bankadan", "cuzdan", "havale", "eft",
+        "hepsi", "tumu", "tamami", "alindi", "odendi",
         "ile", "icin", "aldim", "odedim", "harcadim", "verdim", "yaptim", "bugun", "dun",
-        "paid", "spent", "bought", "with", "cash", "card", "for", "from"
+        "paid", "spent", "bought", "with", "cash", "card", "bank", "for", "from"
     )
 
     private fun preprocessRawOutput(raw: String): String {
@@ -2181,8 +2538,8 @@ object LlmPromptAndParser {
             listOf("saglik", "eczane", "hastane", "tedavi", "health", "medical", "pharmacy"),
         listOf("kiyafet", "ayakkabi", "giyim", "pantolon", "tisort", "gomlek", "mont", "ceket", "elbise", "magaza", "zara", "lcw", "trendyol", "hepsiburada", "amazon", "clothes", "shoes", "shopping") to
             listOf("giyim", "alisveris", "kisisel", "kiyafet", "cloth", "shop", "apparel"),
-        listOf("yuzuk", "gumus", "taki", "mucevher", "kolye", "bileklik", "kupe", "saat", "aksesuar", "hediye", "cicek", "parfum", "kozmetik", "berber", "kuafor", "ring", "silver", "jewelry", "watch", "gift", "personal") to
-            listOf("taki", "aksesuar", "kisisel", "hediye", "alisveris", "giyim", "bakim", "kuyum", "gumus", "altin", "jewelry", "gift", "personal", "shop"),
+        listOf("yuzuk", "gumus", "taki", "mucevher", "kolye", "bileklik", "kupe", "saat", "aksesuar", "bijuteri", "kehribar", "dogaltas", "tesbih", "tespih", "inci", "pirlanta", "elmas", "zirkon", "celik", "hediye", "cicek", "parfum", "kozmetik", "berber", "kuafor", "ring", "silver", "jewelry", "watch", "gift", "personal") to
+            listOf("taki", "aksesuar", "bijuteri", "kehribar", "dogaltas", "kisisel", "hediye", "alisveris", "giyim", "bakim", "kuyum", "gumus", "altin", "kolye", "yuzuk", "jewelry", "gift", "personal", "shop"),
         listOf("telefon", "bilgisayar", "laptop", "tablet", "kulaklik", "elektronik", "teknoloji", "sarj", "kablosu", "apple", "samsung", "mediamarkt", "teknosa", "electronics", "tech") to
             listOf("elektronik", "teknoloji", "cihaz", "bilgisayar", "alisveris", "tech", "electron"),
         listOf("kitap", "kurs", "egitim", "okul", "universite", "kirtasiye", "udemy", "defter", "book", "education", "school", "course") to

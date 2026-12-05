@@ -429,6 +429,7 @@ class LocalLlmEngine(context: Context) {
         historicalExamples: List<HistoricalLedgerExample> = emptyList(),
         merchantRules: List<MerchantRuleEntity> = emptyList(),
         accountKeywords: Map<String, List<String>> = emptyMap(),
+        accountFlowRoles: Map<String, Pair<Int, Int>> = emptyMap(),
         onMemoProcessed: suspend (VoiceMemo, List<PendingAiProposal>) -> Unit,
         onMemoFailed: suspend (VoiceMemo, String) -> Unit
     ) = withContext(Dispatchers.IO) {
@@ -479,7 +480,8 @@ class LocalLlmEngine(context: Context) {
                         accounts = accounts,
                         defaultCurrency = defaultCurrency,
                         maxModelTokens = effectiveMaxTokens,
-                        memoText = queryText
+                        memoText = queryText,
+                        accountFlowRoles = accountFlowRoles
                     )
                     val routedFolders: Set<String> = if (useTwoStageForMemo) {
                         val routerCtx = LlmPromptAndParser.buildBranchRouterContext(
@@ -487,7 +489,8 @@ class LocalLlmEngine(context: Context) {
                             accounts = accounts,
                             defaultCurrency = defaultCurrency,
                             maxModelTokens = effectiveMaxTokens,
-                            accountKeywords = accountKeywords
+                            accountKeywords = accountKeywords,
+                            accountFlowRoles = accountFlowRoles
                         )
                         val rStart = System.currentTimeMillis()
                         val rawBranches = activeRunner.generate(routerCtx.prompt)
@@ -515,7 +518,8 @@ class LocalLlmEngine(context: Context) {
                         historicalExamples = historicalExamples,
                         merchantRules = merchantRules,
                         accountKeywords = accountKeywords,
-                        prioritizedFolderKeys = routedFolders
+                        prioritizedFolderKeys = routedFolders,
+                        accountFlowRoles = accountFlowRoles
                     )
 
                     AppDebugLog.i(
@@ -532,7 +536,8 @@ class LocalLlmEngine(context: Context) {
                         sourceText = queryText,
                         accounts = accounts,
                         defaultCurrency = defaultCurrency,
-                        indexToAccount = promptCtx.indexToAccount
+                        indexToAccount = promptCtx.indexToAccount,
+                        accountFlowRoles = accountFlowRoles
                     ).map { it.copy(sourceText = displaySourceText) }
 
                     AppDebugLog.i(
@@ -571,13 +576,14 @@ class LocalLlmEngine(context: Context) {
                             val cappedClauses = multi.subMemoClauses.take(6)
                             AppDebugLog.i(
                                 "LLM",
-                                "Multi-item memo $memoTag detected: expected=${multi.itemAmounts.size} (${if (multi.isSplitPayment) "split" else "items"}), clauses=${cappedClauses.size}"
+                                "Multi-item memo $memoTag detected: expected=${multi.itemAmounts.size} (${if (multi.isSplitPayment) "split" else if (multi.hasMixedPaymentSources) "mixed-sources" else "items"}), clauses=${cappedClauses.joinToString(" | ")}"
                             )
 
-                            // For 2-3 items, attempt 1 fast JSON-array pass first; for 4+ items on tight KV windows, fan out directly
+                            // Mixed payment sources (e.g. nakit + banka) or 4+ items fan out directly per clean clause for maximum accuracy
                             var arrayProps = emptyList<PendingAiProposal>()
                             var arrayRaw = ""
-                            val tryArrayFirst = cappedClauses.size <= 3 || effectiveMaxTokens >= 2048
+                            val tryArrayFirst = !multi.hasMixedPaymentSources &&
+                                (cappedClauses.size <= 3 || effectiveMaxTokens >= 2048)
                             if (tryArrayFirst) {
                                 val (p, r) = runSinglePass(
                                     queryText = memo.text,
@@ -594,11 +600,10 @@ class LocalLlmEngine(context: Context) {
                                 finalProposals = arrayProps
                                 lastRaw = arrayRaw
                             } else {
-                                // Automatic per-clause fan-out rescue: each item keeps shared payment context
-                                // AND gets its own focused branch routing (e.g. Gümüş vs Bijuteri) so all widgets balance!
+                                // Per-clause execution: each item keeps ONLY its own payment source + focused branch routing
                                 AppDebugLog.i(
                                     "LLM",
-                                    "Multi-item rescue for memo $memoTag: array returned ${arrayProps.size}/${multi.itemAmounts.size} — fanning out ${cappedClauses.size} clauses"
+                                    "Per-clause grounding for memo $memoTag: array=${arrayProps.size}/${multi.itemAmounts.size} — running ${cappedClauses.size} isolated clauses"
                                 )
                                 val fannedOut = mutableListOf<PendingAiProposal>()
                                 var lastClauseRaw = arrayRaw
@@ -606,7 +611,7 @@ class LocalLlmEngine(context: Context) {
                                     val (cProps, cRaw) = runSinglePass(
                                         queryText = clause,
                                         sourceMemoId = memo.id,
-                                        displaySourceText = memo.text,
+                                        displaySourceText = clause,
                                         label = "memo $memoTag item ${cIdx + 1}/${cappedClauses.size}",
                                         maxRouterPicked = 4
                                     )

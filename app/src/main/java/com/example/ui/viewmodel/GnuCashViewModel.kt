@@ -1050,6 +1050,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 historicalExamples = groundingBundle.examples,
                 merchantRules = merchantRules,
                 accountKeywords = groundingBundle.accountKeywords,
+                accountFlowRoles = groundingBundle.accountFlowRoles,
                 onMemoProcessed = { memo, proposals ->
                     for (proposal in proposals) {
                         repository.savePendingProposal(proposal)

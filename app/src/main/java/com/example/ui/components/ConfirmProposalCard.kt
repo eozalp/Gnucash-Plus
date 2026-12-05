@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -361,7 +362,7 @@ fun ConfirmProposalWidget(
                 }
             }
 
-            // Ergonomic Full-Width Action Trio (48dp touch height)
+            // Ergonomic Full-Width Action Trio (48dp touch height, crisp contrast & no truncation)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -370,12 +371,14 @@ fun ConfirmProposalWidget(
                 OutlinedButton(
                     onClick = onDeny,
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, ExpenseRed.copy(alpha = 0.4f)),
+                    border = BorderStroke(1.dp, ExpenseRed.copy(alpha = 0.45f)),
+                    contentPadding = PaddingValues(horizontal = 0.dp),
                     modifier = Modifier
+                        .width(48.dp)
                         .height(48.dp)
                         .testTag("deny_proposal_${proposal.id}")
                 ) {
-                    Icon(Icons.Default.Close, contentDescription = strings.deny, tint = ExpenseRed, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Close, contentDescription = strings.deny, tint = ExpenseRed, modifier = Modifier.size(19.dp))
                 }
 
                 FilledTonalButton(
@@ -397,6 +400,7 @@ fun ConfirmProposalWidget(
                         isEditing = !isEditing
                     },
                     shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
@@ -412,7 +416,8 @@ fun ConfirmProposalWidget(
                         text = if (isEditing) strings.doneEditing else strings.editInline,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        fontSize = 13.sp
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
 
@@ -435,9 +440,13 @@ fun ConfirmProposalWidget(
                         onAccept()
                     },
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ForestGreenPrimary),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ForestGreenPrimary,
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier
-                        .weight(1.25f)
+                        .weight(1.15f)
                         .height(48.dp)
                         .testTag("accept_proposal_${proposal.id}")
                 ) {
