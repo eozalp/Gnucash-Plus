@@ -63,9 +63,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ai.SmartAutocompleteResult
 import com.example.ai.SmartLedgerParser
 import com.example.ai.SmartParseResult
-import com.example.ai.SmartSuggestion
 import com.example.model.Account
 import com.example.model.PendingAiProposal
 import com.example.model.VoiceMemo
@@ -91,7 +91,7 @@ fun VoiceAiScreen(
     onDismissAutoRecordedBanner: () -> Unit = {},
     onOpenParserSettings: () -> Unit = {},
     onPreviewParse: (String) -> SmartParseResult? = { null },
-    onSuggest: (String, Int) -> List<SmartSuggestion> = { _, _ -> emptyList() },
+    onSuggest: (String, Int) -> SmartAutocompleteResult = { _, _ -> SmartAutocompleteResult() },
     voiceMemos: List<VoiceMemo>,
     pendingProposals: List<PendingAiProposal>,
     flatAccounts: List<Account>,
@@ -569,9 +569,9 @@ private fun SmartSyntaxStudioCard(
                     ) {
                         Text(
                             text = if (isTurkish) {
-                                "-> akış  ·  @ kaynak  ·  # hedef  ·  + çoklu  ·  > alt hesap  ·  // not"
+                                "@ kaynak  ·  -> akış  ·  # hedef  ·  + böl  ·  > alt  ·  ? kalan  ·  ^ tarih  ·  // not"
                             } else {
-                                "-> flow  ·  @ source  ·  # target  ·  + multi  ·  > path  ·  // note"
+                                "@ from  ·  -> flow  ·  # to  ·  + split  ·  > path  ·  ? rest  ·  ^ date  ·  // note"
                             },
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 11.sp,

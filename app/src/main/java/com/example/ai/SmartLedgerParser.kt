@@ -32,6 +32,7 @@ data class SmartParseResult(
     val proposals: List<PendingAiProposal>,
     val style: ParseInputStyle,
     val mathEvaluations: List<InlineMathEvaluation> = emptyList(),
+    val resolvedDate: ResolvedDateSigil? = null,
     val errorTr: String? = null,
     val errorEn: String? = null
 ) {
@@ -75,77 +76,77 @@ object SmartLedgerParser {
 
     val SYNTAX_EXAMPLES_TR: List<SmartSyntaxExample> = listOf(
         SmartSyntaxExample(
-            syntax = "nakit -> yemek 450",
-            descTr = "Tek işlem: kaynak -> hedef + tutar",
-            descEn = "Single flow: from -> to + amount"
+            syntax = "@nakit -> #yemek 450",
+            descTr = "Tek işlem: @kaynak -> #hedef tutar",
+            descEn = "Single flow: @from -> #to amount"
         ),
         SmartSyntaxExample(
-            syntax = "@nakit 700 yüzük + 800 kolye",
-            descTr = "Aynı kaynaktan çoklu kalem (split)",
-            descEn = "Multiple items from one source"
+            syntax = "@nakit -> 700 yüzük + 800 kolye",
+            descTr = "1 kaynaktan çoklu hedef (1 ➔ N bölme)",
+            descEn = "1 source to multiple targets (1 ➔ N split)"
         ),
         SmartSyntaxExample(
-            syntax = "@nakit 500 un, @banka 1200 elektrik",
-            descTr = "Farklı kaynaklardan karışık giriş",
-            descEn = "Mixed payment sources in one line"
+            syntax = "3000 nakit + ? kart -> 5000 yüzük",
+            descTr = "Çoklu kaynak + otomatik kalan (?) (N ➔ 1)",
+            descEn = "Multi-source split + auto remainder (?) (N ➔ 1)"
         ),
         SmartSyntaxExample(
-            syntax = "1000 market yarısı kart kalanı nakit",
-            descTr = "Bölünmüş ödeme (iki kaynaktan)",
-            descEn = "Split payment across two sources"
+            syntax = "@nakit 5000 -> 1800 kira + ? market",
+            descTr = "Bütçe dağıtımı: kalan (?) otomatik hesaplanır",
+            descEn = "Budget split: remaining (?) calculated automatically"
         ),
         SmartSyntaxExample(
-            syntax = "banka -> mal>yüzük 3500 // toptan",
-            descTr = "Alt hesap yolu (>) ve not (//)",
-            descEn = "Nested account path (>) and note (//)"
+            syntax = "@banka -> 110 mal>yüzük 3x1250 ^dün // toptan",
+            descTr = "Alt hesap (>), çarpma (3x1250), tarih (^dün), not (//)",
+            descEn = "Sub-account (>), inline math (3x1250), date (^), note (//)"
         ),
         SmartSyntaxExample(
-            syntax = "@nakit 3*450+80 market",
-            descTr = "Satır içi hesap makinesi (*, /, +, -, %)",
-            descEn = "Inline calculator math (*, /, +, -, %)"
+            syntax = "@nakit 1000-10% market + 3*450+80 giyim",
+            descTr = "Satır içi hesap makinesi (*, /, +, -, %, ())",
+            descEn = "Inline calculator math (*, /, +, -, %, ())"
         ),
         SmartSyntaxExample(
-            syntax = "+50000 maaş #banka",
-            descTr = "Gelir girişi (+ ile veya 'maaş/satış')",
-            descEn = "Income entry (+ prefix or salary/sale)"
+            syntax = "+50000 maaş #banka ^bugün",
+            descTr = "Gelir girişi (+ ile) ve tarih etiketi (^)",
+            descEn = "Income entry (+ prefix) with date tag (^)"
         )
     )
 
     val SYNTAX_EXAMPLES_EN: List<SmartSyntaxExample> = listOf(
         SmartSyntaxExample(
-            syntax = "cash -> groceries 85$",
-            descTr = "Tek işlem: kaynak -> hedef + tutar",
-            descEn = "Single flow: from -> to + amount"
+            syntax = "@cash -> #groceries 85$",
+            descTr = "Tek işlem: @kaynak -> #hedef tutar",
+            descEn = "Single flow: @from -> #to amount"
         ),
         SmartSyntaxExample(
-            syntax = "@cash 40 groceries + 15 coffee",
-            descTr = "Aynı kaynaktan çoklu kalem",
-            descEn = "Multiple items from one source"
+            syntax = "@cash -> 40 groceries + 15 coffee",
+            descTr = "1 kaynaktan çoklu hedef (1 ➔ N)",
+            descEn = "1 source to multiple targets (1 ➔ N split)"
         ),
         SmartSyntaxExample(
-            syntax = "@cash 40 food, @card 80 fuel",
-            descTr = "Farklı kaynaklardan karışık giriş",
-            descEn = "Mixed payment sources in one line"
+            syntax = "300 cash + ? card -> 1000 dinner",
+            descTr = "Çoklu kaynak + otomatik kalan (?)",
+            descEn = "Multi-source split + auto remainder (?) (N ➔ 1)"
         ),
         SmartSyntaxExample(
-            syntax = "1000 dinner 300 cash rest card",
-            descTr = "Bölünmüş ödeme (iki kaynaktan)",
-            descEn = "Split payment across two sources"
+            syntax = "@bank 2000 -> 1200 rent + ? utilities",
+            descTr = "Bütçe dağıtımı: kalan (?) otomatik",
+            descEn = "Budget split: remaining (?) auto-calculated"
         ),
         SmartSyntaxExample(
-            syntax = "bank -> travel>flights 420 eur // Berlin",
-            descTr = "Alt hesap yolu (>) ve not (//)",
-            descEn = "Nested account path (>) and note (//)"
+            syntax = "@card -> travel>flights 2x210 eur ^yesterday // Berlin",
+            descTr = "Alt hesap (>), çarpma, tarih (^), not (//)",
+            descEn = "Sub-account (>), inline math, date (^), note (//)"
         ),
         SmartSyntaxExample(
-            syntax = "@cash 3*45+12 groceries",
+            syntax = "@cash 3*45+12 groceries + 500-10% gear",
             descTr = "Satır içi hesap makinesi (*, /, +, -, %)",
-            descEn = "Inline calculator math (*, /, +, -, %)"
+            descEn = "Inline calculator math (*, /, +, -, %, ())"
         ),
         SmartSyntaxExample(
-            syntax = "+3500 salary #checking",
-            descTr = "Gelir girişi (+ ile)",
-            descEn = "Income entry (+ prefix)"
+            syntax = "+3500 salary #checking ^today",
+            descTr = "Gelir girişi (+ ile) ve tarih (^)",
+            descEn = "Income entry (+ prefix) with date tag (^)"
         )
     )
 
@@ -255,10 +256,12 @@ object SmartLedgerParser {
             )
         }
 
-        // Extract global trailing memo note `// ...` if present, then resolve any inline math expressions
+        // Extract global trailing memo note `// ...`, then optional `^date` sigil, then inline math
         val (bodyWithoutGlobalNote, globalNote) = extractSlashNote(raw)
-        val mathPreprocessed = InlineMathEvaluator.preprocessInlineMath(bodyWithoutGlobalNote)
+        val (bodyWithoutDate, resolvedDate) = SmartDateParser.extractDateSigil(bodyWithoutGlobalNote, nowMs)
+        val mathPreprocessed = InlineMathEvaluator.preprocessInlineMath(bodyWithoutDate)
         val effectiveBody = mathPreprocessed.resolvedText
+        val effectiveNowMs = resolvedDate?.timestampMs ?: nowMs
 
         // Pre-index the Chart of Accounts once (up to 12 levels deep!)
         val accountById = accounts.associateBy { it.id }
@@ -288,8 +291,9 @@ object SmartLedgerParser {
                 proposals = emptyList(),
                 style = if (looksLikeShorthand(raw)) ParseInputStyle.SHORTHAND_SYNTAX else ParseInputStyle.NATURAL_SPEECH,
                 mathEvaluations = mathPreprocessed.evaluations,
-                errorTr = "Geçerli bir tutar algılanamadı. Örnek: 'nakit -> yemek 450' veya '@nakit 3*150 market'",
-                errorEn = "No valid amount detected. Example: 'cash -> groceries 85' or '@cash 3*15 coffee'"
+                resolvedDate = resolvedDate,
+                errorTr = "Geçerli bir tutar algılanamadı. Örnek: '@nakit -> #yemek 450' veya '@nakit 3x150 market'",
+                errorEn = "No valid amount detected. Example: '@cash -> #groceries 85' or '@cash 3x15 coffee'"
             )
         }
 
@@ -308,14 +312,15 @@ object SmartLedgerParser {
                 usageCounts = accountUsageCounts,
                 historicalExamples = historicalExamples,
                 accountFlowRoles = accountFlowRoles,
-                nowMs = nowMs
+                nowMs = effectiveNowMs
             )
         }
 
         return SmartParseResult(
             proposals = proposals,
             style = if (anyShorthand) ParseInputStyle.SHORTHAND_SYNTAX else ParseInputStyle.NATURAL_SPEECH,
-            mathEvaluations = mathPreprocessed.evaluations
+            mathEvaluations = mathPreprocessed.evaluations,
+            resolvedDate = resolvedDate
         )
     }
 
@@ -341,6 +346,8 @@ object SmartLedgerParser {
             AT_TAG_REGEX.containsMatchIn(raw) ||
             HASH_TAG_REGEX.containsMatchIn(raw) ||
             raw.contains("//") ||
+            raw.contains("^") ||
+            raw.contains("?") ||
             raw.trimStart().startsWith("+")
 
     private fun extractSlashNote(text: String): Pair<String, String> {
@@ -457,8 +464,8 @@ object SmartLedgerParser {
             }
         }
 
-        // Comma or `+` delimited groups (supports BOTH 1 item per separator AND multiple items per group!)
-        val punctParts = line.split(Regex("""[,+]""")).map { it.trim() }.filter { it.isNotBlank() }
+        // Comma or `+` delimited groups (quote-aware; supports BOTH 1 item per separator AND multiple items per group!)
+        val punctParts = splitRespectingQuotes(line, setOf(',', '+'))
         if (punctParts.size >= 2) {
             val partTokens = punctParts.map { findMonetaryTokens(it) }
             if (partTokens.count { it.isNotEmpty() } >= 2) {
@@ -576,12 +583,14 @@ object SmartLedgerParser {
     }
 
     /**
-     * Parses explicit directional shorthand syntax:
-     * - `nakit -> yemek 450`
-     * - `banka -> 110 mal>yüzük 700 + bijuteri 800`
-     * - `yemek <- kart 450`
-     * - `transfer 5000 banka -> nakit`
-     * Note: Distinguishes flow arrows (`->`, `=>`, `➔`, `<-`) from nested path `>` (no spaces around `>`).
+     * Parses fully symmetric directional shorthand syntax:
+     * - 1 ➔ 1: `@nakit -> #yemek 450` | `nakit -> yemek 450` | `yemek <- kart 450`
+     * - 1 ➔ N (multi-target split): `@nakit -> 700 yüzük + 800 kolye`
+     * - 1 ➔ N with `?` remainder: `@nakit 5000 -> 1800 kira + ? market` | `5000: nakit -> 1800 kira + ? market`
+     * - N ➔ 1 (multi-source split payment): `3000 nakit + 2000 kart -> yüzük` | `yüzük <- 3000 nakit + 2000 kart`
+     * - N ➔ 1 with `?` remainder: `3000 nakit + ? kart -> 5000 yüzük` | `5000: 3000 nakit + ? kart -> yüzük`
+     * - Explicit transfer: `transfer 5000 banka -> nakit`
+     * Strips `@`, `#`, and surrounding quotes consistently so sigils compose freely with arrows.
      */
     private fun parseArrowShorthand(
         line: String,
@@ -592,36 +601,71 @@ object SmartLedgerParser {
         val isReverse = !isForward && REVERSE_ARROW_REGEX.containsMatchIn(line)
         if (!isForward && !isReverse) return null
 
+        // Optional leading total prefix: `5000: 3000 nakit + ? kart -> yüzük`
+        var workingLine = line.trim()
+        var leadingTotalCents: Long? = null
+        val budgetMatch = Regex("""^(\d+(?:[.,]\d+)?)\s*(?:₺|\$|€|£|tl|try|usd|eur|gbp)?\s*:\s*(.+)$""", RegexOption.IGNORE_CASE)
+            .matchEntire(workingLine)
+        if (budgetMatch != null) {
+            val v = findMonetaryTokens(budgetMatch.groupValues[1]).firstOrNull()?.value
+            if (v != null && v > 0.0) {
+                leadingTotalCents = (v * 100.0).roundToLong()
+                workingLine = budgetMatch.groupValues[2].trim()
+            }
+        }
+
         val regex = if (isForward) FORWARD_ARROW_REGEX else REVERSE_ARROW_REGEX
-        val match = regex.find(line) ?: return null
-        val left = line.substring(0, match.range.first).trim()
-        val right = line.substring(match.range.last + 1).trim()
+        val match = regex.find(workingLine) ?: return null
+        val left = workingLine.substring(0, match.range.first).trim()
+        val right = workingLine.substring(match.range.last + 1).trim()
         if (left.isBlank() || right.isBlank()) return null
 
         val fromSideRaw = if (isForward) left else right
         val toSideRaw = if (isForward) right else left
 
         val globalCur = detectCurrency(line, defaultCurrency)
-        val leftTokens = findMonetaryTokens(fromSideRaw)
-        val rightTokens = findMonetaryTokens(toSideRaw)
+        val fromTokens = findMonetaryTokens(fromSideRaw)
+        val toTokens = findMonetaryTokens(toSideRaw)
+        val fromHasQuestion = hasRemainderQuestion(fromSideRaw)
+        val toHasQuestion = hasRemainderQuestion(toSideRaw)
 
-        // Detect explicit transfer prefix (`transfer 5000 banka -> nakit`)
-        val isExplicitTransfer = Regex("""^(?:transfer|virman|aktar)\b""", RegexOption.IGNORE_CASE).containsMatchIn(line)
-        val cleanFromHint = stripAmountsAndCurrency(fromSideRaw)
-            .replace(Regex("""^(?:transfer|virman|aktar)\s*""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""^[+\-]\s*"""), "")
-            .trim(':', '-', ' ')
+        val isExplicitTransfer = Regex("""^(?:transfer|virman|aktar)\b""", RegexOption.IGNORE_CASE).containsMatchIn(workingLine)
+        val cleanFromHint = cleanAccountSigilHint(
+            stripAmountsAndCurrency(fromSideRaw)
+                .replace(Regex("""^(?:transfer|virman|aktar)\s*""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""^[+\-]\s*"""), "")
+        )
+        val cleanToHint = cleanAccountSigilHint(stripAmountsAndCurrency(toSideRaw))
 
-        // Multi-item RHS under one source: `nakit -> 700 yüzük + 800 kolye` or `nakit -> yüzük 700, kolye 800`
-        if (rightTokens.size >= 2 && leftTokens.isEmpty()) {
-            val rhsParts = toSideRaw.split(Regex("""[,+]""")).map { it.trim() }.filter { it.isNotBlank() }
-            if (rhsParts.size == rightTokens.size) {
-                return rhsParts.mapIndexed { idx, part ->
-                    val tok = rightTokens[idx]
-                    val cents = (tok.value * 100.0).roundToLong()
-                    val toHint = stripSingleMonetaryTokenAndCurrency(part, tok.raw).trim(':', '-', ' ')
+        // CASE 1: 1 ➔ N (multi-target split, optionally with `?` auto-remainder)
+        val isOneToMany = (toTokens.size >= 2 || (toTokens.size >= 1 && toHasQuestion)) && fromTokens.size <= 1 && !fromHasQuestion
+        if (isOneToMany) {
+            val totalHint = leadingTotalCents ?: fromTokens.firstOrNull()?.let { (it.value * 100.0).roundToLong() }
+            val resolvedLegs = resolveDelimitedSplitLegs(toSideRaw, totalHint, globalCur)
+            if (resolvedLegs != null && resolvedLegs.size >= 2) {
+                return resolvedLegs.map { (rawPart, cents, partCur) ->
+                    val toHint = cleanAccountSigilHint(rawPart)
                     ParsedClause(
-                        rawClause = "$cleanFromHint -> $part",
+                        rawClause = "$cleanFromHint -> $toHint",
+                        amountCents = cents,
+                        currencyCode = partCur,
+                        explicitFromHint = cleanFromHint.ifBlank { null },
+                        explicitToHint = toHint.ifBlank { null },
+                        explicitScope = if (isExplicitTransfer) FlowActionScope.TRANSFER else null,
+                        note = note,
+                        titleHint = cleanTitleCandidate(toHint.substringAfterLast('>')).ifBlank { null },
+                        isShorthand = true
+                    )
+                }
+            }
+            if (toTokens.size >= 2) {
+                val subClauses = splitUnpunctuatedStream(toSideRaw, toTokens)
+                return subClauses.mapIndexed { idx, part ->
+                    val tok = toTokens[idx]
+                    val cents = (tok.value * 100.0).roundToLong()
+                    val toHint = cleanAccountSigilHint(stripSingleMonetaryTokenAndCurrency(part, tok.raw))
+                    ParsedClause(
+                        rawClause = "$cleanFromHint -> $toHint",
                         amountCents = cents,
                         currencyCode = detectCurrency(part, globalCur),
                         explicitFromHint = cleanFromHint.ifBlank { null },
@@ -633,37 +677,64 @@ object SmartLedgerParser {
                     )
                 }
             }
-            val subClauses = splitUnpunctuatedStream(toSideRaw, rightTokens)
-            return subClauses.mapIndexed { idx, part ->
-                val tok = rightTokens[idx]
-                val cents = (tok.value * 100.0).roundToLong()
-                val toHint = stripSingleMonetaryTokenAndCurrency(part, tok.raw).trim(':', '-', ' ')
-                ParsedClause(
-                    rawClause = "$cleanFromHint -> $part",
-                    amountCents = cents,
-                    currencyCode = detectCurrency(part, globalCur),
-                    explicitFromHint = cleanFromHint.ifBlank { null },
-                    explicitToHint = toHint.ifBlank { null },
-                    explicitScope = if (isExplicitTransfer) FlowActionScope.TRANSFER else null,
-                    note = note,
-                    titleHint = cleanTitleCandidate(toHint.substringAfterLast('>')).ifBlank { null },
-                    isShorthand = true
-                )
+        }
+
+        // CASE 2: N ➔ 1 (multi-source split payment, optionally with `?` auto-remainder)
+        val isManyToOne = (fromTokens.size >= 2 || (fromTokens.size >= 1 && fromHasQuestion)) && toTokens.size <= 1 && !toHasQuestion
+        if (isManyToOne) {
+            val totalHint = leadingTotalCents ?: toTokens.firstOrNull()?.let { (it.value * 100.0).roundToLong() }
+            val resolvedLegs = resolveDelimitedSplitLegs(fromSideRaw, totalHint, globalCur)
+            if (resolvedLegs != null && resolvedLegs.size >= 2) {
+                val sharedTitle = cleanTitleCandidate(cleanToHint.substringAfterLast('>')).ifBlank { null }
+                return resolvedLegs.map { (rawPart, cents, partCur) ->
+                    val fromHint = cleanAccountSigilHint(rawPart)
+                    ParsedClause(
+                        rawClause = "$fromHint -> $cleanToHint",
+                        amountCents = cents,
+                        currencyCode = partCur,
+                        explicitFromHint = fromHint.ifBlank { null },
+                        explicitToHint = cleanToHint.ifBlank { null },
+                        explicitScope = if (isExplicitTransfer) FlowActionScope.TRANSFER else null,
+                        note = note,
+                        titleHint = sharedTitle,
+                        isShorthand = true
+                    )
+                }
+            }
+            if (fromTokens.size >= 2) {
+                val subClauses = splitUnpunctuatedStream(fromSideRaw, fromTokens)
+                val sharedTitle = cleanTitleCandidate(cleanToHint.substringAfterLast('>')).ifBlank { null }
+                return subClauses.mapIndexed { idx, part ->
+                    val tok = fromTokens[idx]
+                    val cents = (tok.value * 100.0).roundToLong()
+                    val fromHint = cleanAccountSigilHint(stripSingleMonetaryTokenAndCurrency(part, tok.raw))
+                    ParsedClause(
+                        rawClause = "$fromHint -> $cleanToHint",
+                        amountCents = cents,
+                        currencyCode = detectCurrency(part, globalCur),
+                        explicitFromHint = fromHint.ifBlank { null },
+                        explicitToHint = cleanToHint.ifBlank { null },
+                        explicitScope = if (isExplicitTransfer) FlowActionScope.TRANSFER else null,
+                        note = note,
+                        titleHint = sharedTitle,
+                        isShorthand = true
+                    )
+                }
             }
         }
 
-        // Single arrow flow (`nakit -> yemek 450` or `5000 banka -> nakit`)
-        val allTokens = findMonetaryTokens(line)
-        val amountCents = allTokens.firstOrNull()?.let { (it.value * 100.0).roundToLong() }
-            ?: parseSpokenAmountCents(normalizeText(line))
+        // CASE 3: 1 ➔ 1 (single flow, e.g. `@nakit -> #yemek 450` or `5000 banka -> nakit`)
+        val allTokens = findMonetaryTokens(workingLine)
+        val amountCents = leadingTotalCents
+            ?: allTokens.firstOrNull()?.let { (it.value * 100.0).roundToLong() }
+            ?: parseSpokenAmountCents(normalizeText(workingLine))
             ?: return null
         if (amountCents <= 0L) return null
 
-        val cleanToHint = stripAmountsAndCurrency(toSideRaw).trim(':', '-', ' ')
         val titleSource = cleanToHint.substringAfterLast('>').ifBlank { cleanFromHint.substringAfterLast('>') }
         return listOf(
             ParsedClause(
-                rawClause = line,
+                rawClause = workingLine,
                 amountCents = amountCents,
                 currencyCode = globalCur,
                 explicitFromHint = cleanFromHint.ifBlank { null },
@@ -674,6 +745,91 @@ object SmartLedgerParser {
                 isShorthand = true
             )
         )
+    }
+
+    private fun hasRemainderQuestion(text: String): Boolean =
+        Regex("""(?:^|\s)\?(?:\s|$)""").containsMatchIn(text)
+
+    private fun cleanAccountSigilHint(raw: String): String {
+        var s = raw.trim(':', '-', ' ', '?')
+        // Unwrap `@"..."` or `#"..."` or `@word` / `#word`
+        val tagMatch = Regex("""^[@#](?:"([^"]+)"|(.+))$""").matchEntire(s)
+        if (tagMatch != null) {
+            s = (tagMatch.groupValues[1].ifBlank { tagMatch.groupValues[2] }).trim()
+        }
+        return s.trim('"', '\'', ':', '-', ' ')
+    }
+
+    /**
+     * Splits a `,` or `+` delimited side (respecting quotes) and computes `?` auto-remainder
+     * when [totalCentsHint] is known. Returns Triple(cleanLabel, cents, currencyCode).
+     */
+    private fun resolveDelimitedSplitLegs(
+        rawSide: String,
+        totalCentsHint: Long?,
+        defaultCurrency: String
+    ): List<Triple<String, Long, String>>? {
+        val parts = splitRespectingQuotes(rawSide, setOf(',', '+'))
+        if (parts.size < 2) return null
+
+        data class RawLeg(val label: String, val cents: Long?, val isRemainder: Boolean, val cur: String)
+        val legs = parts.map { part ->
+            val toks = findMonetaryTokens(part)
+            val isRem = toks.isEmpty() && part.contains('?')
+            val cur = detectCurrency(part, defaultCurrency)
+            if (isRem) {
+                val lbl = part.replace("?", " ").replace(Regex("""\s+"""), " ").trim()
+                RawLeg(lbl, null, true, cur)
+            } else if (toks.size == 1) {
+                val tok = toks.first()
+                val cents = (tok.value * 100.0).roundToLong()
+                val lbl = stripSingleMonetaryTokenAndCurrency(part, tok.raw).trim()
+                RawLeg(lbl, cents, false, cur)
+            } else {
+                return null
+            }
+        }
+
+        val remainderCount = legs.count { it.isRemainder }
+        if (remainderCount > 1) return null
+        if (remainderCount == 1) {
+            val total = totalCentsHint ?: return null
+            val knownSum = legs.sumOf { it.cents ?: 0L }
+            val remaining = total - knownSum
+            if (remaining <= 0L) return null
+            return legs.map { leg ->
+                Triple(leg.label, leg.cents ?: remaining, leg.cur)
+            }
+        }
+
+        return legs.mapNotNull { leg ->
+            val c = leg.cents ?: return@mapNotNull null
+            if (c <= 0L) return@mapNotNull null
+            Triple(leg.label, c, leg.cur)
+        }.takeIf { it.size == legs.size }
+    }
+
+    private fun splitRespectingQuotes(input: String, delimiters: Set<Char>): List<String> {
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        var inQuotes = false
+        for (ch in input) {
+            when {
+                ch == '"' -> {
+                    inQuotes = !inQuotes
+                    cur.append(ch)
+                }
+                !inQuotes && ch in delimiters -> {
+                    val s = cur.toString().trim()
+                    if (s.isNotBlank()) out.add(s)
+                    cur.clear()
+                }
+                else -> cur.append(ch)
+            }
+        }
+        val tail = cur.toString().trim()
+        if (tail.isNotBlank()) out.add(tail)
+        return out
     }
 
     /**

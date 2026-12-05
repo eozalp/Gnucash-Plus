@@ -929,5 +929,105 @@ class ExampleUnitTest {
         // 4. Learned merchant rule autocomplete on `sta`
         val merchSugs = SmartAutocompleteEngine.suggest("@nakit 180 sta", 14, accounts, rules)
         assertTrue(merchSugs.any { it.kind == SuggestionKind.MERCHANT_RULE && it.label.contains("Starbucks") })
+
+        // 5. Quote-aware nested drill-down inside `@"110 Mal>` preserves opening quote & replaces full tag cleanly
+        val quotedPath = "@\"110 Mal>"
+        val quotedCtx = SmartAutocompleteEngine.suggestWithContext(quotedPath, quotedPath.length, accounts, rules)
+        assertTrue(quotedCtx.suggestions.any { it.label == "Gümüş Yüzük" && it.insertText == "@\"110 Mal>Gümüş Yüzük\" " })
+
+        // 6. Date sigil autocomplete on `^`
+        val dateCtx = SmartAutocompleteEngine.suggestWithContext("@nakit 450 yemek ^", 18, accounts, rules)
+        assertEquals("Tarih", dateCtx.contextLabel)
+        assertTrue(dateCtx.suggestions.any { it.label == "^dün" && it.kind == SuggestionKind.DATE_SHORTCUT })
+
+        // 7. Guided next-step suggestions after `@Nakit `
+        val guidedCtx = SmartAutocompleteEngine.suggestWithContext("@Nakit ", 7, accounts, rules)
+        assertEquals("Sonraki", guidedCtx.contextLabel)
+        assertTrue(guidedCtx.suggestions.any { it.kind == SuggestionKind.ACTION_HINT && it.insertText == "-> " })
+    }
+
+    @Test
+    fun smartLedgerParserV2_handlesSymmetricSplitsAutoRemainderDateSigilAndInteractiveRewrites() {
+        val cash = Account(id = "a_cash", name = "Nakit", type = AccountType.ASSET, currency = "TRY")
+        val card = Account(id = "a_card", name = "Kredi Kartı", type = AccountType.LIABILITY, currency = "TRY")
+        val ring = Account(id = "a_ring", name = "Gümüş Yüzük", type = AccountType.ASSET, currency = "TRY")
+        val rent = Account(id = "a_rent", name = "Kira", type = AccountType.EXPENSE, currency = "TRY")
+        val market = Account(id = "a_market", name = "Market", type = AccountType.EXPENSE, currency = "TRY")
+        val accounts = listOf(cash, card, ring, rent, market)
+
+        val fixedNow = 1_775_347_200_000L // fixed reference timestamp
+
+        // 1. N ➔ 1 multi-source split payment with `?` auto-remainder: `3000 nakit + ? kart -> 5000 yüzük`
+        val splitPay = SmartLedgerParser.parse(
+            memoId = "m_n_to_1",
+            text = "3000 nakit + ? kart -> 5000 yüzük ^dün // toptan",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH,
+            nowMs = fixedNow
+        )
+        assertTrue(splitPay.isSuccess)
+        assertEquals(2, splitPay.proposals.size)
+        assertEquals("a_cash", splitPay.proposals[0].fromAccountId)
+        assertEquals("a_ring", splitPay.proposals[0].toAccountId)
+        assertEquals(300_000L, splitPay.proposals[0].amountCents)
+        assertEquals("a_card", splitPay.proposals[1].fromAccountId)
+        assertEquals("a_ring", splitPay.proposals[1].toAccountId)
+        assertEquals(200_000L, splitPay.proposals[1].amountCents) // auto-calculated remainder 5000 - 3000
+        assertEquals("toptan", splitPay.proposals[0].note)
+        assertTrue(splitPay.resolvedDate != null)
+        assertTrue(splitPay.proposals[0].createdAt < fixedNow)
+
+        // 2. 1 ➔ N budget distribution with `?` auto-remainder: `@nakit 5000 -> 1800 kira + ? market`
+        val budgetSplit = SmartLedgerParser.parse(
+            memoId = "m_1_to_n",
+            text = "@nakit 5000 -> 1800 kira + ? market",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH,
+            nowMs = fixedNow
+        )
+        assertTrue(budgetSplit.isSuccess)
+        assertEquals(2, budgetSplit.proposals.size)
+        assertEquals("a_cash", budgetSplit.proposals[0].fromAccountId)
+        assertEquals("a_rent", budgetSplit.proposals[0].toAccountId)
+        assertEquals(180_000L, budgetSplit.proposals[0].amountCents)
+        assertEquals("a_market", budgetSplit.proposals[1].toAccountId)
+        assertEquals(320_000L, budgetSplit.proposals[1].amountCents) // auto-calculated remainder 5000 - 1800
+
+        // 3. Quantity × unit inline math (`3x1250`) + composable `@` & `#` with `->`
+        val qtyMath = SmartLedgerParser.parse(
+            memoId = "m_qty",
+            text = "@nakit -> #\"Gümüş Yüzük\" 3x1250 ^-2g",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH,
+            nowMs = fixedNow
+        )
+        assertTrue(qtyMath.isSuccess)
+        assertEquals(1, qtyMath.proposals.size)
+        assertEquals(375_000L, qtyMath.proposals[0].amountCents)
+        assertEquals("a_cash", qtyMath.proposals[0].fromAccountId)
+        assertEquals("a_ring", qtyMath.proposals[0].toAccountId)
+        assertTrue(qtyMath.resolvedDate != null && qtyMath.resolvedDate!!.labelTr.contains("2 gün önce"))
+
+        // 4. Interactive Preview text rewriters (`SmartSyntaxEditor`)
+        assertEquals(
+            "@\"Kredi Kartı\" -> #market 450 // not",
+            com.example.ui.components.SmartSyntaxEditor.replaceSourceAccount("@nakit -> #market 450 // not", "Kredi Kartı")
+        )
+        assertEquals(
+            "@nakit -> #Kira 450",
+            com.example.ui.components.SmartSyntaxEditor.replaceTargetAccount("@nakit -> #market 450", "Kira")
+        )
+        assertEquals(
+            "@nakit <- #market 450",
+            com.example.ui.components.SmartSyntaxEditor.swapFlowDirection("@nakit -> #market 450", "Nakit", "Market")
+        )
+        assertEquals(
+            "@nakit -> #market 450 ^dün // not",
+            com.example.ui.components.SmartSyntaxEditor.setDateSigil("@nakit -> #market 450 // not", "^dün")
+        )
     }
 }
+

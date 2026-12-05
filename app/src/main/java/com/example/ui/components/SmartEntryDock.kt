@@ -28,12 +28,14 @@ import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.SpaceBar
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,11 +68,14 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ai.InlineMathEvaluation
 import com.example.ai.InlineMathEvaluator
+import com.example.ai.SmartAutocompleteResult
 import com.example.ai.SmartParseResult
 import com.example.ai.SmartSuggestion
 import com.example.ai.SuggestionKind
 import com.example.model.Account
+import com.example.model.AccountType
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.DeepVaultBright
@@ -83,30 +88,38 @@ import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.util.CurrencyUtils
 
+private enum class OperatorTone { SOURCE, TARGET, FLOW, DATE, NOTE }
+
 private data class OperatorChipSpec(
     val symbol: String,
     val insertText: String,
     val labelTr: String,
     val labelEn: String,
-    val needsLeadingSpace: Boolean
+    val needsLeadingSpace: Boolean,
+    val tone: OperatorTone
 )
 
 private val OPERATOR_SPECS = listOf(
-    OperatorChipSpec("@", "@", "Kaynak", "From", true),
-    OperatorChipSpec("->", " -> ", "Akış", "Flow", false),
-    OperatorChipSpec("#", "#", "Hedef", "To", true),
-    OperatorChipSpec("+", " + ", "Ekle", "Split", false),
-    OperatorChipSpec(">", ">", "Alt", "Path", false),
-    OperatorChipSpec("//", " // ", "Not", "Note", false),
-    OperatorChipSpec("<-", " <- ", "Ters", "Rev", false)
+    OperatorChipSpec("@", "@", "Kaynak", "From", true, OperatorTone.SOURCE),
+    OperatorChipSpec("->", " -> ", "Akış", "Flow", false, OperatorTone.FLOW),
+    OperatorChipSpec("#", "#", "Hedef", "To", true, OperatorTone.TARGET),
+    OperatorChipSpec("+", " + ", "Böl", "Split", false, OperatorTone.FLOW),
+    OperatorChipSpec(">", ">", "Alt", "Path", false, OperatorTone.FLOW),
+    OperatorChipSpec("?", "? ", "Kalan", "Rest", true, OperatorTone.FLOW),
+    OperatorChipSpec("^", "^", "Tarih", "Date", true, OperatorTone.DATE),
+    OperatorChipSpec("//", " // ", "Not", "Note", false, OperatorTone.NOTE),
+    OperatorChipSpec("<-", " <- ", "Ters", "Rev", false, OperatorTone.FLOW)
 )
+
+private enum class PreviewPickerMode { NONE, SOURCE, TARGET, DATE }
 
 /**
  * Ergonomic, Keyboard-First Smart Entry Composer Cockpit:
- *   1. Rich Live Preview Card (inline math result chips + expandable multi-split breakdown)
- *   2. Context-Aware Autosuggestion & Autocomplete Strip (`@`, `#`, `>`, `->`, learned merchants)
- *   3. Always-Accessible Shorthand Operator Ribbon (`@`, `->`, `#`, `+`, `>`, `//`, `<-`)
- *   4. Cursor-Aware Input Field + 1-Tap Full Calculator Keyboard Toggle + Instant Submit
+ *   1. Interactive Live Preview Card (tappable From/To account switchers, 1-tap `⇄` flow swap,
+ *      date selector, inline math collapse, and multi-split percentage breakdown)
+ *   2. Context-Guided Autosuggestion & Autocomplete Strip (`@`, `#`, `>`, `->`, `^date`, learned merchants)
+ *   3. Color-Coded Shorthand Operator Ribbon (`@`, `->`, `#`, `+`, `>`, `?`, `^`, `//`, `<-`)
+ *   4. Real-Time Syntax-Highlighted Input Field + 1-Tap Full Calculator Keyboard Toggle + Instant Submit
  *   5. Built-In Full Calculator Keyboard with inline math (`*`, `/`, `+`, `-`, `%`, `( )`, `00`, `=`)
  */
 @Composable
@@ -116,7 +129,7 @@ fun SmartEntryDock(
     focusTrigger: Int = 0,
     onExternalDraftConsumed: () -> Unit = {},
     onPreviewParse: (String) -> SmartParseResult? = { null },
-    onSuggest: (String, Int) -> List<SmartSuggestion> = { _, _ -> emptyList() },
+    onSuggest: (String, Int) -> SmartAutocompleteResult = { _, _ -> SmartAutocompleteResult() },
     onSubmitEntry: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -126,9 +139,22 @@ fun SmartEntryDock(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
 
+    val dateAccent = MaterialTheme.colorScheme.tertiary
+    val noteAccent = MaterialTheme.colorScheme.onSurfaceVariant
+    val syntaxVisualTransformation = remember(dateAccent, noteAccent) {
+        SmartSyntaxVisualTransformation(
+            sourceColor = ForestGreenPrimary,
+            targetColor = IncomeGreen,
+            operatorColor = GoldenCoin,
+            dateColor = dateAccent,
+            noteColor = noteAccent
+        )
+    }
+
     var inputValue by remember { mutableStateOf(TextFieldValue("")) }
     var showCalculator by remember { mutableStateOf(false) }
     var previewExpanded by remember { mutableStateOf(false) }
+    var activePickerMode by remember { mutableStateOf(PreviewPickerMode.NONE) }
 
     LaunchedEffect(externalDraftText) {
         if (!externalDraftText.isNullOrBlank()) {
@@ -136,6 +162,7 @@ fun SmartEntryDock(
                 text = externalDraftText,
                 selection = TextRange(externalDraftText.length)
             )
+            activePickerMode = PreviewPickerMode.NONE
             onExternalDraftConsumed()
         }
     }
@@ -155,8 +182,20 @@ fun SmartEntryDock(
     val activeMathAtCursor = remember(currentText, cursorPos) {
         InlineMathEvaluator.findActiveMathAtCursor(currentText, cursorPos)
     }
-    val suggestions = remember(currentText, cursorPos, accountMap) {
+    val autocompleteResult = remember(currentText, cursorPos, accountMap) {
         onSuggest(currentText, cursorPos)
+    }
+
+    // Reset inline preview picker when input clears
+    LaunchedEffect(currentText.isBlank()) {
+        if (currentText.isBlank()) {
+            activePickerMode = PreviewPickerMode.NONE
+            previewExpanded = false
+        }
+    }
+
+    fun setFullText(updated: String) {
+        inputValue = TextFieldValue(text = updated, selection = TextRange(updated.length))
     }
 
     fun replaceRangeAtCursor(start: Int, end: Int, insertion: String) {
@@ -197,7 +236,7 @@ fun SmartEntryDock(
     }
 
     fun evaluateActiveMathInline() {
-        val ev = activeMathAtCursor ?: return
+        val ev = activeMathAtCursor ?: livePreview?.mathEvaluations?.lastOrNull() ?: return
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         replaceRangeAtCursor(ev.range.first, ev.range.last + 1, ev.formattedResult)
     }
@@ -208,7 +247,32 @@ fun SmartEntryDock(
             onSubmitEntry(inputValue.text.trim())
             inputValue = TextFieldValue("")
             previewExpanded = false
+            activePickerMode = PreviewPickerMode.NONE
         }
+    }
+
+    // Quick-pick pools for the interactive preview account switcher
+    val quickSourceAccounts = remember(accountMap) {
+        accountMap.values
+            .filter { !it.isPlaceholder && !it.isHidden && (it.type == AccountType.ASSET || it.type == AccountType.LIABILITY) }
+            .sortedBy { it.name }
+            .take(12)
+    }
+    val quickTargetAccounts = remember(accountMap) {
+        accountMap.values
+            .filter { !it.isPlaceholder && !it.isHidden }
+            .sortedWith(
+                compareBy<Account> {
+                    when (it.type) {
+                        AccountType.EXPENSE -> 0
+                        AccountType.ASSET -> 1
+                        AccountType.INCOME -> 2
+                        AccountType.LIABILITY -> 3
+                        AccountType.EQUITY -> 4
+                    }
+                }.thenBy { it.name }
+            )
+            .take(16)
     }
 
     Surface(
@@ -227,7 +291,7 @@ fun SmartEntryDock(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // 1. Live Interactive Parse & Inline Math Preview Card
+            // 1. Interactive Live Preview Card (Tap From/To to switch, Swap `⇄`, Date `^`, Math `=`)
             AnimatedVisibility(
                 visible = currentText.trim().length >= 2 && (livePreview != null || activeMathAtCursor != null),
                 enter = fadeIn() + expandVertically(),
@@ -237,16 +301,43 @@ fun SmartEntryDock(
                     preview = livePreview,
                     activeMath = activeMathAtCursor,
                     accountMap = accountMap,
+                    quickSources = quickSourceAccounts,
+                    quickTargets = quickTargetAccounts,
+                    pickerMode = activePickerMode,
                     expanded = previewExpanded,
                     isTurkish = isTurkish,
                     onToggleExpand = { previewExpanded = !previewExpanded },
+                    onTogglePicker = { mode ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        activePickerMode = if (activePickerMode == mode) PreviewPickerMode.NONE else mode
+                    },
+                    onPickSourceAccount = { acc ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        setFullText(SmartSyntaxEditor.replaceSourceAccount(currentText, acc.name))
+                        activePickerMode = PreviewPickerMode.NONE
+                    },
+                    onPickTargetAccount = { acc ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        setFullText(SmartSyntaxEditor.replaceTargetAccount(currentText, acc.name))
+                        activePickerMode = PreviewPickerMode.NONE
+                    },
+                    onSwapFlow = { fromName, toName ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        setFullText(SmartSyntaxEditor.swapFlowDirection(currentText, fromName, toName))
+                        activePickerMode = PreviewPickerMode.NONE
+                    },
+                    onPickDateToken = { token ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        setFullText(SmartSyntaxEditor.setDateSigil(currentText, token))
+                        activePickerMode = PreviewPickerMode.NONE
+                    },
                     onEvaluateMath = { evaluateActiveMathInline() }
                 )
             }
 
-            // 2. Context-Aware Autosuggestion & Autocomplete Strip
+            // 2. Context-Guided Autosuggestion & Autocomplete Strip
             AnimatedVisibility(
-                visible = suggestions.isNotEmpty(),
+                visible = autocompleteResult.suggestions.isNotEmpty(),
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {
@@ -258,9 +349,27 @@ fun SmartEntryDock(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    suggestions.forEach { sug ->
+                    if (autocompleteResult.contextLabel.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Text(
+                                text = autocompleteResult.contextLabel,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    autocompleteResult.suggestions.forEach { sug ->
                         SuggestionChipItem(
                             suggestion = sug,
+                            dateAccent = dateAccent,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 replaceRangeAtCursor(
@@ -274,7 +383,7 @@ fun SmartEntryDock(
                 }
             }
 
-            // 3. Always-Accessible Shorthand Operator Ribbon
+            // 3. Always-Accessible Color-Coded Shorthand Operator Ribbon
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -284,6 +393,13 @@ fun SmartEntryDock(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OPERATOR_SPECS.forEach { spec ->
+                    val symbolColor = when (spec.tone) {
+                        OperatorTone.SOURCE -> ForestGreenPrimary
+                        OperatorTone.TARGET -> IncomeGreen
+                        OperatorTone.FLOW -> GoldenCoin
+                        OperatorTone.DATE -> dateAccent
+                        OperatorTone.NOTE -> noteAccent
+                    }
                     Surface(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -293,13 +409,13 @@ fun SmartEntryDock(
                         },
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = BorderStroke(1.dp, symbolColor.copy(alpha = 0.28f)),
                         modifier = Modifier
                             .heightIn(min = 38.dp)
                             .testTag("syntax_chip_${spec.symbol}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -308,7 +424,7 @@ fun SmartEntryDock(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = ForestGreenPrimary
+                                color = symbolColor
                             )
                             Text(
                                 text = if (isTurkish) spec.labelTr else spec.labelEn,
@@ -321,7 +437,7 @@ fun SmartEntryDock(
                 }
             }
 
-            // 4. Primary Ergonomic Composer Row: [Calculator Toggle] [Text Field] [Send]
+            // 4. Primary Ergonomic Composer Row: [Calculator Toggle] [Syntax-Highlighted Field] [Send]
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -361,6 +477,7 @@ fun SmartEntryDock(
                 OutlinedTextField(
                     value = inputValue,
                     onValueChange = { inputValue = it },
+                    visualTransformation = syntaxVisualTransformation,
                     placeholder = {
                         Text(
                             text = strings.quickNotePlaceholder,
@@ -376,6 +493,7 @@ fun SmartEntryDock(
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     inputValue = TextFieldValue("")
                                     previewExpanded = false
+                                    activePickerMode = PreviewPickerMode.NONE
                                 },
                                 modifier = Modifier
                                     .size(36.dp)
@@ -453,7 +571,7 @@ fun SmartEntryDock(
                 }
             }
 
-            // 5. Built-In Full Calculator Keyboard (Inline Math + Currencies + 00)
+            // 5. Built-In Full Calculator Keyboard (Inline Math + Currencies + 00 + ?)
             AnimatedVisibility(
                 visible = showCalculator,
                 enter = fadeIn() + expandVertically(),
@@ -493,29 +611,44 @@ fun SmartEntryDock(
 @Composable
 private fun LiveSmartPreviewCard(
     preview: SmartParseResult?,
-    activeMath: com.example.ai.InlineMathEvaluation?,
+    activeMath: InlineMathEvaluation?,
     accountMap: Map<String, Account>,
+    quickSources: List<Account>,
+    quickTargets: List<Account>,
+    pickerMode: PreviewPickerMode,
     expanded: Boolean,
     isTurkish: Boolean,
     onToggleExpand: () -> Unit,
+    onTogglePicker: (PreviewPickerMode) -> Unit,
+    onPickSourceAccount: (Account) -> Unit,
+    onPickTargetAccount: (Account) -> Unit,
+    onSwapFlow: (String?, String?) -> Unit,
+    onPickDateToken: (String?) -> Unit,
     onEvaluateMath: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     val hasValidParse = preview != null && preview.isSuccess
     val mathList = preview?.mathEvaluations.orEmpty()
     val shownMath = activeMath ?: mathList.lastOrNull()
+    val dateAccent = MaterialTheme.colorScheme.tertiary
 
-    val borderColor = if (hasValidParse) IncomeGreen.copy(alpha = 0.42f) else GoldenCoin.copy(alpha = 0.40f)
-    val bgColor = if (hasValidParse) IncomeGreen.copy(alpha = 0.11f) else GoldenCoin.copy(alpha = 0.10f)
+    val avgConfidence = if (hasValidParse) {
+        preview!!.proposals.map { it.confidence }.average().toFloat()
+    } else 0f
+    val highConfidence = avgConfidence >= 0.85f
+
+    val borderColor = when {
+        !hasValidParse -> GoldenCoin.copy(alpha = 0.40f)
+        highConfidence -> IncomeGreen.copy(alpha = 0.45f)
+        else -> GoldenCoin.copy(alpha = 0.50f)
+    }
+    val bgColor = when {
+        !hasValidParse -> GoldenCoin.copy(alpha = 0.10f)
+        highConfidence -> IncomeGreen.copy(alpha = 0.10f)
+        else -> GoldenCoin.copy(alpha = 0.10f)
+    }
 
     Surface(
-        onClick = {
-            if (hasValidParse && (preview?.proposals?.size ?: 0) >= 2) {
-                onToggleExpand()
-            } else if (activeMath != null) {
-                onEvaluateMath()
-            }
-        },
         shape = RoundedCornerShape(14.dp),
         color = bgColor,
         border = BorderStroke(1.dp, borderColor),
@@ -538,109 +671,350 @@ private fun LiveSmartPreviewCard(
                     CurrencyUtils.formatCents(cents, cur, strings.language.locale)
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                // Top Row: Interactive Account Flow Pills (for 1 item) OR Multi-Split Header + Total
+                if (proposals.size == 1) {
+                    val p = proposals.first()
+                    val fromAcc = accountMap[p.fromAccountId]
+                    val toAcc = accountMap[p.toAccountId]
+                    val fromName = fromAcc?.name ?: "?"
+                    val toName = toAcc?.name ?: "?"
+
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Bolt,
-                            contentDescription = null,
-                            tint = IncomeGreen,
-                            modifier = Modifier.size(16.dp)
+                        // Interactive FROM Account Pill
+                        Surface(
+                            onClick = { onTogglePicker(PreviewPickerMode.SOURCE) },
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (pickerMode == PreviewPickerMode.SOURCE) {
+                                ForestGreenPrimary.copy(alpha = 0.28f)
+                            } else {
+                                ForestGreenPrimary.copy(alpha = 0.14f)
+                            },
+                            border = BorderStroke(1.dp, ForestGreenPrimary.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .testTag("preview_pick_source_pill")
+                        ) {
+                            Text(
+                                text = "@$fromName ▾",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                            )
+                        }
+
+                        // 1-Tap Swap Direction Button
+                        Surface(
+                            onClick = { onSwapFlow(fromName, toName) },
+                            shape = RoundedCornerShape(8.dp),
+                            color = GoldenCoin.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, GoldenCoin.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .size(26.dp)
+                                .testTag("preview_swap_direction_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.SwapHoriz,
+                                    contentDescription = if (isTurkish) "Yönü Değiştir" else "Swap Flow",
+                                    tint = GoldenCoin,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+
+                        // Interactive TO Account Pill
+                        Surface(
+                            onClick = { onTogglePicker(PreviewPickerMode.TARGET) },
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (pickerMode == PreviewPickerMode.TARGET) {
+                                IncomeGreen.copy(alpha = 0.28f)
+                            } else {
+                                IncomeGreen.copy(alpha = 0.14f)
+                            },
+                            border = BorderStroke(1.dp, IncomeGreen.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .testTag("preview_pick_target_pill")
+                        ) {
+                            Text(
+                                text = "#$toName ▾",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.weight(0.15f))
+
+                        Text(
+                            text = totalText,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = IncomeGreen,
+                            maxLines = 1
                         )
-                        if (proposals.size == 1) {
-                            val p = proposals.first()
-                            val fromName = accountMap[p.fromAccountId]?.name ?: "?"
-                            val toName = accountMap[p.toAccountId]?.name ?: "?"
-                            Column(modifier = Modifier.weight(1f)) {
+                    }
+                } else {
+                    // Multi-Split Header Row (tappable to expand/collapse)
+                    Surface(
+                        onClick = onToggleExpand,
+                        color = Color.Transparent,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Bolt,
+                                    contentDescription = null,
+                                    tint = IncomeGreen,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                val countText = if (isTurkish) "${proposals.size} bölünmüş işlem" else "${proposals.size} split legs"
                                 Text(
-                                    text = "$fromName ➔ $toName",
+                                    text = countText,
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (p.note.isNotBlank()) {
-                                    Text(
-                                        text = "// ${p.note}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Icon(
+                                    imageVector = if (expanded || proposals.size <= 3) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                    tint = IncomeGreen,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
-                        } else {
-                            val countText = if (isTurkish) "${proposals.size} işlem" else "${proposals.size} splits"
-                            val targets = proposals.take(2).joinToString(", ") { p ->
-                                accountMap[p.toAccountId]?.name ?: p.title
-                            }
-                            val more = if (proposals.size > 2) " +${proposals.size - 2}" else ""
                             Text(
-                                text = "$countText · $targets$more",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                text = totalText,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = IncomeGreen
                             )
+                        }
+                    }
+                }
+
+                // Meta Pills Row: Confidence Badge + Interactive Date Pill + Optional Math Collapse Pill + Note
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    // Confidence indicator
+                    val confPct = (avgConfidence * 100).toInt()
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (highConfidence) IncomeGreen.copy(alpha = 0.16f) else GoldenCoin.copy(alpha = 0.20f)
+                    ) {
+                        Text(
+                            text = if (highConfidence) "✓ $confPct%" else "⚠ $confPct%",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (highConfidence) IncomeGreen else GoldenCoin,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+
+                    // Interactive Date Pill (`^bugün` / `^dün` / custom)
+                    val dateText = preview.resolvedDate?.label(strings.language)
+                        ?: if (isTurkish) "Bugün" else "Today"
+                    Surface(
+                        onClick = { onTogglePicker(PreviewPickerMode.DATE) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (preview.resolvedDate != null || pickerMode == PreviewPickerMode.DATE) {
+                            dateAccent.copy(alpha = 0.20f)
+                        } else {
+                            MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
+                        },
+                        border = BorderStroke(1.dp, dateAccent.copy(alpha = 0.35f)),
+                        modifier = Modifier.testTag("preview_date_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
                             Icon(
-                                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                imageVector = Icons.Default.CalendarToday,
                                 contentDescription = null,
-                                tint = IncomeGreen,
-                                modifier = Modifier.size(18.dp)
+                                tint = dateAccent,
+                                modifier = Modifier.size(10.dp)
+                            )
+                            Text(
+                                text = dateText,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = totalText,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = IncomeGreen
-                    )
-                }
+                    // Tappable Inline Math Pill (`3x450+80 = 1430`)
+                    if (shownMath != null) {
+                        Surface(
+                            onClick = onEvaluateMath,
+                            shape = RoundedCornerShape(8.dp),
+                            color = GoldenCoin.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, GoldenCoin.copy(alpha = 0.42f)),
+                            modifier = Modifier.testTag("preview_math_collapse_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Calculate,
+                                    contentDescription = null,
+                                    tint = GoldenCoin,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "${shownMath.expression} = ${shownMath.formattedResult}",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = GoldenCoin
+                                )
+                            }
+                        }
+                    }
 
-                // Inline Math Evaluation Pill(s) if user entered calculations like `3*450+80`
-                if (shownMath != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Calculate,
-                            contentDescription = null,
-                            tint = GoldenCoin,
-                            modifier = Modifier.size(13.dp)
-                        )
+                    val noteText = proposals.firstOrNull()?.note.orEmpty()
+                    if (noteText.isNotBlank()) {
                         Text(
-                            text = "${shownMath.expression} = ${shownMath.formattedResult}",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = GoldenCoin,
+                            text = "// $noteText",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                // Expandable per-split preview for multi-item entries
-                if (expanded && proposals.size >= 2) {
+                // Inline Quick Picker Drawer (when user taps From, To, or Date pill in Live Preview!)
+                AnimatedVisibility(visible = pickerMode != PreviewPickerMode.NONE) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        when (pickerMode) {
+                            PreviewPickerMode.SOURCE -> {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    quickSources.forEach { acc ->
+                                        Surface(
+                                            onClick = { onPickSourceAccount(acc) },
+                                            shape = RoundedCornerShape(9.dp),
+                                            color = ForestGreenPrimary.copy(alpha = 0.16f),
+                                            border = BorderStroke(1.dp, ForestGreenPrimary.copy(alpha = 0.42f))
+                                        ) {
+                                            Text(
+                                                text = "@${acc.name}",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            PreviewPickerMode.TARGET -> {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    quickTargets.forEach { acc ->
+                                        Surface(
+                                            onClick = { onPickTargetAccount(acc) },
+                                            shape = RoundedCornerShape(9.dp),
+                                            color = IncomeGreen.copy(alpha = 0.16f),
+                                            border = BorderStroke(1.dp, IncomeGreen.copy(alpha = 0.42f))
+                                        ) {
+                                            Text(
+                                                text = "#${acc.name}",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            PreviewPickerMode.DATE -> {
+                                val presets = if (isTurkish) {
+                                    listOf(null to "Bugün", "^dün" to "Dün", "^-2g" to "-2 Gün", "^-3g" to "-3 Gün", "^-7g" to "-1 Hafta")
+                                } else {
+                                    listOf(null to "Today", "^yesterday" to "Yesterday", "^-2d" to "-2 Days", "^-3d" to "-3 Days", "^-7d" to "-1 Week")
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    presets.forEach { (tok, label) ->
+                                        Surface(
+                                            onClick = { onPickDateToken(tok) },
+                                            shape = RoundedCornerShape(9.dp),
+                                            color = dateAccent.copy(alpha = 0.16f),
+                                            border = BorderStroke(1.dp, dateAccent.copy(alpha = 0.42f))
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            PreviewPickerMode.NONE -> Unit
+                        }
+                    }
+                }
+
+                // Multi-Split Legs Breakdown (auto-visible for 2–3 splits, expandable for 4+)
+                val showLegs = proposals.size >= 2 && (proposals.size <= 3 || expanded)
+                if (showLegs) {
+                    val grandSumCents = proposals.sumOf { it.amountCents }.coerceAtLeast(1L)
                     HorizontalDivider(color = IncomeGreen.copy(alpha = 0.22f))
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         proposals.forEach { p ->
                             val fromName = accountMap[p.fromAccountId]?.name ?: "?"
                             val toName = accountMap[p.toAccountId]?.name ?: "?"
+                            val pct = ((p.amountCents * 100.0) / grandSumCents).toInt()
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -648,11 +1022,18 @@ private fun LiveSmartPreviewCard(
                             ) {
                                 Text(
                                     text = "$fromName ➔ $toName",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "$pct%",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
@@ -687,8 +1068,8 @@ private fun LiveSmartPreviewCard(
                         Text(
                             text = when {
                                 shownMath != null -> "${shownMath.expression} = ${shownMath.formattedResult}"
-                                isTurkish -> "Tutar ekleyin (ör. 450 veya 3*150)"
-                                else -> "Add amount (e.g. 450 or 3*150)"
+                                isTurkish -> "Tutar ekleyin (ör. 450, 3x150 veya ? kalan)"
+                                else -> "Add amount (e.g. 450, 3x150 or ? rest)"
                             },
                             fontFamily = if (shownMath != null) JetBrainsMonoFontFamily else null,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -706,6 +1087,7 @@ private fun LiveSmartPreviewCard(
 @Composable
 private fun SuggestionChipItem(
     suggestion: SmartSuggestion,
+    dateAccent: Color,
     onClick: () -> Unit
 ) {
     val accent = when (suggestion.kind) {
@@ -713,6 +1095,8 @@ private fun SuggestionChipItem(
         SuggestionKind.TARGET_ACCOUNT -> IncomeGreen
         SuggestionKind.FOLDER_DRILLDOWN -> GoldenCoin
         SuggestionKind.MERCHANT_RULE -> GoldenCoin
+        SuggestionKind.DATE_SHORTCUT -> dateAccent
+        SuggestionKind.ACTION_HINT -> GoldenCoin
     }
 
     Surface(
@@ -729,13 +1113,20 @@ private fun SuggestionChipItem(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            if (suggestion.kind == SuggestionKind.FOLDER_DRILLDOWN) {
-                Icon(
+            when (suggestion.kind) {
+                SuggestionKind.FOLDER_DRILLDOWN -> Icon(
                     imageVector = Icons.Default.Folder,
                     contentDescription = null,
                     tint = GoldenCoin,
                     modifier = Modifier.size(14.dp)
                 )
+                SuggestionKind.DATE_SHORTCUT -> Icon(
+                    imageVector = Icons.Default.CalendarToday,
+                    contentDescription = null,
+                    tint = dateAccent,
+                    modifier = Modifier.size(13.dp)
+                )
+                else -> Unit
             }
             Column {
                 Text(
@@ -763,7 +1154,7 @@ private fun SuggestionChipItem(
 
 @Composable
 private fun InlineCalculatorKeyboard(
-    activeMath: com.example.ai.InlineMathEvaluation?,
+    activeMath: InlineMathEvaluation?,
     isTurkish: Boolean,
     onKey: (String) -> Unit,
     onSmartParen: () -> Unit,

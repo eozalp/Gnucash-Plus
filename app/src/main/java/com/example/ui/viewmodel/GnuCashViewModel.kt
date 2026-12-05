@@ -8,9 +8,9 @@ import androidx.lifecycle.viewModelScope
 import android.provider.OpenableColumns
 import com.example.ai.AppDebugLog
 import com.example.ai.SmartAutocompleteEngine
+import com.example.ai.SmartAutocompleteResult
 import com.example.ai.SmartLedgerParser
 import com.example.ai.SmartParseResult
-import com.example.ai.SmartSuggestion
 import com.example.data.fx.ExchangeRateService
 import com.example.data.importexport.GnuCashImportSummary
 import com.example.data.importexport.GnuCashImporter
@@ -867,11 +867,11 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
      * Synchronous <1ms cursor-aware autosuggestions for `@source`, `#target`, `>` nested paths,
      * `->` flow targets, and learned merchant shortcuts.
      */
-    fun suggestSmartInput(text: String, cursorPos: Int): List<SmartSuggestion> {
+    fun suggestSmartInput(text: String, cursorPos: Int): SmartAutocompleteResult {
         val accounts = flatAccounts.value
-        if (accounts.isEmpty()) return emptyList()
+        if (accounts.isEmpty()) return SmartAutocompleteResult()
         return runCatching {
-            SmartAutocompleteEngine.suggest(
+            SmartAutocompleteEngine.suggestWithContext(
                 text = text,
                 cursorPos = cursorPos,
                 accounts = accounts,
@@ -880,7 +880,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 accountFlowRoles = cachedGrounding.accountFlowRoles,
                 language = _language.value
             )
-        }.getOrDefault(emptyList())
+        }.getOrDefault(SmartAutocompleteResult())
     }
 
     /**
