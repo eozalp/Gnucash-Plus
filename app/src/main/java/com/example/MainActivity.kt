@@ -240,9 +240,8 @@ class MainActivity : ComponentActivity() {
                                             Box(
                                                 modifier = Modifier
                                                     .padding(start = 16.dp, end = 10.dp)
-                                                    .size(36.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .border(1.2.dp, GoldenCoin.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                                    .size(34.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
                                             ) {
                                                 Image(
                                                     painter = painterResource(id = R.drawable.gnucash_icon),
@@ -261,30 +260,29 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                     viewModel.setLanguage(next)
                                                 },
-                                                shape = RoundedCornerShape(20.dp),
-                                                color = MaterialTheme.colorScheme.surface,
-                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                                 modifier = Modifier
-                                                    .padding(end = 10.dp)
+                                                    .padding(end = 12.dp)
                                                     .testTag("topbar_language_toggle")
                                             ) {
                                                 Row(
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
                                                     Box(
                                                         modifier = Modifier
-                                                            .size(7.dp)
+                                                            .size(6.dp)
                                                             .clip(CircleShape)
-                                                            .background(GoldenCoin)
+                                                            .background(MaterialTheme.colorScheme.primary)
                                                     )
                                                     Text(
                                                         text = "${currentLanguage.code.uppercase()} · $baseCurrency",
                                                         fontFamily = JetBrainsMonoFontFamily,
                                                         fontSize = 11.sp,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = MaterialTheme.colorScheme.primary
+                                                        color = MaterialTheme.colorScheme.onSurface
                                                     )
                                                 }
                                             }
@@ -546,56 +544,69 @@ fun GnuCashBottomBar(
     )
 
     Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 4.dp,
-        shadowElevation = 12.dp,
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            items.forEach { item ->
-                val isSelected = currentScreen == item.screen
-                val pillBg by animateColorAsState(
-                    targetValue = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
-                    label = "NavPillBg"
-                )
-                val contentColor by animateColorAsState(
-                    targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    label = "NavContentColor"
-                )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            androidx.compose.material3.HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceAround,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items.forEach { item ->
+                    val isSelected = currentScreen == item.screen
+                    val pillBg by animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
+                        label = "NavPillBg"
+                    )
+                    val contentColor by animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        label = "NavContentColor"
+                    )
 
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable { onScreenSelected(item.screen) }
-                        .padding(vertical = 4.dp)
-                        .testTag(item.testTag),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Box(
+                    Column(
                         modifier = Modifier
+                            .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(pillBg)
-                            .padding(horizontal = 16.dp, vertical = 5.dp),
-                        contentAlignment = Alignment.Center
+                            .clickable { onScreenSelected(item.screen) }
+                            .padding(vertical = 4.dp)
+                            .testTag(item.testTag),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        if (item.badgeCount > 0) {
-                            BadgedBox(
-                                badge = {
-                                    Badge(containerColor = GoldenCoin, contentColor = Color(0xFF1F1400)) {
-                                        Text(item.badgeCount.toString(), fontWeight = FontWeight.ExtraBold)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(pillBg)
+                                .padding(horizontal = 16.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (item.badgeCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        ) {
+                                            Text(item.badgeCount.toString(), fontWeight = FontWeight.ExtraBold)
+                                        }
                                     }
+                                ) {
+                                    Icon(
+                                        imageVector = if (isSelected) item.activeIcon else item.inactiveIcon,
+                                        contentDescription = item.title,
+                                        tint = contentColor,
+                                        modifier = Modifier.size(22.dp)
+                                    )
                                 }
-                            ) {
+                            } else {
                                 Icon(
                                     imageVector = if (isSelected) item.activeIcon else item.inactiveIcon,
                                     contentDescription = item.title,
@@ -603,24 +614,17 @@ fun GnuCashBottomBar(
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
-                        } else {
-                            Icon(
-                                imageVector = if (isSelected) item.activeIcon else item.inactiveIcon,
-                                contentDescription = item.title,
-                                tint = contentColor,
-                                modifier = Modifier.size(22.dp)
-                            )
                         }
-                    }
 
-                    Text(
-                        text = item.title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontSize = 11.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = contentColor
-                    )
+                        Text(
+                            text = item.title,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = contentColor
+                        )
+                    }
                 }
             }
         }

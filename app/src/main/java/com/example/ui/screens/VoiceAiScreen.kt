@@ -1,10 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,12 +34,9 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,7 +48,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -75,10 +69,10 @@ import com.example.ui.components.SmartEntryDock
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ExpenseRed
-import com.example.ui.theme.ForestGreenPrimary
 import com.example.ui.theme.GoldenCoin
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.util.CurrencyUtils
 import com.example.ui.viewmodel.AutoRecordedToast
 
@@ -115,9 +109,7 @@ fun VoiceAiScreen(
     val strings = LocalAppStrings.current
 
     var draftToInsert by remember { mutableStateOf<String?>(null) }
-    var syntaxGuideExpanded by remember {
-        mutableStateOf(false)
-    }
+    var syntaxGuideExpanded by remember { mutableStateOf(false) }
 
     val pendingMemosCount = remember(voiceMemos) {
         voiceMemos.count { it.status == VoiceMemoStatus.PENDING }
@@ -134,10 +126,10 @@ fun VoiceAiScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. Smart Bilingual Parser & Collapsible Shorthand Syntax Card
+            // 1. Ultra-Clean Collapsible Syntax Studio Bar
             item {
                 SmartSyntaxStudioCard(
                     merchantRulesCount = merchantRulesCount,
@@ -156,8 +148,7 @@ fun VoiceAiScreen(
                 item(key = "auto_recorded_undo_banner") {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = IncomeGreen.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, IncomeGreen.copy(alpha = 0.45f)),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.13f),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("auto_recorded_undo_banner")
@@ -165,7 +156,7 @@ fun VoiceAiScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -173,8 +164,9 @@ fun VoiceAiScreen(
                                 Text(
                                     text = "⚡ ${strings.autoRecordedBannerPrefix} (${(lastAutoRecordedBanner.confidence * 100).toInt()}%)",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = IncomeGreen
+                                    color = MaterialTheme.colorScheme.primary
                                 )
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = "${lastAutoRecordedBanner.title} · ${
                                         CurrencyUtils.formatCents(
@@ -184,6 +176,7 @@ fun VoiceAiScreen(
                                         )
                                     }",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -215,7 +208,12 @@ fun VoiceAiScreen(
                                     onClick = onDismissAutoRecordedBanner,
                                     modifier = Modifier.size(32.dp)
                                 ) {
-                                    Icon(Icons.Default.Close, contentDescription = strings.close, modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = strings.close,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
                             }
                         }
@@ -223,7 +221,7 @@ fun VoiceAiScreen(
                 }
             }
 
-            // 2. CONFIRM WIDGETS SECTION (Parsed Proposals)
+            // 2. CONFIRM PROPOSALS SECTION
             if (pendingProposals.isNotEmpty()) {
                 item {
                     SectionLabelRow(
@@ -232,7 +230,7 @@ fun VoiceAiScreen(
                     )
                 }
 
-                // Batch Review Ribbon with Live Grand Total & Per-Source Breakdown
+                // Sleek Elevated Batch Summary Card (Borderless Tonal Depth)
                 item {
                     val activeBatch = remember(pendingProposals) {
                         val sel = pendingProposals.filter { it.isSelected }
@@ -263,9 +261,8 @@ fun VoiceAiScreen(
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("batch_total_summary_card")
@@ -273,8 +270,8 @@ fun VoiceAiScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -284,14 +281,16 @@ fun VoiceAiScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = if (strings.language == AppLanguage.TURKISH)
-                                            "TOPLAM (${activeBatch.size} işlem)"
+                                            "TOPLAM · ${activeBatch.size} İŞLEM"
                                         else
-                                            "TOTAL (${activeBatch.size} items)",
+                                            "TOTAL · ${activeBatch.size} ITEMS",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.8.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     if (perSourceBreakdown.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(3.dp))
                                         Text(
                                             text = perSourceBreakdown,
                                             fontFamily = JetBrainsMonoFontFamily,
@@ -302,20 +301,19 @@ fun VoiceAiScreen(
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Text(
                                     text = totalSummaryText,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = SpaceGroteskFontFamily,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
 
-                            FlowRow(
+                            Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Button(
                                     onClick = {
@@ -324,11 +322,13 @@ fun VoiceAiScreen(
                                     },
                                     shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = ForestGreenPrimary,
-                                        contentColor = Color.White
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
                                     ),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                                     modifier = Modifier
-                                        .height(46.dp)
+                                        .weight(1.25f)
+                                        .height(48.dp)
                                         .testTag("batch_accept_button")
                                 ) {
                                     Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -338,30 +338,49 @@ fun VoiceAiScreen(
                                             "${strings.acceptSelected} ($selectedCount)"
                                         else
                                             "${strings.acceptAll} (${pendingProposals.size})",
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
 
-                                OutlinedButton(
+                                Surface(
                                     onClick = {
                                         if (selectedCount in 1 until pendingProposals.size) onDenySelected()
                                         else onDenyAll()
                                     },
                                     shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ExpenseRed),
-                                    border = BorderStroke(1.dp, ExpenseRed.copy(alpha = 0.5f)),
+                                    color = ExpenseRed.copy(alpha = 0.14f),
                                     modifier = Modifier
-                                        .height(46.dp)
+                                        .weight(0.95f)
+                                        .height(48.dp)
                                         .testTag("batch_deny_button")
                                 ) {
-                                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = if (selectedCount in 1 until pendingProposals.size)
-                                            "${strings.denySelected} ($selectedCount)"
-                                        else
-                                            strings.denyAll
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = null,
+                                            tint = ExpenseRed,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = if (selectedCount in 1 until pendingProposals.size)
+                                                "${strings.denySelected} ($selectedCount)"
+                                            else
+                                                strings.denyAll,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp,
+                                            color = ExpenseRed,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -386,7 +405,9 @@ fun VoiceAiScreen(
             // 3. RECENT ENTRIES HISTORY
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -400,7 +421,12 @@ fun VoiceAiScreen(
                     )
                     if (processedMemosCount > 0) {
                         TextButton(onClick = onClearProcessedMemos) {
-                            Text(strings.clearProcessedMemos, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = strings.clearProcessedMemos,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                 }
@@ -425,7 +451,7 @@ fun VoiceAiScreen(
             }
         }
 
-        // Pinned Ergonomic Bottom Smart Composer (Operators + Autocomplete + Live Preview + Calculator Keyboard)
+        // Pinned Floating Command Deck
         SmartEntryDock(
             accountMap = accountMap,
             externalDraftText = draftToInsert,
@@ -450,10 +476,9 @@ private fun SmartSyntaxStudioCard(
     val isTurkish = strings.language == AppLanguage.TURKISH
     val examples = remember(strings.language) { SmartLedgerParser.examplesFor(strings.language) }
 
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("smart_syntax_studio_card")
@@ -471,34 +496,34 @@ private fun SmartSyntaxStudioCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(GoldenCoin.copy(alpha = 0.16f)),
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Bolt,
                             contentDescription = null,
-                            tint = GoldenCoin,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
                     Column {
                         Text(
                             text = strings.fastBrainBadge,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = ForestGreenPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${strings.learnedMemoryBadgePrefix} $merchantRulesCount · 0 MB RAM",
+                            text = "${strings.learnedMemoryBadgePrefix} $merchantRulesCount · 0 ms",
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -510,35 +535,39 @@ private fun SmartSyntaxStudioCard(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Surface(
                         onClick = onToggleExpand,
                         shape = RoundedCornerShape(10.dp),
-                        color = if (expanded) ForestGreenPrimary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (expanded) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
                         modifier = Modifier.testTag("toggle_syntax_guide_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Code,
                                 contentDescription = null,
-                                tint = ForestGreenPrimary,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = if (isTurkish) "Sözdizimi" else "Syntax",
+                                text = if (isTurkish) "Rehber" else "Syntax",
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = ForestGreenPrimary
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Icon(
                                 imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                 contentDescription = null,
-                                tint = ForestGreenPrimary,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(14.dp)
                             )
                         }
@@ -564,7 +593,7 @@ private fun SmartSyntaxStudioCard(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
@@ -575,9 +604,9 @@ private fun SmartSyntaxStudioCard(
                             },
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                         )
                     }
 
@@ -591,20 +620,19 @@ private fun SmartSyntaxStudioCard(
                         Surface(
                             onClick = { onSelectExample(ex.syntax) },
                             shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Text(
                                     text = ex.syntax,
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = ForestGreenPrimary
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
                                     text = if (isTurkish) ex.descTr else ex.descEn,
@@ -623,7 +651,7 @@ private fun SmartSyntaxStudioCard(
 @Composable
 private fun SectionLabelRow(
     title: String,
-    accentColor: Color
+    accentColor: androidx.compose.ui.graphics.Color
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -631,13 +659,13 @@ private fun SectionLabelRow(
     ) {
         Box(
             modifier = Modifier
-                .width(4.dp)
-                .height(14.dp)
+                .width(3.dp)
+                .height(13.dp)
                 .clip(RoundedCornerShape(2.dp))
                 .background(accentColor)
         )
         Text(
-            text = title,
+            text = title.uppercase(),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             color = accentColor,
@@ -652,24 +680,23 @@ private fun VoiceStudioEmptyCard(
     subtitle: String,
     hint: String
 ) {
-    Card(
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 26.dp),
+                .padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(92.dp)
+                    .size(76.dp)
                     .clip(CircleShape)
-                    .border(2.dp, GoldenCoin.copy(alpha = 0.6f), CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_voice_orb_art_1796403071617),
@@ -691,8 +718,8 @@ private fun VoiceStudioEmptyCard(
                 textAlign = TextAlign.Center
             )
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
             ) {
                 Text(
                     text = hint,
@@ -724,10 +751,9 @@ private fun VoiceMemoQueueItem(
         VoiceMemoStatus.FAILED -> strings.statusFailed
     }
 
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("voice_memo_${memo.id}")
@@ -740,7 +766,7 @@ private fun VoiceMemoQueueItem(
         ) {
             Box(
                 modifier = Modifier
-                    .size(10.dp)
+                    .size(8.dp)
                     .clip(CircleShape)
                     .background(statusColor)
             )
@@ -757,15 +783,15 @@ private fun VoiceMemoQueueItem(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = statusColor.copy(alpha = 0.16f)
+                        shape = RoundedCornerShape(6.dp),
+                        color = statusColor.copy(alpha = 0.14f)
                     ) {
                         Text(
                             text = statusLabel,
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = statusColor,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                     Text(

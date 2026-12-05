@@ -2,6 +2,7 @@ package com.example.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -11,32 +12,38 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 
 private val DarkColorScheme = darkColorScheme(
     primary = DarkPrimary,
     onPrimary = DarkOnPrimary,
-    primaryContainer = ForestGreenSecondary,
-    onPrimaryContainer = Color(0xFFE7F9F1),
-    secondary = GoldShimmer,
-    onSecondary = Color(0xFF281B00),
-    secondaryContainer = Color(0xFF3E3012),
-    onSecondaryContainer = GoldContainer,
-    tertiary = AssetTeal,
-    onTertiary = Color.White,
+    primaryContainer = Color(0xFF0A3629),
+    onPrimaryContainer = Color(0xFFA7F3D0),
+    secondary = GoldenCoin,
+    onSecondary = Color(0xFF261800),
+    secondaryContainer = Color(0xFF33260E),
+    onSecondaryContainer = GoldShimmer,
+    tertiary = TransferBlue,
+    onTertiary = Color(0xFF042536),
+    tertiaryContainer = Color(0xFF0E2C3F),
+    onTertiaryContainer = Color(0xFFBAE6FD),
     background = DarkBackground,
+    onBackground = Color(0xFFF1F5F9),
     surface = DarkSurface,
+    onSurface = Color(0xFFF1F5F9),
     surfaceVariant = DarkSurfaceVariant,
-    onBackground = Color(0xFFEAF0EC),
-    onSurface = Color(0xFFEAF0EC),
-    onSurfaceVariant = Color(0xFF9FB4AA),
+    onSurfaceVariant = Color(0xFF94A3B8),
+    surfaceContainerLowest = DarkSurfaceLowest,
+    surfaceContainerLow = DarkSurface,
+    surfaceContainer = DarkSurfaceContainer,
+    surfaceContainerHigh = DarkSurfaceVariant,
+    surfaceContainerHighest = DarkSurfaceHighest,
     outline = DarkOutline,
-    outlineVariant = DarkOutline,
-    error = Color(0xFFEF6C68),
-    onError = Color(0xFF3B0908),
-    errorContainer = Color(0xFF4A1816),
-    onErrorContainer = Color(0xFFFFDAD6)
+    outlineVariant = DarkOutlineVariant,
+    error = ExpenseRed,
+    onError = Color(0xFF3B080D),
+    errorContainer = Color(0xFF3E141B),
+    onErrorContainer = Color(0xFFFFD6DA)
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -44,24 +51,31 @@ private val LightColorScheme = lightColorScheme(
     onPrimary = Color.White,
     primaryContainer = EmeraldContainer,
     onPrimaryContainer = OnEmeraldContainer,
-    secondary = GoldenCoin,
-    onSecondary = Color(0xFF261900),
+    secondary = Color(0xFFD97706),
+    onSecondary = Color.White,
     secondaryContainer = GoldContainer,
-    onSecondaryContainer = Color(0xFF4F3404),
-    tertiary = AssetTeal,
+    onSecondaryContainer = Color(0xFF451A03),
+    tertiary = Color(0xFF0284C7),
     onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFE0F2FE),
+    onTertiaryContainer = Color(0xFF0C4A6E),
     background = BackgroundLight,
+    onBackground = Color(0xFF0F172A),
     surface = SurfaceLight,
+    onSurface = Color(0xFF0F172A),
     surfaceVariant = SurfaceVariantLight,
-    onBackground = Color(0xFF13201B),
-    onSurface = Color(0xFF13201B),
-    onSurfaceVariant = Color(0xFF51635B),
-    outline = OutlineLight,
+    onSurfaceVariant = Color(0xFF64748B),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFF8FAFC),
+    surfaceContainer = Color(0xFFF1F5F9),
+    surfaceContainerHigh = Color(0xFFE8EEF5),
+    surfaceContainerHighest = Color(0xFFDFE7F0),
+    outline = Color(0xFFCBD5E1),
     outlineVariant = OutlineLight,
-    error = ExpenseRed,
+    error = Color(0xFFDC2626),
     onError = Color.White,
-    errorContainer = Color(0xFFFDE8E7),
-    onErrorContainer = Color(0xFF6B1513)
+    errorContainer = Color(0xFFFEE2E2),
+    onErrorContainer = Color(0xFF7F1D1D)
 )
 
 val AppShapes = Shapes(
