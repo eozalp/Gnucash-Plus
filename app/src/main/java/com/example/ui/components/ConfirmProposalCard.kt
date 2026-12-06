@@ -49,13 +49,17 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.graphics.Color
 import com.example.model.Account
 import com.example.model.PendingAiProposal
 import com.example.model.SupportedCurrencies
 import com.example.ui.dialogs.AccountDropdownPicker
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ExpenseRed
-import com.example.ui.theme.GoldenCoin
+import com.example.ui.theme.GnuCashGreen
+import com.example.ui.theme.GnuCashOrange
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
@@ -92,10 +96,10 @@ fun ConfirmProposalWidget(
     var editNote by remember(proposal.id, proposal.note) { mutableStateOf(proposal.note) }
 
     val confPct = (proposal.confidence * 100).toInt()
-    val confColor = if (proposal.confidence >= 0.85f) MaterialTheme.colorScheme.primary else GoldenCoin
+    val confColor = if (proposal.confidence >= 0.85f) IncomeGreen else GnuCashOrange
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         color = if (proposal.isSelected) {
             MaterialTheme.colorScheme.surfaceContainerHigh
         } else {
@@ -110,14 +114,14 @@ fun ConfirmProposalWidget(
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min)
         ) {
-            // Subtle selection accent bar instead of heavy glowing border
+            // Classic GnuCash color strip accent
             Box(
                 modifier = Modifier
                     .width(4.dp)
                     .fillMaxHeight()
                     .background(
-                        if (proposal.isSelected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                        if (proposal.isSelected) GnuCashOrange
+                        else MaterialTheme.colorScheme.outlineVariant
                     )
             )
 
@@ -145,7 +149,7 @@ fun ConfirmProposalWidget(
                                 .size(22.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (proposal.isSelected) MaterialTheme.colorScheme.primary
+                                    if (proposal.isSelected) GnuCashOrange
                                     else MaterialTheme.colorScheme.surfaceContainerHighest
                                 ),
                             contentAlignment = Alignment.Center
@@ -154,7 +158,7 @@ fun ConfirmProposalWidget(
                                 Icon(
                                     imageVector = Icons.Default.Check,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    tint = Color.White,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
@@ -305,11 +309,19 @@ fun ConfirmProposalWidget(
                     ) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                        val editFieldColors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = GnuCashOrange,
+                            focusedLabelColor = GnuCashOrange,
+                            cursorColor = GnuCashOrange,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                        )
+
                         OutlinedTextField(
                             value = editTitle,
                             onValueChange = { editTitle = it },
                             label = { Text(strings.titlePayeeLabel) },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = editFieldColors,
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
                         )
@@ -323,7 +335,8 @@ fun ConfirmProposalWidget(
                             },
                             label = { Text("${strings.amountLabel} (${SupportedCurrencies.symbolFor(editCurrency)})") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = editFieldColors,
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
                         )
@@ -333,7 +346,11 @@ fun ConfirmProposalWidget(
                                 FilterChip(
                                     selected = editCurrency == curr.code,
                                     onClick = { editCurrency = curr.code },
-                                    label = { Text("${curr.code} (${curr.symbol.trim()})", fontSize = 11.sp) }
+                                    label = { Text("${curr.code} (${curr.symbol.trim()})", fontSize = 11.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = GnuCashGreen,
+                                        selectedLabelColor = Color.White
+                                    )
                                 )
                             }
                         }
@@ -356,7 +373,8 @@ fun ConfirmProposalWidget(
                             value = editNote,
                             onValueChange = { editNote = it },
                             label = { Text(strings.memoNoteLabel) },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = editFieldColors,
                             modifier = Modifier.fillMaxWidth(),
                             maxLines = 2
                         )
@@ -452,10 +470,10 @@ fun ConfirmProposalWidget(
                             }
                             onAccept()
                         },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
+                            containerColor = GnuCashGreen,
+                            contentColor = Color.White
                         ),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                         modifier = Modifier

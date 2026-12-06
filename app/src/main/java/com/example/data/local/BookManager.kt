@@ -9,13 +9,24 @@ data class LedgerBook(
     val id: String,
     val name: String,
     val dbName: String,
-    val createdAt: Long = System.currentTimeMillis()
-)
+    val createdAt: Long = System.currentTimeMillis(),
+    val linkedFileUri: String? = null,
+    val linkedFileName: String? = null,
+    val linkedFileIsGzip: Boolean = true,
+    val lastSyncedAt: Long = 0L,
+    val hasUnsyncedChanges: Boolean = false
+) {
+    val isLinkedToFile: Boolean
+        get() = !linkedFileUri.isNullOrBlank()
+
+    val isGoogleDriveFile: Boolean
+        get() = linkedFileUri?.contains("google.android.apps.docs", ignoreCase = true) == true
+}
 
 /**
- * Lightweight multi-book registry matching GnuCash Android's book switcher in the navigation drawer.
- * Each book maps to its own isolated Room SQLite database file, while preserving the existing
- * default database (`gnucash_pocket.db`) seamlessly on upgrade.
+ * Lightweight multi-book registry matching GnuCash Android's book switcher in the navigation drawer,
+ * extended with persistent SAF / Google Drive file links so users can open, edit, reload, and
+ * save GnuCash files directly back to Google Drive.
  */
 class BookManager(private val prefs: SharedPreferences) {
 
@@ -37,8 +48,25 @@ class BookManager(private val prefs: SharedPreferences) {
                     val name = obj.optString("name")
                     val dbName = obj.optString("dbName")
                     val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                    val linkedUri = obj.optString("linkedFileUri", "").takeIf { it.isNotBlank() }
+                    val linkedName = obj.optString("linkedFileName", "").takeIf { it.isNotBlank() }
+                    val linkedIsGzip = obj.optBoolean("linkedFileIsGzip", true)
+                    val lastSyncedAt = obj.optLong("lastSyncedAt", 0L)
+                    val hasUnsynced = obj.optBoolean("hasUnsyncedChanges", false)
                     if (id.isNotBlank() && name.isNotBlank() && dbName.isNotBlank()) {
-                        list.add(LedgerBook(id, name, dbName, createdAt))
+                        list.add(
+                            LedgerBook(
+                                id = id,
+                                name = name,
+                                dbName = dbName,
+                                createdAt = createdAt,
+                                linkedFileUri = linkedUri,
+                                linkedFileName = linkedName,
+                                linkedFileIsGzip = linkedIsGzip,
+                                lastSyncedAt = lastSyncedAt,
+                                hasUnsyncedChanges = hasUnsynced
+                            )
+                        )
                     }
                 }
             }
@@ -66,7 +94,17 @@ class BookManager(private val prefs: SharedPreferences) {
         prefs.edit().putString(KEY_ACTIVE_BOOK_ID, bookId).apply()
     }
 
-    fun createBook(name: String): LedgerBook {
+    fun findBookByLinkedUri(uriString: String): LedgerBook? {
+        return getBooks().firstOrNull { it.linkedFileUri == uriString }
+    }
+
+    fun createBook(
+        name: String,
+        linkedFileUri: String? = null,
+        linkedFileName: String? = null,
+        linkedFileIsGzip: Boolean = true,
+        lastSyncedAt: Long = 0L
+    ): LedgerBook {
         val books = getBooks().toMutableList()
         val id = UUID.randomUUID().toString().replace("-", "").take(12)
         val cleanName = name.trim().ifBlank { "Book ${books.size + 1}" }
@@ -74,7 +112,12 @@ class BookManager(private val prefs: SharedPreferences) {
             id = id,
             name = cleanName,
             dbName = "alvetak_book_$id.db",
-            createdAt = System.currentTimeMillis()
+            createdAt = System.currentTimeMillis(),
+            linkedFileUri = linkedFileUri,
+            linkedFileName = linkedFileName,
+            linkedFileIsGzip = linkedFileIsGzip,
+            lastSyncedAt = lastSyncedAt,
+            hasUnsyncedChanges = false
         )
         books.add(newBook)
         saveBooks(books)
@@ -85,6 +128,64 @@ class BookManager(private val prefs: SharedPreferences) {
         val clean = newName.trim()
         if (clean.isEmpty()) return getBooks()
         val updated = getBooks().map { if (it.id == bookId) it.copy(name = clean) else it }
+        saveBooks(updated)
+        return updated
+    }
+
+    fun updateBookLink(
+        bookId: String,
+        uriString: String,
+        fileName: String?,
+        isGzip: Boolean,
+        syncedAt: Long = System.currentTimeMillis()
+    ): List<LedgerBook> {
+        val updated = getBooks().map {
+            if (it.id == bookId) {
+                it.copy(
+                    linkedFileUri = uriString,
+                    linkedFileName = fileName ?: it.linkedFileName,
+                    linkedFileIsGzip = isGzip,
+                    lastSyncedAt = syncedAt,
+                    hasUnsyncedChanges = false
+                )
+            } else {
+                it
+            }
+        }
+        saveBooks(updated)
+        return updated
+    }
+
+    fun clearBookLink(bookId: String): List<LedgerBook> {
+        val updated = getBooks().map {
+            if (it.id == bookId) {
+                it.copy(
+                    linkedFileUri = null,
+                    linkedFileName = null,
+                    lastSyncedAt = 0L,
+                    hasUnsyncedChanges = false
+                )
+            } else {
+                it
+            }
+        }
+        saveBooks(updated)
+        return updated
+    }
+
+    fun markBookDirty(bookId: String): List<LedgerBook> {
+        val books = getBooks()
+        val target = books.firstOrNull { it.id == bookId } ?: return books
+        if (!target.isLinkedToFile || target.hasUnsyncedChanges) return books
+        val updated = books.map { if (it.id == bookId) it.copy(hasUnsyncedChanges = true) else it }
+        saveBooks(updated)
+        return updated
+    }
+
+    fun markBookSynced(bookId: String, syncedAt: Long = System.currentTimeMillis()): List<LedgerBook> {
+        val updated = getBooks().map {
+            if (it.id == bookId) it.copy(lastSyncedAt = syncedAt, hasUnsyncedChanges = false) else it
+        }
         saveBooks(updated)
         return updated
     }
@@ -110,6 +211,11 @@ class BookManager(private val prefs: SharedPreferences) {
                     put("name", b.name)
                     put("dbName", b.dbName)
                     put("createdAt", b.createdAt)
+                    if (!b.linkedFileUri.isNullOrBlank()) put("linkedFileUri", b.linkedFileUri)
+                    if (!b.linkedFileName.isNullOrBlank()) put("linkedFileName", b.linkedFileName)
+                    put("linkedFileIsGzip", b.linkedFileIsGzip)
+                    put("lastSyncedAt", b.lastSyncedAt)
+                    put("hasUnsyncedChanges", b.hasUnsyncedChanges)
                 }
             )
         }

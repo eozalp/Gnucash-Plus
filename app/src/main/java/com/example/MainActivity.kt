@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -43,17 +44,17 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -64,7 +65,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
@@ -97,6 +97,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.importexport.ImportMode
 import com.example.data.local.LedgerBook
+import com.example.data.repository.ExportFormat
+import com.example.ui.dialogs.ExportGnuCashDialog
+import com.example.ui.dialogs.LedgerTransferProgressDialogs
+import com.example.ui.dialogs.OpenGnuCashFileDialog
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.stringsFor
@@ -127,15 +131,21 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: GnuCashViewModel by viewModels()
     private val focusInputTrigger = mutableIntStateOf(0)
+    private val incomingExternalFileUri = mutableStateOf<Uri?>(null)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleWidgetIntent(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun handleWidgetIntent(intent: Intent?) {
-        when (intent?.getStringExtra(GnuCashVoiceWidgetProvider.EXTRA_WIDGET_ACTION)) {
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
+            incomingExternalFileUri.value = intent.data
+            return
+        }
+        when (intent.getStringExtra(GnuCashVoiceWidgetProvider.EXTRA_WIDGET_ACTION)) {
             GnuCashVoiceWidgetProvider.ACTION_VOICE_CAPTURE -> {
                 viewModel.navigateTo(AppScreen.VOICE_AI)
                 focusInputTrigger.intValue += 1
@@ -153,7 +163,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleWidgetIntent(intent)
+        handleIncomingIntent(intent)
 
         setContent {
             val currentLanguage by viewModel.language.collectAsStateWithLifecycle()
@@ -214,17 +224,47 @@ class MainActivity : ComponentActivity() {
                         val scope = rememberCoroutineScope()
 
                         var showManageBooksDialog by remember { mutableStateOf(false) }
-                        var pendingOpenUri by remember { mutableStateOf<Uri?>(null) }
+                        var showExportDialog by remember { mutableStateOf(false) }
+                        var pendingExportFormat by remember { mutableStateOf(ExportFormat.GNUCASH_GZIP) }
+                        var pendingExportIncremental by remember { mutableStateOf(false) }
+                        var pendingLinkAfterExport by remember { mutableStateOf(false) }
 
-                        val drawerOpenFileLauncher = rememberLauncherForActivityResult(
+                        val openFileLauncher = rememberLauncherForActivityResult(
                             contract = ActivityResultContracts.OpenDocument()
                         ) { uri ->
                             if (uri != null) {
-                                pendingOpenUri = uri
+                                incomingExternalFileUri.value = uri
                             }
                         }
 
-                        // Full-screen routes that manage their own back/app-bar without drawer swipe interference
+                        val createExportFileLauncher = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.CreateDocument("*/*")
+                        ) { uri ->
+                            if (uri != null) {
+                                viewModel.exportLedgerToUri(
+                                    uri = uri,
+                                    format = pendingExportFormat,
+                                    incrementalOnly = pendingExportIncremental,
+                                    linkAfterExport = pendingLinkAfterExport
+                                )
+                            }
+                            pendingLinkAfterExport = false
+                        }
+
+                        fun launchExportSaveAs(format: ExportFormat, incremental: Boolean, linkOnSave: Boolean = false) {
+                            pendingExportFormat = format
+                            pendingExportIncremental = incremental
+                            pendingLinkAfterExport = linkOnSave
+                            val suggestedName = if (!incremental && activeBook.linkedFileName != null &&
+                                (format == ExportFormat.GNUCASH_GZIP || format == ExportFormat.GNUCASH_XML)
+                            ) {
+                                activeBook.linkedFileName!!
+                            } else {
+                                format.defaultFileName()
+                            }
+                            createExportFileLauncher.launch(suggestedName)
+                        }
+
                         if (currentScreen == AppScreen.TRANSACTION_EDITOR && transactionEditorRequest != null) {
                             val req = transactionEditorRequest!!
                             TransactionEditorScreen(
@@ -268,7 +308,6 @@ class MainActivity : ComponentActivity() {
                                 onBack = { viewModel.navigateTo(AppScreen.SETTINGS) }
                             )
                         } else {
-                            // Close drawer on system back press when open
                             BackHandler(enabled = drawerState.isOpen) {
                                 scope.launch { drawerState.close() }
                             }
@@ -280,7 +319,6 @@ class MainActivity : ComponentActivity() {
                                         books = books,
                                         activeBook = activeBook,
                                         currentScreen = currentScreen,
-                                        accountsTabIndex = accountsTabIndex,
                                         pendingProposalCount = pendingProposals.size,
                                         onSwitchBook = { bookId ->
                                             viewModel.switchBook(bookId)
@@ -290,16 +328,24 @@ class MainActivity : ComponentActivity() {
                                             scope.launch { drawerState.close() }
                                             showManageBooksDialog = true
                                         },
+                                        onSaveToLinkedDrive = {
+                                            scope.launch { drawerState.close() }
+                                            viewModel.saveToLinkedDriveFile()
+                                        },
+                                        onReloadFromLinkedDrive = {
+                                            scope.launch { drawerState.close() }
+                                            viewModel.reloadFromLinkedDriveFile()
+                                        },
                                         onOpenFile = {
                                             scope.launch { drawerState.close() }
-                                            drawerOpenFileLauncher.launch(arrayOf("*/*"))
+                                            openFileLauncher.launch(arrayOf("*/*"))
+                                        },
+                                        onOpenExport = {
+                                            scope.launch { drawerState.close() }
+                                            showExportDialog = true
                                         },
                                         onNavigate = { targetScreen ->
                                             viewModel.navigateTo(targetScreen)
-                                            scope.launch { drawerState.close() }
-                                        },
-                                        onOpenAccountsTab = { tabIdx ->
-                                            viewModel.openAccountsTab(tabIdx)
                                             scope.launch { drawerState.close() }
                                         }
                                     )
@@ -374,7 +420,6 @@ class MainActivity : ComponentActivity() {
                                     }
 
                                     else -> {
-                                        // Secondary screens (Smart Input, Search/Ledger, Scheduled, Reports, Settings)
                                         BackHandler {
                                             viewModel.navigateTo(AppScreen.ACCOUNTS)
                                         }
@@ -552,6 +597,7 @@ class MainActivity : ComponentActivity() {
 
                                                     AppScreen.SETTINGS -> {
                                                         SettingsScreen(
+                                                            activeBook = activeBook,
                                                             currentLanguage = currentLanguage,
                                                             onLanguageChange = { viewModel.setLanguage(it) },
                                                             baseCurrency = baseCurrency,
@@ -562,25 +608,15 @@ class MainActivity : ComponentActivity() {
                                                             lastFxSyncInfo = lastFxSyncInfo,
                                                             fxSyncError = fxSyncError,
                                                             onFetchLiveRates = { viewModel.fetchLiveExchangeRates() },
-                                                            merchantRulesCount = merchantRulesCount,
-                                                            debugLogCount = debugLogCount,
                                                             onOpenAiDiagnostics = { viewModel.navigateTo(AppScreen.AI_DIAGNOSTICS) },
-                                                            ledgerImportState = ledgerImportState,
-                                                            onImportLedgerUri = { uri, mode -> viewModel.importLedgerFromUri(uri, mode) },
-                                                            onClearLedgerImportState = { viewModel.clearLedgerImportState() },
-                                                            ledgerExportState = ledgerExportState,
-                                                            lastExportTimestampMs = lastExportTimestampMs,
-                                                            newTransactionsSinceLastExport = newTransactionsSinceLastExport,
-                                                            onExportLedgerUri = { uri, format, incremental ->
-                                                                viewModel.exportLedgerToUri(uri, format, incremental)
-                                                            },
-                                                            onClearLedgerExportState = { viewModel.clearLedgerExportState() },
+                                                            onOpenFilePicker = { openFileLauncher.launch(arrayOf("*/*")) },
+                                                            onOpenExportDialog = { showExportDialog = true },
+                                                            onSaveToLinkedDrive = { viewModel.saveToLinkedDriveFile() },
+                                                            onReloadFromLinkedDrive = { viewModel.reloadFromLinkedDriveFile() },
+                                                            onUnlinkDriveFile = { viewModel.unlinkDriveFile() },
                                                             hasPin = !currentPin.isNullOrBlank(),
                                                             onSetPin = { pin -> viewModel.setPin(pin) },
-                                                            onResetData = { viewModel.resetToDefaultLedger() },
-                                                            onGenerateExportPreview = { format, incremental ->
-                                                                viewModel.getExportPreview(format, incremental)
-                                                            }
+                                                            onResetData = { viewModel.resetToDefaultLedger() }
                                                         )
                                                     }
 
@@ -593,7 +629,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        // Multi-Book Manager Dialog
                         if (showManageBooksDialog) {
                             ManageBooksDialog(
                                 books = books,
@@ -606,53 +641,48 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        // Drawer "Open..." GnuCash File Import Mode Dialog
-                        pendingOpenUri?.let { uri ->
-                            AlertDialog(
-                                onDismissRequest = { pendingOpenUri = null },
-                                containerColor = GnuCashDarkCard,
-                                title = {
-                                    Text(
-                                        text = if (isTr) "GnuCash Dosyasını Aç" else "Open GnuCash File",
-                                        color = Color.White
-                                    )
+                        incomingExternalFileUri.value?.let { uri ->
+                            val fileName = remember(uri) { viewModel.getDisplayNameForUri(uri) }
+                            OpenGnuCashFileDialog(
+                                fileName = fileName,
+                                activeBookName = activeBook.name,
+                                onOpenAsLinkedBook = {
+                                    incomingExternalFileUri.value = null
+                                    viewModel.openAndLinkExternalFile(uri, openAsNewBook = true)
                                 },
-                                text = {
-                                    Text(
-                                        text = if (isTr) "Bu dosya mevcut deftere nasıl aktarılsın? (${activeBook.name})"
-                                        else "How should this file be imported into \"${activeBook.name}\"?",
-                                        color = Color(0xFFBDBDBD)
-                                    )
+                                onReplaceCurrentBook = {
+                                    incomingExternalFileUri.value = null
+                                    viewModel.openAndLinkExternalFile(uri, openAsNewBook = false, mode = ImportMode.REPLACE_LEDGER)
                                 },
-                                confirmButton = {
-                                    TextButton(
-                                        onClick = {
-                                            pendingOpenUri = null
-                                            viewModel.importLedgerFromUri(uri, ImportMode.REPLACE_LEDGER)
-                                            viewModel.navigateTo(AppScreen.SETTINGS)
-                                        }
-                                    ) {
-                                        Text(if (isTr) "Üzerine Yaz" else "Replace Book", color = GnuCashOrange, fontWeight = FontWeight.Bold)
-                                    }
+                                onMergeIntoCurrentBook = {
+                                    incomingExternalFileUri.value = null
+                                    viewModel.openAndLinkExternalFile(uri, openAsNewBook = false, mode = ImportMode.MERGE_LEDGER)
                                 },
-                                dismissButton = {
-                                    Row {
-                                        TextButton(
-                                            onClick = {
-                                                pendingOpenUri = null
-                                                viewModel.importLedgerFromUri(uri, ImportMode.MERGE_LEDGER)
-                                                viewModel.navigateTo(AppScreen.SETTINGS)
-                                            }
-                                        ) {
-                                            Text(if (isTr) "Birleştir" else "Merge", color = Color.White)
-                                        }
-                                        TextButton(onClick = { pendingOpenUri = null }) {
-                                            Text(appStrings.cancel, color = Color(0xFF9E9E9E))
-                                        }
-                                    }
-                                }
+                                onDismiss = { incomingExternalFileUri.value = null }
                             )
                         }
+
+                        if (showExportDialog) {
+                            ExportGnuCashDialog(
+                                activeBook = activeBook,
+                                lastExportTimestampMs = lastExportTimestampMs,
+                                newTransactionsSinceLastExport = newTransactionsSinceLastExport,
+                                onSaveToLinkedDrive = { viewModel.saveToLinkedDriveFile() },
+                                onLaunchSaveAs = { fmt, inc -> launchExportSaveAs(fmt, inc, linkOnSave = !inc) },
+                                onDismiss = { showExportDialog = false }
+                            )
+                        }
+
+                        LedgerTransferProgressDialogs(
+                            ledgerImportState = ledgerImportState,
+                            ledgerExportState = ledgerExportState,
+                            onClearImportState = { viewModel.clearLedgerImportState() },
+                            onClearExportState = { viewModel.clearLedgerExportState() },
+                            onSaveCopyToDrive = {
+                                val fmt = if (activeBook.linkedFileIsGzip) ExportFormat.GNUCASH_GZIP else ExportFormat.GNUCASH_XML
+                                launchExportSaveAs(fmt, incremental = false, linkOnSave = true)
+                            }
+                        )
                     }
                 }
             }
@@ -661,24 +691,22 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * Exact GnuCash Android Navigation Drawer matching reference Screenshots 5 & 6:
- * - Forest Green (#2E7D32) Header with Logo, Title, and Book Selector Dropdown ("@ EV OCAK 2026 ▾" / "Manage Books...")
- * - Dark #262626 body with grouped sections: Open..., Accounts (Accounts, Favorites, Reports),
- *   Transactions (Search, Scheduled Actions, Export..., Price Database), Preferences (Settings)
- *   plus prominent Smart Input shortcut at top.
+ * Streamlined GnuCash Navigation Drawer — every row has a single, unique action with zero
+ * repetitive redirects, plus a compact Google Drive / Linked File quick-sync bar inside the header.
  */
 @Composable
 private fun GnuCashDrawerSheet(
     books: List<LedgerBook>,
     activeBook: LedgerBook,
     currentScreen: AppScreen,
-    accountsTabIndex: Int,
     pendingProposalCount: Int,
     onSwitchBook: (String) -> Unit,
     onOpenManageBooks: () -> Unit,
+    onSaveToLinkedDrive: () -> Unit,
+    onReloadFromLinkedDrive: () -> Unit,
     onOpenFile: () -> Unit,
-    onNavigate: (AppScreen) -> Unit,
-    onOpenAccountsTab: (Int) -> Unit
+    onOpenExport: () -> Unit,
+    onNavigate: (AppScreen) -> Unit
 ) {
     val strings = LocalAppStrings.current
     val isTr = strings.language == AppLanguage.TURKISH
@@ -695,7 +723,7 @@ private fun GnuCashDrawerSheet(
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
         ) {
-            // Classic GnuCash Green Header with Book Switcher Dropdown
+            // Classic GnuCash Green Header with Book Switcher + Linked Drive Sync Strip
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -711,20 +739,20 @@ private fun GnuCashDrawerSheet(
                         painter = painterResource(id = R.drawable.alvetak_logo_1796477002680),
                         contentDescription = strings.appTitle,
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(42.dp)
                             .clip(RoundedCornerShape(10.dp))
                     )
                     Text(
                         text = "Alvetak Ledger",
                         color = Color.White,
-                        fontSize = 21.sp,
+                        fontSize = 20.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -732,7 +760,7 @@ private fun GnuCashDrawerSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(4.dp))
                             .clickable { bookMenuExpanded = true }
-                            .padding(vertical = 8.dp)
+                            .padding(vertical = 6.dp)
                             .testTag("drawer_book_selector"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -741,7 +769,7 @@ private fun GnuCashDrawerSheet(
                             text = activeBook.name,
                             color = Color.White,
                             fontSize = 15.sp,
-                            fontWeight = FontWeight.Normal,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
@@ -762,12 +790,26 @@ private fun GnuCashDrawerSheet(
                         books.forEach { book ->
                             DropdownMenuItem(
                                 text = {
-                                    Text(
-                                        text = book.name,
-                                        color = if (book.id == activeBook.id) GnuCashOrange else Color.White,
-                                        fontSize = 15.sp,
-                                        fontWeight = if (book.id == activeBook.id) FontWeight.SemiBold else FontWeight.Normal
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = book.name,
+                                            color = if (book.id == activeBook.id) GnuCashOrange else Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (book.id == activeBook.id) FontWeight.SemiBold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (book.isLinkedToFile) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Icon(
+                                                imageVector = Icons.Default.CloudDone,
+                                                contentDescription = null,
+                                                tint = Color(0xFF81C784),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
                                 },
                                 trailingIcon = if (book.id == activeBook.id) {
                                     { Icon(Icons.Default.Check, contentDescription = null, tint = GnuCashOrange, modifier = Modifier.size(18.dp)) }
@@ -784,7 +826,7 @@ private fun GnuCashDrawerSheet(
                                 Text(
                                     text = if (isTr) "Defterleri Yönet..." else "Manage Books...",
                                     color = Color.White,
-                                    fontSize = 15.sp
+                                    fontSize = 14.sp
                                 )
                             },
                             onClick = {
@@ -795,11 +837,70 @@ private fun GnuCashDrawerSheet(
                         )
                     }
                 }
+
+                // Compact Linked Google Drive / File Sync Strip (only visible when book is linked to a file)
+                if (activeBook.isLinkedToFile) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.Black.copy(alpha = 0.22f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (activeBook.hasUnsyncedChanges) GnuCashOrange else Color(0xFF81C784))
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = activeBook.linkedFileName ?: "Google Drive",
+                                color = Color.White.copy(alpha = 0.92f),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = onSaveToLinkedDrive,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("drawer_save_to_drive")
+                            ) {
+                                Icon(
+                                    Icons.Default.CloudUpload,
+                                    contentDescription = if (isTr) "Drive'a Kaydet" else "Save to Drive",
+                                    tint = if (activeBook.hasUnsyncedChanges) GnuCashOrange else Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onReloadFromLinkedDrive,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("drawer_reload_from_drive")
+                            ) {
+                                Icon(
+                                    Icons.Default.Sync,
+                                    contentDescription = if (isTr) "Yenile" else "Reload",
+                                    tint = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Top items: Smart Input + Open...
+            // Primary actions: Smart Input + Google Drive File Open + Direct Export
             DrawerNavRow(
                 icon = Icons.Default.Bolt,
                 label = if (isTr) "Akıllı Giriş" else "Smart Input",
@@ -811,28 +912,27 @@ private fun GnuCashDrawerSheet(
             )
             DrawerNavRow(
                 icon = Icons.Default.FolderOpen,
-                label = if (isTr) "Aç..." else "Open...",
+                label = if (isTr) "Dosya Aç (Drive)..." else "Open File (Drive)...",
                 selected = false,
                 testTag = "drawer_nav_open",
                 onClick = onOpenFile
             )
+            DrawerNavRow(
+                icon = Icons.Default.CloudUpload,
+                label = if (isTr) "Kaydet / Dışa Aktar..." else "Export...",
+                selected = false,
+                testTag = "drawer_nav_export",
+                onClick = onOpenExport
+            )
 
             HorizontalDivider(color = GnuCashDarkDivider, modifier = Modifier.padding(vertical = 8.dp))
 
-            DrawerSectionHeader(if (isTr) "Hesaplar" else "Accounts")
             DrawerNavRow(
                 icon = Icons.Default.AccountTree,
                 label = if (isTr) "Hesaplar" else "Accounts",
-                selected = currentScreen == AppScreen.ACCOUNTS && accountsTabIndex != 2,
+                selected = currentScreen == AppScreen.ACCOUNTS,
                 testTag = "drawer_nav_accounts",
-                onClick = { onOpenAccountsTab(1) }
-            )
-            DrawerNavRow(
-                icon = Icons.Default.Favorite,
-                label = if (isTr) "Favoriler" else "Favorites",
-                selected = currentScreen == AppScreen.ACCOUNTS && accountsTabIndex == 2,
-                testTag = "drawer_nav_favorites",
-                onClick = { onOpenAccountsTab(2) }
+                onClick = { onNavigate(AppScreen.ACCOUNTS) }
             )
             DrawerNavRow(
                 icon = Icons.Default.BarChart,
@@ -841,13 +941,9 @@ private fun GnuCashDrawerSheet(
                 testTag = "drawer_nav_reports",
                 onClick = { onNavigate(AppScreen.REPORTS) }
             )
-
-            HorizontalDivider(color = GnuCashDarkDivider, modifier = Modifier.padding(vertical = 8.dp))
-
-            DrawerSectionHeader(if (isTr) "İşlemler" else "Transactions")
             DrawerNavRow(
                 icon = Icons.Default.Search,
-                label = if (isTr) "Arama" else "Search",
+                label = if (isTr) "İşlem Arama" else "Search",
                 selected = currentScreen == AppScreen.LEDGER,
                 testTag = "drawer_nav_search",
                 onClick = { onNavigate(AppScreen.LEDGER) }
@@ -859,24 +955,9 @@ private fun GnuCashDrawerSheet(
                 testTag = "drawer_nav_scheduled",
                 onClick = { onNavigate(AppScreen.SCHEDULED) }
             )
-            DrawerNavRow(
-                icon = Icons.Default.CloudUpload,
-                label = if (isTr) "Dışa Aktar..." else "Export...",
-                selected = false,
-                testTag = "drawer_nav_export",
-                onClick = { onNavigate(AppScreen.SETTINGS) }
-            )
-            DrawerNavRow(
-                icon = Icons.Default.CurrencyExchange,
-                label = if (isTr) "Kur Veritabanı" else "Price Database",
-                selected = false,
-                testTag = "drawer_nav_prices",
-                onClick = { onNavigate(AppScreen.SETTINGS) }
-            )
 
             HorizontalDivider(color = GnuCashDarkDivider, modifier = Modifier.padding(vertical = 8.dp))
 
-            DrawerSectionHeader(if (isTr) "Tercihler" else "Preferences")
             DrawerNavRow(
                 icon = Icons.Default.Settings,
                 label = if (isTr) "Ayarlar" else "Settings",
@@ -888,17 +969,6 @@ private fun GnuCashDrawerSheet(
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
-}
-
-@Composable
-private fun DrawerSectionHeader(title: String) {
-    Text(
-        text = title,
-        color = Color(0xFF9E9E9E),
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Medium,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-    )
 }
 
 @Composable
@@ -958,6 +1028,7 @@ private fun DrawerNavRow(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ManageBooksDialog(
     books: List<LedgerBook>,
@@ -974,138 +1045,151 @@ private fun ManageBooksDialog(
     var renamingBook by remember { mutableStateOf<LedgerBook?>(null) }
     var renameText by remember { mutableStateOf("") }
 
-    AlertDialog(
+    com.example.ui.components.AlvetakBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = GnuCashDarkCard,
-        title = {
-            Text(
-                text = if (isTr) "Defterleri Yönet" else "Manage Books",
-                color = Color.White,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        title = if (isTr) "Defterleri Yönet" else "Manage Books",
+        titleIcon = Icons.Default.AccountTree,
+        titleIconTint = GnuCashOrange,
+        scrollable = true
+    ) {
+        books.forEach { book ->
+            val isActive = book.id == activeBookId
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (isActive) GnuCashGreen.copy(alpha = 0.24f) else GnuCashDarkCard)
+                    .clickable {
+                        onSwitchBook(book.id)
+                        onDismiss()
+                    }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                books.forEach { book ->
-                    val isActive = book.id == activeBookId
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isActive) Color(0xFF3A3A3A) else Color(0xFF262626))
-                            .clickable {
-                                onSwitchBook(book.id)
-                                onDismiss()
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = book.name,
-                                color = if (isActive) GnuCashOrange else Color.White,
-                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 14.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (isActive) {
-                                Text(
-                                    text = if (isTr) "Aktif Defter" else "Active Book",
-                                    color = Color(0xFF9E9E9E),
-                                    fontSize = 11.sp
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = {
-                                renamingBook = book
-                                renameText = book.name
-                            },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(Icons.Default.Edit, contentDescription = "Rename", tint = Color(0xFFBDBDBD), modifier = Modifier.size(18.dp))
-                        }
-                        if (books.size > 1) {
-                            IconButton(
-                                onClick = { onDeleteBook(book.id) },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = ExpenseRed, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = GnuCashDarkDivider)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = newBookName,
-                        onValueChange = { newBookName = it },
-                        placeholder = { Text(if (isTr) "Yeni defter adı..." else "New book name...", fontSize = 13.sp) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = book.name,
+                        color = if (isActive) GnuCashOrange else Color.White,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    IconButton(
-                        onClick = {
-                            if (newBookName.isNotBlank()) {
-                                onCreateBook(newBookName.trim())
-                                newBookName = ""
-                                onDismiss()
-                            }
-                        },
-                        enabled = newBookName.isNotBlank()
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = "Create Book", tint = GnuCashOrange)
+                    val sub = when {
+                        book.isLinkedToFile -> book.linkedFileName ?: "Google Drive"
+                        isActive -> if (isTr) "Aktif Defter" else "Active Book"
+                        else -> null
+                    }
+                    if (sub != null) {
+                        Text(
+                            text = sub,
+                            color = Color(0xFF9E9E9E),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(strings.close, color = GnuCashOrange)
+                IconButton(
+                    onClick = {
+                        renamingBook = book
+                        renameText = book.name
+                    },
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = "Rename", tint = Color(0xFFBDBDBD), modifier = Modifier.size(18.dp))
+                }
+                if (books.size > 1) {
+                    IconButton(
+                        onClick = { onDeleteBook(book.id) },
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = ExpenseRed, modifier = Modifier.size(18.dp))
+                    }
+                }
             }
         }
-    )
 
-    renamingBook?.let { book ->
-        AlertDialog(
-            onDismissRequest = { renamingBook = null },
-            containerColor = GnuCashDarkCard,
-            title = { Text(if (isTr) "Defteri Yeniden Adlandır" else "Rename Book", color = Color.White) },
-            text = {
-                OutlinedTextField(
-                    value = renameText,
-                    onValueChange = { renameText = it },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (renameText.isNotBlank()) {
-                            onRenameBook(book.id, renameText.trim())
-                        }
-                        renamingBook = null
+        HorizontalDivider(color = GnuCashDarkDivider)
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = newBookName,
+                onValueChange = { newBookName = it },
+                placeholder = { Text(if (isTr) "Yeni defter adı..." else "New book name...", fontSize = 13.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f)
+            )
+            Surface(
+                onClick = {
+                    if (newBookName.isNotBlank()) {
+                        onCreateBook(newBookName.trim())
+                        newBookName = ""
+                        onDismiss()
                     }
-                ) {
-                    Text(if (isTr) "Kaydet" else "Save", color = GnuCashOrange, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { renamingBook = null }) {
-                    Text(strings.cancel, color = Color(0xFF9E9E9E))
+                },
+                enabled = newBookName.isNotBlank(),
+                shape = RoundedCornerShape(12.dp),
+                color = if (newBookName.isNotBlank()) GnuCashGreen else GnuCashDarkCard,
+                modifier = Modifier.size(50.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Default.Add,
+                        contentDescription = "Create Book",
+                        tint = if (newBookName.isNotBlank()) Color.White else Color(0xFF757575)
+                    )
                 }
             }
-        )
+        }
+    }
+
+    renamingBook?.let { book ->
+        com.example.ui.components.AlvetakBottomSheet(
+            onDismissRequest = { renamingBook = null },
+            title = if (isTr) "Defteri Yeniden Adlandır" else "Rename Book",
+            titleIcon = Icons.Default.Edit,
+            titleIconTint = GnuCashOrange,
+            footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = { renamingBook = null }) {
+                        Text(strings.cancel, color = Color(0xFF9E9E9E))
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            if (renameText.isNotBlank()) {
+                                onRenameBook(book.id, renameText.trim())
+                            }
+                            renamingBook = null
+                        },
+                        enabled = renameText.isNotBlank(),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = GnuCashGreen,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(if (isTr) "Kaydet" else "Save", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        ) {
+            OutlinedTextField(
+                value = renameText,
+                onValueChange = { renameText = it },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 }

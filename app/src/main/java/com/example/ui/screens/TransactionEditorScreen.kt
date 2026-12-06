@@ -35,7 +35,7 @@ import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -1128,11 +1128,12 @@ fun TransactionEditorScreen(
         }
     }
 
-    // Date Picker Dialog
+    // Date Picker Dialog (Themed)
     if (showDatePicker) {
         val datePickerState = rememberDatePickerState(initialSelectedDateMillis = timestampMs)
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
+            colors = com.example.ui.components.alvetakDatePickerColors(),
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -1149,17 +1150,17 @@ fun TransactionEditorScreen(
                         }
                         showDatePicker = false
                     }
-                ) { Text("OK", color = GnuCashOrange) }
+                ) { Text("OK", color = GnuCashOrange, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text(strings.cancel) }
+                TextButton(onClick = { showDatePicker = false }) { Text(strings.cancel, color = Color(0xFF9E9E9E)) }
             }
         ) {
-            DatePicker(state = datePickerState)
+            DatePicker(state = datePickerState, colors = com.example.ui.components.alvetakDatePickerColors())
         }
     }
 
-    // Time Picker Dialog
+    // Time Picker Bottom Sheet
     if (showTimePicker) {
         val cal = remember(timestampMs) { Calendar.getInstance().apply { timeInMillis = timestampMs } }
         val timeState = rememberTimePickerState(
@@ -1167,71 +1168,82 @@ fun TransactionEditorScreen(
             initialMinute = cal.get(Calendar.MINUTE),
             is24Hour = isTr
         )
-        AlertDialog(
+        com.example.ui.components.AlvetakBottomSheet(
             onDismissRequest = { showTimePicker = false },
-            containerColor = GnuCashDarkCard,
-            title = { Text(if (isTr) "Saat Seç" else "Select Time", color = Color.White) },
-            text = { TimePicker(state = timeState) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val updated = Calendar.getInstance().apply {
-                            timeInMillis = timestampMs
-                            set(Calendar.HOUR_OF_DAY, timeState.hour)
-                            set(Calendar.MINUTE, timeState.minute)
-                            set(Calendar.SECOND, 0)
-                        }
-                        timestampMs = updated.timeInMillis
-                        showTimePicker = false
+            title = if (isTr) "Saat Seç" else "Select Time",
+            titleIcon = Icons.Default.Schedule,
+            titleIconTint = GnuCashOrange,
+            footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = { showTimePicker = false }) {
+                        Text(strings.cancel, color = Color(0xFF9E9E9E))
                     }
-                ) { Text("OK", color = GnuCashOrange) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTimePicker = false }) { Text(strings.cancel) }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            val updated = Calendar.getInstance().apply {
+                                timeInMillis = timestampMs
+                                set(Calendar.HOUR_OF_DAY, timeState.hour)
+                                set(Calendar.MINUTE, timeState.minute)
+                                set(Calendar.SECOND, 0)
+                            }
+                            timestampMs = updated.timeInMillis
+                            showTimePicker = false
+                        },
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = GnuCashGreen,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) { Text("OK", fontWeight = FontWeight.Bold) }
+                }
             }
-        )
+        ) {
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                TimePicker(state = timeState)
+            }
+        }
     }
 
-    // Recurrence Schedule Dialog
+    // Recurrence Schedule Bottom Sheet
     if (showRecurrenceDialog) {
-        AlertDialog(
+        com.example.ui.components.AlvetakBottomSheet(
             onDismissRequest = { showRecurrenceDialog = false },
-            containerColor = GnuCashDarkCard,
-            title = { Text(if (isTr) "Tekrarlama Planı" else "Recurrence Schedule", color = Color.White) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val options: List<RecurrenceFrequency?> = listOf(null) + RecurrenceFrequency.entries
-                    options.forEach { opt ->
-                        val isSel = selectedRecurrence == opt
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSel) GnuCashOrange.copy(alpha = 0.2f) else Color.Transparent)
-                                .clickable {
-                                    selectedRecurrence = opt
-                                    showRecurrenceDialog = false
-                                }
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = opt?.let { if (isTr) strings.frequencyName(it) else it.displayName }
-                                    ?: if (isTr) "Tekrar yok" else "No recurrence",
-                                color = if (isSel) GnuCashOrange else Color.White,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                                fontSize = 15.sp
-                            )
+            title = if (isTr) "Tekrarlama Planı" else "Recurrence Schedule",
+            titleIcon = Icons.Default.Repeat,
+            titleIconTint = GnuCashOrange
+        ) {
+            val options: List<RecurrenceFrequency?> = listOf(null) + RecurrenceFrequency.entries
+            options.forEach { opt ->
+                val isSel = selectedRecurrence == opt
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isSel) GnuCashGreen.copy(alpha = 0.24f) else GnuCashDarkCard)
+                        .clickable {
+                            selectedRecurrence = opt
+                            showRecurrenceDialog = false
                         }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showRecurrenceDialog = false }) {
-                    Text(strings.close, color = GnuCashOrange)
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = opt?.let { if (isTr) strings.frequencyName(it) else it.displayName }
+                            ?: if (isTr) "Tekrar yok" else "No recurrence",
+                        color = if (isSel) GnuCashOrange else Color.White,
+                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 15.sp
+                    )
                 }
             }
-        )
+        }
     }
 }
 

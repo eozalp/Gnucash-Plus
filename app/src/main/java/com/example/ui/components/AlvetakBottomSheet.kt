@@ -1,0 +1,215 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.DatePickerColors
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.GnuCashDarkBg
+import com.example.ui.theme.GnuCashDarkCard
+import com.example.ui.theme.GnuCashDarkCardElevated
+import com.example.ui.theme.GnuCashDarkDivider
+import com.example.ui.theme.GnuCashDarkDrawer
+import com.example.ui.theme.GnuCashGreen
+import com.example.ui.theme.GnuCashOrange
+
+/**
+ * Unified, scrollable, IME-aware ModalBottomSheet for Alvetak Ledger.
+ * Ensures every modal across the app slides smoothly from the bottom, supports
+ * vertical scrolling when keyboard is open or content is tall, and matches the
+ * GnuCash Dark Charcoal + Forest Green + Amber Orange visual language.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AlvetakBottomSheet(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    subtitle: String? = null,
+    titleIcon: ImageVector? = null,
+    titleIconTint: Color = GnuCashOrange,
+    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    scrollable: Boolean = true,
+    headerAction: (@Composable () -> Unit)? = null,
+    footer: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = sheetState,
+        containerColor = GnuCashDarkDrawer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        scrimColor = Color.Black.copy(alpha = 0.62f),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        tonalElevation = 0.dp,
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
+        dragHandle = {
+            BottomSheetDefaults.DragHandle(
+                width = 40.dp,
+                height = 4.dp,
+                color = GnuCashDarkDivider
+            )
+        },
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            if (!title.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 12.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (titleIcon != null) {
+                        Icon(
+                            imageVector = titleIcon,
+                            contentDescription = null,
+                            tint = titleIconTint,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!subtitle.isNullOrBlank()) {
+                            Text(
+                                text = subtitle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (headerAction != null) {
+                        headerAction()
+                    }
+                    IconButton(
+                        onClick = onDismissRequest,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                HorizontalDivider(color = GnuCashDarkDivider, thickness = 0.75.dp)
+            }
+
+            if (scrollable) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    content = content
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    content = content
+                )
+            }
+
+            if (footer != null) {
+                HorizontalDivider(color = GnuCashDarkDivider, thickness = 0.75.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                ) {
+                    footer()
+                }
+            } else {
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+        }
+    }
+}
+
+/**
+ * Consistent GnuCash dark charcoal color palette for Material 3 DatePicker & DateRangePicker.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun alvetakDatePickerColors(): DatePickerColors = DatePickerDefaults.colors(
+    containerColor = GnuCashDarkCard,
+    titleContentColor = GnuCashOrange,
+    headlineContentColor = Color.White,
+    weekdayContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    subheadContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    navigationContentColor = Color.White,
+    yearContentColor = Color.White,
+    currentYearContentColor = GnuCashOrange,
+    selectedYearContentColor = Color.White,
+    selectedYearContainerColor = GnuCashGreen,
+    dayContentColor = Color.White,
+    disabledDayContentColor = Color(0xFF666666),
+    selectedDayContentColor = Color.White,
+    selectedDayContainerColor = GnuCashGreen,
+    todayContentColor = GnuCashOrange,
+    todayDateBorderColor = GnuCashOrange,
+    dayInSelectionRangeContainerColor = GnuCashGreen.copy(alpha = 0.28f),
+    dayInSelectionRangeContentColor = Color.White,
+    dividerColor = GnuCashDarkDivider
+)
+
+/**
+ * Shared container color for DatePickerDialog & compact alert surfaces.
+ */
+val AlvetakDialogSurface: Color = GnuCashDarkCard
+val AlvetakSheetInsetSurface: Color = GnuCashDarkCardElevated
+val AlvetakCanvasBg: Color = GnuCashDarkBg

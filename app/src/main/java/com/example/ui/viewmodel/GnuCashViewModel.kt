@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -137,7 +138,7 @@ sealed class LedgerExportState {
         val elapsedMs: Long = 0L
     ) : LedgerExportState()
     data class Success(val summary: GnuCashExportSummary) : LedgerExportState()
-    data class Error(val message: String) : LedgerExportState()
+    data class Error(val message: String, val needsSaveAs: Boolean = false) : LedgerExportState()
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -724,7 +725,55 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     fun toggleAccountFavorite(accountId: String, isFavorite: Boolean) {
         viewModelScope.launch {
             repository.setAccountFavorite(accountId, isFavorite)
+            markActiveBookDirty()
         }
+    }
+
+    private fun markActiveBookDirty() {
+        val current = _activeBook.value
+        if (current.isLinkedToFile && !current.hasUnsyncedChanges) {
+            val updated = bookManager.markBookDirty(current.id)
+            _books.value = updated
+            _activeBook.value = updated.firstOrNull { it.id == current.id } ?: current
+        }
+    }
+
+    private fun takePersistableFilePermission(uri: Uri) {
+        val resolver = getApplication<Application>().contentResolver
+        val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val rwOk = runCatching {
+            resolver.takePersistableUriPermission(uri, rwFlags)
+        }.isSuccess
+        if (!rwOk) {
+            runCatching {
+                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+    }
+
+    fun getDisplayNameForUri(uri: Uri): String {
+        val (name, _) = queryFileMetadata(getApplication(), uri)
+        return name?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            ?: "ledger.gnucash"
+    }
+
+    private fun deriveBookTitleFromFileName(fileName: String?): String {
+        val raw = (fileName ?: "").trim()
+        if (raw.isEmpty()) return "GnuCash Book"
+        val stripped = raw
+            .removeSuffix(".gnucash")
+            .removeSuffix(".GNUCASH")
+            .removeSuffix(".gnca")
+            .removeSuffix(".GNCA")
+            .removeSuffix(".xml")
+            .removeSuffix(".XML")
+            .removeSuffix(".qif")
+            .removeSuffix(".QIF")
+            .removeSuffix(".csv")
+            .removeSuffix(".CSV")
+            .trim()
+        return stripped.ifBlank { raw }
     }
 
     fun setLanguage(lang: AppLanguage) {
@@ -906,8 +955,12 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         AppDebugLog.clear()
     }
 
-    // --- GnuCash Ledger File Import (.gnucash / .xml / .qif / .csv) ---
-    fun importLedgerFromUri(uri: Uri, mode: ImportMode) {
+    // --- GnuCash & Google Drive File Open / Link / Sync ---
+    fun openAndLinkExternalFile(
+        uri: Uri,
+        openAsNewBook: Boolean,
+        mode: ImportMode = ImportMode.REPLACE_LEDGER
+    ) {
         viewModelScope.launch {
             val startedAt = System.currentTimeMillis()
             _ledgerImportState.value = LedgerImportState.Importing(
@@ -917,8 +970,12 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             )
             try {
                 val app = getApplication<Application>()
+                takePersistableFilePermission(uri)
                 val (fileName, fileSize) = queryFileMetadata(app, uri)
-                AppDebugLog.i("Import", "Starting import: file=${fileName ?: uri.lastPathSegment}, bytes=$fileSize, mode=$mode")
+                AppDebugLog.i(
+                    "Import",
+                    "Opening external file: name=${fileName ?: uri.lastPathSegment}, bytes=$fileSize, newBook=$openAsNewBook, mode=$mode"
+                )
 
                 val parsedBook = withContext(Dispatchers.IO) {
                     app.contentResolver.openInputStream(uri)?.use { stream ->
@@ -927,6 +984,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                             fileName = fileName,
                             defaultCurrency = _baseCurrency.value,
                             totalBytesHint = fileSize,
+                            cacheDir = app.cacheDir,
                             onProgress = { update ->
                                 _ledgerImportState.value = LedgerImportState.Importing(
                                     phase = update.phase,
@@ -941,9 +999,30 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     } ?: throw IllegalStateException("Cannot open selected file.")
                 }
 
+                val targetBook = if (openAsNewBook) {
+                    val existingLinked = bookManager.findBookByLinkedUri(uri.toString())
+                    val chosen = existingLinked ?: bookManager.createBook(
+                        name = deriveBookTitleFromFileName(fileName),
+                        linkedFileUri = uri.toString(),
+                        linkedFileName = fileName ?: getDisplayNameForUri(uri),
+                        linkedFileIsGzip = parsedBook.wasGzip || (fileName?.lowercase(Locale.US)?.endsWith(".gnucash") == true),
+                        lastSyncedAt = System.currentTimeMillis()
+                    )
+                    bookManager.setActiveBookId(chosen.id)
+                    _books.value = bookManager.getBooks()
+                    _activeBook.value = chosen
+                    _activeRepository.value = openRepoForBook(chosen)
+                    _selectedAccountId.value = null
+                    _accountBackStack.value = emptyList()
+                    chosen
+                } else {
+                    _activeBook.value
+                }
+
+                val effectiveMode = if (openAsNewBook) ImportMode.REPLACE_LEDGER else mode
                 val summary = repository.importParsedBook(
                     book = parsedBook,
-                    mode = mode,
+                    mode = effectiveMode,
                     startedAtMs = startedAt,
                     onProgress = { update ->
                         _ledgerImportState.value = LedgerImportState.Importing(
@@ -956,11 +1035,29 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         )
                     }
                 )
+
+                val lowerName = (fileName ?: "").lowercase(Locale.US)
+                val isGnuCashFile = parsedBook.formatLabel.startsWith("GnuCash") ||
+                    lowerName.endsWith(".gnucash") || lowerName.endsWith(".gnca") || lowerName.endsWith(".xml")
+                if (isGnuCashFile && (openAsNewBook || effectiveMode == ImportMode.REPLACE_LEDGER)) {
+                    val isGzipFormat = parsedBook.wasGzip || lowerName.endsWith(".gnucash")
+                    val updated = bookManager.updateBookLink(
+                        bookId = targetBook.id,
+                        uriString = uri.toString(),
+                        fileName = fileName ?: getDisplayNameForUri(uri),
+                        isGzip = isGzipFormat,
+                        syncedAt = System.currentTimeMillis()
+                    )
+                    _books.value = updated
+                    _activeBook.value = updated.firstOrNull { it.id == targetBook.id } ?: targetBook
+                }
+
                 AppDebugLog.i(
                     "Import",
                     "Import done in ${summary.durationMs}ms: ${summary.accountsImported} acc, ${summary.transactionsImported} txn, ${summary.splitsImported} splits"
                 )
                 refreshParserGroundingCache()
+                _currentScreen.value = AppScreen.ACCOUNTS
                 _ledgerImportState.value = LedgerImportState.Success(summary)
             } catch (e: Exception) {
                 AppDebugLog.e("Import", "Import failed: ${e.message}", e)
@@ -971,12 +1068,106 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun importLedgerFromUri(uri: Uri, mode: ImportMode) {
+        openAndLinkExternalFile(uri = uri, openAsNewBook = false, mode = mode)
+    }
+
+    fun reloadFromLinkedDriveFile() {
+        val book = _activeBook.value
+        val uriStr = book.linkedFileUri ?: return
+        openAndLinkExternalFile(
+            uri = Uri.parse(uriStr),
+            openAsNewBook = false,
+            mode = ImportMode.REPLACE_LEDGER
+        )
+    }
+
+    fun saveToLinkedDriveFile() {
+        val book = _activeBook.value
+        val uriStr = book.linkedFileUri ?: return
+        val uri = Uri.parse(uriStr)
+        val format = if (book.linkedFileIsGzip) ExportFormat.GNUCASH_GZIP else ExportFormat.GNUCASH_XML
+
+        viewModelScope.launch {
+            val startedAt = System.currentTimeMillis()
+            _ledgerExportState.value = LedgerExportState.Exporting(
+                format = format,
+                phase = ExportPhase.LOADING,
+                progress = 0.04f,
+                elapsedMs = 0L
+            )
+            try {
+                val app = getApplication<Application>()
+                AppDebugLog.i("DriveSync", "Saving directly to linked file: uri=$uriStr, format=$format")
+                val summary = withContext(Dispatchers.IO) {
+                    val outStream = runCatching {
+                        app.contentResolver.openOutputStream(uri, "wt")
+                    }.getOrNull() ?: app.contentResolver.openOutputStream(uri, "w")
+                        ?: throw SecurityException("Write permission not available for this file.")
+
+                    outStream.use { out ->
+                        repository.exportToStream(
+                            format = format,
+                            outputStream = out,
+                            sinceTimestampMs = null,
+                            bookId = book.id,
+                            onProgress = { update ->
+                                _ledgerExportState.value = LedgerExportState.Exporting(
+                                    format = format,
+                                    phase = update.phase,
+                                    progress = update.progress,
+                                    itemsWritten = update.itemsWritten,
+                                    totalItems = update.totalItems,
+                                    elapsedMs = System.currentTimeMillis() - startedAt
+                                )
+                            }
+                        )
+                    }
+                }
+                val finishedAt = System.currentTimeMillis()
+                _lastExportTimestampMs.value = finishedAt
+                sharedPrefs.edit().putLong("last_export_ts", finishedAt).apply()
+                val updated = bookManager.markBookSynced(book.id, finishedAt)
+                _books.value = updated
+                _activeBook.value = updated.firstOrNull { it.id == book.id } ?: book
+                AppDebugLog.i("DriveSync", "Saved ${summary.bytesWritten} bytes to linked Drive file in ${summary.durationMs}ms")
+                _ledgerExportState.value = LedgerExportState.Success(summary)
+            } catch (e: SecurityException) {
+                AppDebugLog.w("DriveSync", "Linked file is read-only or permission expired: ${e.message}")
+                val msg = if (_language.value == AppLanguage.TURKISH) {
+                    "Bu Google Drive dosyasına doğrudan yazma izni yok. Yeni bir kopya olarak Google Drive'a kaydedip bağlayabilirsiniz."
+                } else {
+                    "This Google Drive file is read-only or permission expired. Use 'Save Copy to Drive' to save and re-link."
+                }
+                _ledgerExportState.value = LedgerExportState.Error(msg, needsSaveAs = true)
+            } catch (e: Exception) {
+                AppDebugLog.e("DriveSync", "Save to linked file failed: ${e.message}", e)
+                _ledgerExportState.value = LedgerExportState.Error(
+                    e.localizedMessage ?: "Failed to save to linked file.",
+                    needsSaveAs = true
+                )
+            }
+        }
+    }
+
+    fun unlinkDriveFile() {
+        val current = _activeBook.value
+        val updated = bookManager.clearBookLink(current.id)
+        _books.value = updated
+        _activeBook.value = updated.firstOrNull { it.id == current.id } ?: current
+    }
+
     fun clearLedgerImportState() {
         _ledgerImportState.value = LedgerImportState.Idle
     }
 
     // --- Streaming File Export (.gnucash / .xml / .qif / .csv) ---
-    fun exportLedgerToUri(uri: Uri, format: ExportFormat, incrementalOnly: Boolean = false) {
+    fun exportLedgerToUri(
+        uri: Uri,
+        format: ExportFormat,
+        incrementalOnly: Boolean = false,
+        linkAfterExport: Boolean = false
+    ) {
         viewModelScope.launch {
             val startedAt = System.currentTimeMillis()
             val sinceTs = if (incrementalOnly && _lastExportTimestampMs.value > 0L) {
@@ -992,13 +1183,20 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             )
             try {
                 val app = getApplication<Application>()
+                val active = _activeBook.value
                 AppDebugLog.i("Export", "Starting streaming export: format=$format, incremental=$incrementalOnly, sinceTs=$sinceTs, uri=$uri")
                 val summary = withContext(Dispatchers.IO) {
-                    app.contentResolver.openOutputStream(uri)?.use { out ->
+                    val outStream = runCatching {
+                        app.contentResolver.openOutputStream(uri, "wt")
+                    }.getOrNull() ?: app.contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("Cannot open destination file for writing.")
+
+                    outStream.use { out ->
                         repository.exportToStream(
                             format = format,
                             outputStream = out,
                             sinceTimestampMs = sinceTs,
+                            bookId = active.id,
                             onProgress = { update ->
                                 _ledgerExportState.value = LedgerExportState.Exporting(
                                     format = format,
@@ -1010,11 +1208,28 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                                 )
                             }
                         )
-                    } ?: throw IllegalStateException("Cannot open destination file for writing.")
+                    }
                 }
                 val finishedAt = System.currentTimeMillis()
                 _lastExportTimestampMs.value = finishedAt
                 sharedPrefs.edit().putLong("last_export_ts", finishedAt).apply()
+
+                val isFullGnuCash = !incrementalOnly &&
+                    (format == ExportFormat.GNUCASH_GZIP || format == ExportFormat.GNUCASH_XML)
+                if (isFullGnuCash && (linkAfterExport || !active.isLinkedToFile)) {
+                    takePersistableFilePermission(uri)
+                    val displayName = getDisplayNameForUri(uri)
+                    val updated = bookManager.updateBookLink(
+                        bookId = active.id,
+                        uriString = uri.toString(),
+                        fileName = displayName,
+                        isGzip = format == ExportFormat.GNUCASH_GZIP,
+                        syncedAt = finishedAt
+                    )
+                    _books.value = updated
+                    _activeBook.value = updated.firstOrNull { it.id == active.id } ?: active
+                }
+
                 AppDebugLog.i(
                     "Export",
                     "Export done in ${summary.durationMs}ms: ${summary.bytesWritten} bytes, ${summary.transactionsExported} txns"
@@ -1162,6 +1377,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     amountCents = single.amountCents,
                     currencyCode = single.currencyCode
                 )
+                markActiveBookDirty()
                 repository.updateVoiceMemo(
                     memo.copy(status = VoiceMemoStatus.PROCESSED, errorMessage = null)
                 )
@@ -1253,6 +1469,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     fun acceptProposal(proposal: PendingAiProposal) {
         viewModelScope.launch {
             repository.acceptProposal(proposal)
+            markActiveBookDirty()
         }
     }
 
@@ -1267,6 +1484,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             val selected = pendingProposals.value.filter { it.isSelected }
             if (selected.isNotEmpty()) {
                 repository.acceptProposalsBatch(selected)
+                markActiveBookDirty()
             }
         }
     }
@@ -1285,6 +1503,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             val all = pendingProposals.value
             if (all.isNotEmpty()) {
                 repository.acceptProposalsBatch(all)
+                markActiveBookDirty()
             }
         }
     }
@@ -1299,12 +1518,14 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     fun saveAccount(account: Account) {
         viewModelScope.launch {
             repository.saveAccount(account)
+            markActiveBookDirty()
         }
     }
 
     fun deleteAccount(accountId: String) {
         viewModelScope.launch {
             repository.deleteAccount(accountId)
+            markActiveBookDirty()
         }
     }
 
@@ -1331,18 +1552,21 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 currencyCode = currencyCode,
                 transactionNumber = transactionNumber
             )
+            markActiveBookDirty()
         }
     }
 
     fun saveMultiSplitTransaction(txn: TransactionWithSplits) {
         viewModelScope.launch {
             repository.saveTransaction(txn)
+            markActiveBookDirty()
         }
     }
 
     fun deleteTransaction(transactionId: String) {
         viewModelScope.launch {
             repository.deleteTransaction(transactionId)
+            markActiveBookDirty()
         }
     }
 
@@ -1354,6 +1578,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 else -> "n"
             }
             repository.updateSplitReconciledState(split.id, nextState)
+            markActiveBookDirty()
         }
     }
 
@@ -1372,12 +1597,14 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     fun executeScheduledTransactionNow(id: String) {
         viewModelScope.launch {
             repository.executeScheduledTransaction(id)
+            markActiveBookDirty()
         }
     }
 
     fun resetToDefaultLedger() {
         viewModelScope.launch {
             repository.resetToDefaultData(_language.value)
+            unlinkDriveFile()
         }
     }
 

@@ -100,6 +100,7 @@ import kotlin.math.abs
  *   relative date-time, signed colored amount, and '⋮' menu
  * - Circular Orange (#FF9800) '+' FAB (adds sub-account on SUB-ACCOUNTS tab or new transaction on TRANSACTIONS tab)
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun AccountRegisterScreen(
     accountId: String,
@@ -358,33 +359,11 @@ fun AccountRegisterScreen(
                             containerColor = Color(0xFF333333)
                         ) {
                             DropdownMenuItem(
-                                text = { Text(if (isTr) "Akıllı Giriş" else "Smart Input", color = GnuCashOrange) },
-                                onClick = {
-                                    showHeaderOverflow = false
-                                    onOpenSmartInput()
-                                }
-                            )
-                            DropdownMenuItem(
                                 text = { Text(if (isTr) "Hesabı Düzenle" else "Edit Account", color = Color.White) },
                                 onClick = {
                                     showHeaderOverflow = false
                                     editingAccount = account
                                     showAccountDialog = true
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (isTr) "Alt Hesap Ekle" else "Add Sub-Account", color = Color.White) },
-                                onClick = {
-                                    showHeaderOverflow = false
-                                    editingAccount = null
-                                    showAccountDialog = true
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (isTr) "Menüyü Aç" else "Open Navigation Drawer", color = Color.White) },
-                                onClick = {
-                                    showHeaderOverflow = false
-                                    onOpenDrawer()
                                 }
                             )
                             DropdownMenuItem(
@@ -590,63 +569,85 @@ fun AccountRegisterScreen(
     }
 
     accountToDelete?.let { acc ->
-        AlertDialog(
+        com.example.ui.components.AlvetakBottomSheet(
             onDismissRequest = { accountToDelete = null },
-            containerColor = GnuCashDarkCard,
-            title = { Text(if (isTr) "Hesabı Sil" else "Delete Account", color = Color.White) },
-            text = {
-                Text(
-                    if (isTr) "\"${acc.name}\" hesabını silmek istediğinizden emin misiniz?"
-                    else "Are you sure you want to delete \"${acc.name}\"?",
-                    color = Color(0xFFBDBDBD)
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDeleteAccount(acc.id)
-                        accountToDelete = null
-                    }
+            title = if (isTr) "Hesabı Sil" else "Delete Account",
+            footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(if (isTr) "Sil" else "Delete", color = ExpenseRed, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { accountToDelete = null }) {
-                    Text(strings.cancel, color = Color(0xFF9E9E9E))
+                    TextButton(
+                        onClick = { accountToDelete = null },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.cancel, color = Color(0xFF9E9E9E))
+                    }
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            onDeleteAccount(acc.id)
+                            accountToDelete = null
+                        },
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = ExpenseRed,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (isTr) "Sil" else "Delete", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
-        )
+        ) {
+            Text(
+                text = if (isTr) "\"${acc.name}\" hesabını silmek istediğinizden emin misiniz?"
+                else "Are you sure you want to delete \"${acc.name}\"?",
+                color = Color(0xFFE0E0E0),
+                fontSize = 14.sp
+            )
+        }
     }
 
     txnToDelete?.let { txn ->
-        AlertDialog(
+        com.example.ui.components.AlvetakBottomSheet(
             onDismissRequest = { txnToDelete = null },
-            containerColor = GnuCashDarkCard,
-            title = { Text(if (isTr) "İşlemi Sil" else "Delete Transaction", color = Color.White) },
-            text = {
-                Text(
-                    if (isTr) "\"${txn.title}\" işlemini silmek istiyor musunuz?"
-                    else "Delete \"${txn.title}\"?",
-                    color = Color(0xFFBDBDBD)
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDeleteTransaction(txn.id)
-                        txnToDelete = null
-                    }
+            title = if (isTr) "İşlemi Sil" else "Delete Transaction",
+            footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(if (isTr) "Sil" else "Delete", color = ExpenseRed, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { txnToDelete = null }) {
-                    Text(strings.cancel, color = Color(0xFF9E9E9E))
+                    TextButton(
+                        onClick = { txnToDelete = null },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.cancel, color = Color(0xFF9E9E9E))
+                    }
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            onDeleteTransaction(txn.id)
+                            txnToDelete = null
+                        },
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = ExpenseRed,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (isTr) "Sil" else "Delete", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
-        )
+        ) {
+            Text(
+                text = if (isTr) "\"${txn.title}\" işlemini silmek istiyor musunuz?"
+                else "Delete \"${txn.title}\"?",
+                color = Color(0xFFE0E0E0),
+                fontSize = 14.sp
+            )
+        }
     }
 }
 

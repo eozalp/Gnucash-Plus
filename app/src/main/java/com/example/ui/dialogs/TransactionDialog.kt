@@ -21,8 +21,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Calculate
@@ -32,9 +34,11 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
@@ -51,13 +55,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -67,27 +75,38 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.model.Account
 import com.example.model.AccountType
 import com.example.model.Split
 import com.example.model.SplitType
 import com.example.model.SupportedCurrencies
 import com.example.model.TransactionWithSplits
+import com.example.ui.components.AlvetakBottomSheet
+import com.example.ui.components.AlvetakDialogSurface
+import com.example.ui.components.alvetakDatePickerColors
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.ForestGreenPrimary
+import com.example.ui.theme.GnuCashDarkCard
+import com.example.ui.theme.GnuCashDarkCardElevated
+import com.example.ui.theme.GnuCashDarkDivider
+import com.example.ui.theme.GnuCashGreen
+import com.example.ui.theme.GnuCashOrange
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.util.AccountSearchUtils
 import com.example.ui.util.CurrencyUtils
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -148,62 +167,104 @@ fun TransactionDialog(
 
     val dateFormat = remember(strings.language) { SimpleDateFormat("EEE, dd MMM yyyy", strings.language.locale) }
 
-    Dialog(
+    AlvetakBottomSheet(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .heightIn(max = 720.dp)
-                .clip(RoundedCornerShape(20.dp)),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp)
+        title = strings.newTransactionTitle,
+        titleIcon = Icons.Default.ReceiptLong,
+        titleIconTint = GnuCashOrange,
+        scrollable = false,
+        footer = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = strings.newTransactionTitle,
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = strings.close)
-                    }
+                TextButton(onClick = onDismiss) {
+                    Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                TabRow(
-                    selectedTabIndex = modeTabIndex,
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        if (modeTabIndex == 0) {
+                            val amountCents = ((amountInput.replace(',', '.').toDoubleOrNull() ?: 0.0) * 100.0).roundToLong()
+                            if (title.isNotBlank() && amountCents > 0 && fromAccountId.isNotBlank() && toAccountId.isNotBlank()) {
+                                onSaveSimple(title, selectedTimestamp, note, fromAccountId, toAccountId, amountCents, selectedCurrency, transactionNumber)
+                            }
+                        } else {
+                            if (title.isNotBlank() && isMultiSplitBalanced) {
+                                val txnId = UUID.randomUUID().toString()
+                                val finalSplits = customSplits.map {
+                                    it.copy(
+                                        id = UUID.randomUUID().toString(),
+                                        transactionId = txnId,
+                                        currencyCode = selectedCurrency
+                                    )
+                                }
+                                onSaveSplits(
+                                    TransactionWithSplits(
+                                        id = txnId,
+                                        title = title,
+                                        timestamp = selectedTimestamp,
+                                        note = note,
+                                        transactionNumber = transactionNumber,
+                                        currencyCode = selectedCurrency,
+                                        splits = finalSplits
+                                    )
+                                )
+                            }
+                        }
+                    },
+                    enabled = if (modeTabIndex == 0) {
+                        title.isNotBlank() && (amountInput.replace(',', '.').toDoubleOrNull() ?: 0.0) > 0 &&
+                            fromAccountId.isNotBlank() && toAccountId.isNotBlank() && fromAccountId != toAccountId
+                    } else {
+                        title.isNotBlank() && isMultiSplitBalanced
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GnuCashGreen,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("save_transaction_button")
                 ) {
-                    Tab(
-                        selected = modeTabIndex == 0,
-                        onClick = { modeTabIndex = 0 },
-                        text = { Text(strings.transferMode, fontWeight = FontWeight.SemiBold) }
-                    )
-                    Tab(
-                        selected = modeTabIndex == 1,
-                        onClick = { modeTabIndex = 1 },
-                        text = { Text(strings.multiSplitMode, fontWeight = FontWeight.SemiBold) }
+                    Text(strings.recordTransaction, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    ) {
+        TabRow(
+            selectedTabIndex = modeTabIndex,
+            containerColor = GnuCashDarkCard,
+            contentColor = Color.White,
+            indicator = { tabPositions ->
+                if (modeTabIndex < tabPositions.size) {
+                    TabRowDefaults.SecondaryIndicator(
+                        modifier = Modifier.tabIndicatorOffset(tabPositions[modeTabIndex]),
+                        color = GnuCashOrange
                     )
                 }
+            },
+            modifier = Modifier.clip(RoundedCornerShape(10.dp))
+        ) {
+            Tab(
+                selected = modeTabIndex == 0,
+                onClick = { modeTabIndex = 0 },
+                text = { Text(strings.transferMode, fontWeight = FontWeight.SemiBold, color = if (modeTabIndex == 0) GnuCashOrange else Color(0xFFBDBDBD)) }
+            )
+            Tab(
+                selected = modeTabIndex == 1,
+                onClick = { modeTabIndex = 1 },
+                text = { Text(strings.multiSplitMode, fontWeight = FontWeight.SemiBold, color = if (modeTabIndex == 1) GnuCashOrange else Color(0xFFBDBDBD)) }
+            )
+        }
 
-                Spacer(modifier = Modifier.height(14.dp))
-
-                LazyColumn(
-                    modifier = Modifier.weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 480.dp)
+                .weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
                     item {
                         OutlinedTextField(
                             value = title,
@@ -502,67 +563,13 @@ fun TransactionDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(strings.cancel)
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            if (modeTabIndex == 0) {
-                                val amountCents = ((amountInput.replace(',', '.').toDoubleOrNull() ?: 0.0) * 100.0).roundToLong()
-                                if (title.isNotBlank() && amountCents > 0 && fromAccountId.isNotBlank() && toAccountId.isNotBlank()) {
-                                    onSaveSimple(title, selectedTimestamp, note, fromAccountId, toAccountId, amountCents, selectedCurrency, transactionNumber)
-                                }
-                            } else {
-                                if (title.isNotBlank() && isMultiSplitBalanced) {
-                                    val txnId = UUID.randomUUID().toString()
-                                    val finalSplits = customSplits.map {
-                                        it.copy(
-                                            id = UUID.randomUUID().toString(),
-                                            transactionId = txnId,
-                                            currencyCode = selectedCurrency
-                                        )
-                                    }
-                                    onSaveSplits(
-                                        TransactionWithSplits(
-                                            id = txnId,
-                                            title = title,
-                                            timestamp = selectedTimestamp,
-                                            note = note,
-                                            transactionNumber = transactionNumber,
-                                            currencyCode = selectedCurrency,
-                                            splits = finalSplits
-                                        )
-                                    )
-                                }
-                            }
-                        },
-                        enabled = if (modeTabIndex == 0) {
-                            title.isNotBlank() && (amountInput.replace(',', '.').toDoubleOrNull() ?: 0.0) > 0 &&
-                                fromAccountId.isNotBlank() && toAccountId.isNotBlank() && fromAccountId != toAccountId
-                        } else {
-                            title.isNotBlank() && isMultiSplitBalanced
-                        },
-                        modifier = Modifier.testTag("save_transaction_button")
-                    ) {
-                        Text(strings.recordTransaction)
-                    }
-                }
-            }
-        }
     }
 
     if (showDatePicker) {
         val datePickerState = rememberDatePickerState(initialSelectedDateMillis = selectedTimestamp)
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
+            colors = alvetakDatePickerColors(),
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -570,14 +577,16 @@ fun TransactionDialog(
                         showDatePicker = false
                     }
                 ) {
-                    Text("OK")
+                    Text("OK", color = GnuCashOrange, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text(strings.cancel) }
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         ) {
-            DatePicker(state = datePickerState)
+            DatePicker(state = datePickerState, colors = alvetakDatePickerColors())
         }
     }
 }
@@ -625,9 +634,10 @@ fun AccountDropdownPicker(
 }
 
 /**
- * Reusable Turkish-diacritic-insensitive instant-search account picker dialog
- * with type filter chips, Clear button, parent breadcrumb, and live match count.
+ * Reusable Turkish-diacritic-insensitive instant-search account picker bottom sheet
+ * with automatic keyboard focus on open, type filter chips, parent breadcrumb, and live match count.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountSearchPickerDialog(
     title: String,
@@ -640,6 +650,8 @@ fun AccountSearchPickerDialog(
     onClearSelection: (() -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
     var searchQuery by remember { mutableStateOf("") }
     var selectedType by remember { mutableStateOf<AccountType?>(null) }
 
@@ -660,184 +672,207 @@ fun AccountSearchPickerDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    // Auto-focus search bar and open keyboard immediately when the sheet opens
+    LaunchedEffect(Unit) {
+        delay(120)
+        runCatching { searchFocusRequester.requestFocus() }
+        keyboardController?.show()
+    }
+
+    val chipColors = FilterChipDefaults.filterChipColors(
+        containerColor = GnuCashDarkCard,
+        labelColor = Color(0xFFE0E0E0),
+        selectedContainerColor = GnuCashGreen.copy(alpha = 0.3f),
+        selectedLabelColor = Color.White
+    )
+
+    AlvetakBottomSheet(
+        onDismissRequest = {
+            keyboardController?.hide()
+            onDismiss()
+        },
+        title = title,
+        titleIcon = Icons.Default.AccountBalance,
+        titleIconTint = GnuCashOrange,
+        scrollable = false,
+        headerAction = {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = GnuCashGreen.copy(alpha = 0.25f)
+            ) {
+                Text(
+                    text = "${filtered.size}/${accounts.size}",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFC8E6C9),
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                )
+            }
+        }
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .heightIn(max = 580.dp)
-                .clip(RoundedCornerShape(22.dp)),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                        ) {
-                            Text(
-                                text = "${filtered.size}/${accounts.size}",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = strings.close)
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = GnuCashOrange) },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(Icons.Default.Clear, contentDescription = strings.clearFiltersButton, tint = Color(0xFFBDBDBD))
                     }
                 }
+            },
+            placeholder = { Text(strings.searchAccountsPlaceholder, color = Color(0xFF9E9E9E)) },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = GnuCashDarkCardElevated,
+                unfocusedContainerColor = GnuCashDarkCard,
+                focusedBorderColor = GnuCashOrange,
+                unfocusedBorderColor = GnuCashDarkDivider,
+                cursorColor = GnuCashOrange,
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White
+            ),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(
+                onSearch = {
+                    if (searchQuery.isNotBlank() && filtered.size == 1) {
+                        keyboardController?.hide()
+                        onAccountSelected(filtered.first().id)
+                    } else {
+                        keyboardController?.hide()
+                    }
+                }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(searchFocusRequester)
+                .testTag("account_picker_search_input")
+        )
 
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Clear, contentDescription = strings.clearFiltersButton)
-                            }
-                        }
-                    },
-                    placeholder = { Text(strings.searchAccountsPlaceholder) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("account_picker_search_input")
-                )
+        if (availableTypes.size > 1) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                item {
+                    FilterChip(
+                        selected = selectedType == null,
+                        onClick = { selectedType = null },
+                        colors = chipColors,
+                        label = { Text(strings.filterAllTypes, fontSize = 11.sp) }
+                    )
+                }
+                items(availableTypes) { accType ->
+                    FilterChip(
+                        selected = selectedType == accType,
+                        onClick = { selectedType = if (selectedType == accType) null else accType },
+                        colors = chipColors,
+                        label = { Text(strings.accountTypeName(accType), fontSize = 11.sp) }
+                    )
+                }
+            }
+        }
 
-                if (availableTypes.size > 1) {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 200.dp, max = 420.dp)
+                .weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (allowClearSelection && onClearSelection != null) {
+                item(key = "__clear_selection__") {
+                    Surface(
+                        onClick = {
+                            keyboardController?.hide()
+                            onClearSelection()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selectedAccountId == null) GnuCashGreen.copy(alpha = 0.22f) else GnuCashDarkCard,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        item {
-                            FilterChip(
-                                selected = selectedType == null,
-                                onClick = { selectedType = null },
-                                label = { Text(strings.filterAllTypes, fontSize = 11.sp) }
-                            )
-                        }
-                        items(availableTypes) { accType ->
-                            FilterChip(
-                                selected = selectedType == accType,
-                                onClick = { selectedType = if (selectedType == accType) null else accType },
-                                label = { Text(strings.accountTypeName(accType), fontSize = 11.sp) }
-                            )
+                        Text(
+                            text = clearSelectionLabel.ifBlank { strings.filterAllTypes },
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selectedAccountId == null) GnuCashOrange else Color.White,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                        )
+                    }
+                }
+            }
+
+            if (filtered.isEmpty()) {
+                item(key = "__empty_accounts__") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = strings.noMatchingAccounts,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium
+                        )
+                        TextButton(
+                            onClick = {
+                                searchQuery = ""
+                                selectedType = null
+                            }
+                        ) {
+                            Text(strings.clearFiltersButton, color = GnuCashOrange)
                         }
                     }
                 }
-
-                LazyColumn(
-                    modifier = Modifier.weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (allowClearSelection && onClearSelection != null) {
-                        item(key = "__clear_selection__") {
-                            Surface(
-                                onClick = onClearSelection,
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (selectedAccountId == null) ForestGreenPrimary.copy(alpha = 0.14f) else Color.Transparent,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = clearSelectionLabel.ifBlank { strings.filterAllTypes },
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = ForestGreenPrimary,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    if (filtered.isEmpty()) {
-                        item(key = "__empty_accounts__") {
-                            Column(
+            } else {
+                items(filtered, key = { it.id }) { acc ->
+                    val isSelected = acc.id == selectedAccountId
+                    val parentName = parentNameMap[acc.id]
+                    Surface(
+                        onClick = {
+                            keyboardController?.hide()
+                            onAccountSelected(acc.id)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) GnuCashGreen.copy(alpha = 0.24f)
+                        else GnuCashDarkCard,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(CurrencyUtils.getAccountTypeColor(acc.type))
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = strings.noMatchingAccounts,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight = FontWeight.Medium
+                                    text = acc.name,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) GnuCashOrange else Color.White
                                 )
-                                TextButton(
-                                    onClick = {
-                                        searchQuery = ""
-                                        selectedType = null
-                                    }
-                                ) {
-                                    Text(strings.clearFiltersButton)
-                                }
-                            }
-                        }
-                    } else {
-                        items(filtered, key = { it.id }) { acc ->
-                            val isSelected = acc.id == selectedAccountId
-                            val parentName = parentNameMap[acc.id]
-                            Surface(
-                                onClick = { onAccountSelected(acc.id) },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isSelected) ForestGreenPrimary.copy(alpha = 0.14f)
-                                else Color.Transparent,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(CurrencyUtils.getAccountTypeColor(acc.type))
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = acc.name,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = buildString {
-                                                if (!parentName.isNullOrBlank()) {
-                                                    append(parentName)
-                                                    append(" › ")
-                                                }
-                                                append(acc.currency)
-                                                append(" · ")
-                                                append(strings.accountTypeName(acc.type))
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = buildString {
+                                        if (!parentName.isNullOrBlank()) {
+                                            append(parentName)
+                                            append(" › ")
+                                        }
+                                        append(acc.currency)
+                                        append(" · ")
+                                        append(strings.accountTypeName(acc.type))
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }

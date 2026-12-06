@@ -491,6 +491,7 @@ private fun CustomDateRangePickerDialog(
 
     DatePickerDialog(
         onDismissRequest = onDismiss,
+        colors = com.example.ui.components.alvetakDatePickerColors(),
         confirmButton = {
             Button(
                 onClick = {
@@ -502,9 +503,14 @@ private fun CustomDateRangePickerDialog(
                     }
                 },
                 enabled = canConfirm,
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = com.example.ui.theme.GnuCashGreen,
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.testTag("custom_range_confirm_button")
             ) {
-                Text(strings.customRangeApplyButton)
+                Text(strings.customRangeApplyButton, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -512,7 +518,7 @@ private fun CustomDateRangePickerDialog(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("custom_range_cancel_button")
             ) {
-                Text(strings.cancel)
+                Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     ) {
@@ -570,6 +576,7 @@ private fun CustomDateRangePickerDialog(
 
             DateRangePicker(
                 state = pickerState,
+                colors = com.example.ui.components.alvetakDatePickerColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
@@ -580,7 +587,7 @@ private fun CustomDateRangePickerDialog(
                         text = strings.customRangeDialogTitle,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = com.example.ui.theme.GnuCashOrange,
                         modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp)
                     )
                 },

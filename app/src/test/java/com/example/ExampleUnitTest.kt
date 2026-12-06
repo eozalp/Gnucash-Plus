@@ -1293,6 +1293,54 @@ class ExampleUnitTest {
             "@nakit 450 ^15.11",
             com.example.ui.components.SmartSyntaxEditor.setDateSigil("@nakit 450 ^", "^15.11")
         )
+
+        // 12. Moving cursor onto a text word while CALCULATOR is open hands off to TEXT,
+        //     and moving cursor onto a standalone number while TEXT is open hands off to CALCULATOR
+        val cursorOnWordFromCalc = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@nakit 850 Yemek",
+            newCursorPos = 13, // inside "Yemek"
+            currentMode = com.example.ai.SmartKeyboardMode.CALCULATOR,
+            trigger = com.example.ai.SmartInputTrigger.CURSOR_MOVED
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.TEXT, cursorOnWordFromCalc)
+
+        val cursorOnAmountFromText = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@nakit 850 Yemek",
+            newCursorPos = 9, // inside "850"
+            currentMode = com.example.ai.SmartKeyboardMode.TEXT,
+            trigger = com.example.ai.SmartInputTrigger.CURSOR_MOVED
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.CALCULATOR, cursorOnAmountFromText)
+
+        // 13. Tight inline addition (`450+`) and standalone currency prefix (`@nakit ₺`) open CALCULATOR
+        val tightInlinePlus = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@nakit 450+",
+            newCursorPos = 11,
+            currentMode = com.example.ai.SmartKeyboardMode.TEXT,
+            trigger = com.example.ai.SmartInputTrigger.TYPED_TEXT
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.CALCULATOR, tightInlinePlus)
+
+        val standaloneCurrency = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@nakit ₺",
+            newCursorPos = 8,
+            currentMode = com.example.ai.SmartKeyboardMode.TEXT,
+            trigger = com.example.ai.SmartInputTrigger.TYPED_TEXT
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.CALCULATOR, standaloneCurrency)
+
+        // 14. Picking a target chip directly from CALCULATOR when amount already exists hands off to TEXT
+        val pickTargetFromCalcAfterAmount = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@nakit 850 #Yemek ",
+            newCursorPos = 18,
+            currentMode = com.example.ai.SmartKeyboardMode.CALCULATOR,
+            trigger = com.example.ai.SmartInputTrigger.PICKED_SUGGESTION,
+            previousText = "@nakit 850 ",
+            previousCursorPos = 11,
+            suggestionKind = SuggestionKind.TARGET_ACCOUNT,
+            insertedText = "#Yemek "
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.TEXT, pickTargetFromCalcAfterAmount)
     }
 
     @Test
@@ -1603,6 +1651,189 @@ class ExampleUnitTest {
         // 3. Autocomplete automatically quotes account names containing digits or `#`
         val sug = SmartAutocompleteEngine.suggest("@121", 4, accounts, emptyList())
         assertTrue(sug.any { it.insertText == "@\"# 121 Nakit##\" " })
+    }
+
+    @Test
+    fun gnuCashGzipAndXml_roundTrip_preservesFavoritesEmptyDescriptionsPricesAndBalancedValues() {
+        val parentGuid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        val cashGuid = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        val foodGuid = "cccccccccccccccccccccccccccccccc"
+        val txnGuid = "dddddddddddddddddddddddddddddddd"
+        val s1Guid = "11111111111111111111111111111111"
+        val s2Guid = "22222222222222222222222222222222"
+
+        val parentAcc = com.example.data.local.AccountEntity(
+            id = parentGuid,
+            name = "Expenses",
+            type = AccountType.EXPENSE,
+            parentId = null,
+            currency = "TRY",
+            colorHex = null,
+            isPlaceholder = true,
+            gnuCashType = "EXPENSE",
+            commoditySpace = "ISO4217",
+            isFavorite = false
+        )
+        val cashAcc = com.example.data.local.AccountEntity(
+            id = cashGuid,
+            name = "Wallet",
+            type = AccountType.ASSET,
+            parentId = null,
+            currency = "TRY",
+            colorHex = "#2E7D32",
+            gnuCashType = "CASH",
+            commoditySpace = "CURRENCY",
+            isFavorite = true
+        )
+        val foodAcc = com.example.data.local.AccountEntity(
+            id = foodGuid,
+            name = "Food",
+            type = AccountType.EXPENSE,
+            parentId = parentGuid,
+            currency = "TRY",
+            colorHex = null,
+            gnuCashType = "EXPENSE",
+            isFavorite = false
+        )
+        val accounts = listOf(parentAcc, cashAcc, foodAcc)
+        val txn = com.example.data.local.TransactionEntity(
+            id = txnGuid,
+            title = "",
+            timestamp = 1765000000000L,
+            note = "Coffee run",
+            transactionNumber = "104",
+            currencyCode = "TRY",
+            dateEntered = 1765000000000L
+        )
+        val splits = listOf(
+            com.example.data.local.SplitEntity(
+                id = s1Guid,
+                transactionId = txnGuid,
+                accountId = foodGuid,
+                amountCents = 15_000L,
+                type = SplitType.DEBIT,
+                currencyCode = "TRY",
+                reconciledState = "y",
+                valueCents = 0L
+            ),
+            com.example.data.local.SplitEntity(
+                id = s2Guid,
+                transactionId = txnGuid,
+                accountId = cashGuid,
+                amountCents = 15_000L,
+                type = SplitType.CREDIT,
+                currencyCode = "TRY",
+                reconciledState = "n",
+                valueCents = 15_000L
+            )
+        )
+        val prices = listOf(
+            com.example.data.local.HistoricalRateEntity(
+                dateKey = "2026-12-06",
+                currencyCode = "USD",
+                rateToTry = 35.42
+            )
+        )
+
+        val xmlWriter = java.io.StringWriter()
+        com.example.data.repository.GnuCashRepository.writeExportToWriter(
+            format = com.example.data.repository.ExportFormat.GNUCASH_XML,
+            writer = xmlWriter,
+            accountsList = accounts,
+            accountsById = accounts.associateBy { it.id },
+            transactions = listOf(txn),
+            splitsByTxn = mapOf(txnGuid to splits),
+            historicalPrices = prices,
+            bookId = "test_drive_book"
+        )
+        val xml = xmlWriter.toString()
+
+        assertTrue(xml.contains("<gnc:count-data cd:type=\"price\">1</gnc:count-data>"))
+        assertTrue(xml.contains("<slot:key>favorite</slot:key>"))
+        assertTrue(xml.contains("<cmdty:space>CURRENCY</cmdty:space>"))
+        assertFalse(xml.contains("ISO4217"))
+        assertTrue(xml.contains("<split:value>15000/100</split:value>"))
+        assertTrue(xml.contains("<split:value>-15000/100</split:value>"))
+
+        val gzipOut = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(gzipOut).use { gz ->
+            gz.write(xml.toByteArray(Charsets.UTF_8))
+        }
+        val parsed = com.example.data.importexport.GnuCashImporter.parseStream(
+            inputStream = java.io.ByteArrayInputStream(gzipOut.toByteArray()),
+            fileName = "drive_ledger.gnucash",
+            defaultCurrency = "TRY"
+        )
+
+        assertTrue(parsed.wasGzip)
+        assertEquals("GnuCash XML", parsed.formatLabel)
+        assertEquals(3, parsed.accounts.size)
+        assertEquals(1, parsed.transactions.size)
+        assertEquals(2, parsed.splits.size)
+        assertEquals(1, parsed.historicalRates.size)
+
+        val reCash = parsed.accounts.first { it.id == cashGuid }
+        assertTrue(reCash.isFavorite)
+        assertEquals("#2E7D32", reCash.colorHex)
+        assertEquals("CASH", reCash.gnuCashType)
+
+        val reFood = parsed.accounts.first { it.id == foodGuid }
+        assertFalse(reFood.isFavorite)
+        assertEquals(null, reFood.colorHex)
+        assertEquals(parentGuid, reFood.parentId)
+
+        val reTxn = parsed.transactions.first()
+        assertEquals("", reTxn.title)
+        assertEquals("Coffee run", reTxn.note)
+        assertEquals("104", reTxn.transactionNumber)
+
+        val reDebit = parsed.splits.first { it.id == s1Guid }
+        assertEquals(15_000L, reDebit.valueCents)
+        assertEquals(15_000L, reDebit.amountCents)
+        assertEquals("y", reDebit.reconciledState)
+
+        assertEquals("USD", parsed.historicalRates.first().currencyCode)
+        assertEquals(35.42, parsed.historicalRates.first().rateToTry, 0.001)
+    }
+
+    @Test
+    fun gnuCashQifAndCsvExport_emitFullColonAccountPathsAndSignedAmounts() {
+        val expRoot = com.example.data.local.AccountEntity("a1", "Expenses", AccountType.EXPENSE, null, "TRY", isPlaceholder = true)
+        val food = com.example.data.local.AccountEntity("a2", "Food", AccountType.EXPENSE, "a1", "TRY")
+        val cash = com.example.data.local.AccountEntity("a3", "Cash", AccountType.ASSET, null, "TRY")
+        val accounts = listOf(expRoot, food, cash)
+        val txn = com.example.data.local.TransactionEntity("t1", "Lunch", 1765000000000L, currencyCode = "TRY")
+        val splits = listOf(
+            com.example.data.local.SplitEntity("s1", "t1", "a2", 5_000L, SplitType.DEBIT, "TRY", valueCents = 5_000L),
+            com.example.data.local.SplitEntity("s2", "t1", "a3", 5_000L, SplitType.CREDIT, "TRY", valueCents = 5_000L)
+        )
+
+        val qifWriter = java.io.StringWriter()
+        com.example.data.repository.GnuCashRepository.writeExportToWriter(
+            format = com.example.data.repository.ExportFormat.QIF,
+            writer = qifWriter,
+            accountsList = accounts,
+            accountsById = accounts.associateBy { it.id },
+            transactions = listOf(txn),
+            splitsByTxn = mapOf("t1" to splits)
+        )
+        val qif = qifWriter.toString()
+        assertTrue(qif.contains("SExpenses:Food\n"))
+        assertFalse(qif.contains("[TRY]"))
+
+        val csvWriter = java.io.StringWriter()
+        com.example.data.repository.GnuCashRepository.writeExportToWriter(
+            format = com.example.data.repository.ExportFormat.CSV,
+            writer = csvWriter,
+            accountsList = accounts,
+            accountsById = accounts.associateBy { it.id },
+            transactions = listOf(txn),
+            splitsByTxn = mapOf("t1" to splits)
+        )
+        val csv = csvWriter.toString()
+        assertTrue(csv.contains("\"Expenses:Food\""))
+        assertTrue(csv.contains("\"50.00\""))
+        assertTrue(csv.contains("\"-50.00\""))
     }
 }
 

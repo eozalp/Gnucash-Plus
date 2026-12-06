@@ -281,8 +281,9 @@ fun ScheduledScreen(
 
         FloatingActionButton(
             onClick = { showCreateDialog = true },
-            containerColor = ForestGreenPrimary,
+            containerColor = com.example.ui.theme.GnuCashOrange,
             contentColor = Color.White,
+            shape = androidx.compose.foundation.shape.CircleShape,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(20.dp)
@@ -324,140 +325,137 @@ fun CreateScheduleDialog(
     var fromAccountId by remember { mutableStateOf(usableAccounts.firstOrNull()?.id ?: "") }
     var toAccountId by remember { mutableStateOf(usableAccounts.drop(1).firstOrNull()?.id ?: "") }
 
-    Dialog(
+    val canSave = title.isNotBlank() && (amountInput.replace(',', '.').toDoubleOrNull() ?: 0.0) > 0 && fromAccountId != toAccountId
+
+    com.example.ui.components.AlvetakBottomSheet(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .clip(RoundedCornerShape(20.dp)),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+        title = strings.newScheduleTitle,
+        titleIcon = Icons.Default.Add,
+        titleIconTint = com.example.ui.theme.GnuCashOrange,
+        scrollable = true,
+        footer = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
             ) {
-                Text(
-                    text = strings.newScheduleTitle,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                )
-
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text(strings.scheduleTitleLabel) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-
-                OutlinedTextField(
-                    value = amountInput,
-                    onValueChange = { if (it.all { c -> c.isDigit() || c == '.' || c == ',' }) amountInput = it },
-                    label = { Text("${strings.amountLabel} (${SupportedCurrencies.symbolFor(currencyCode)}) *") },
-                    placeholder = { Text("0.00") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SupportedCurrencies.ALL.forEach { curr ->
-                        FilterChip(
-                            selected = currencyCode == curr.code,
-                            onClick = { currencyCode = curr.code },
-                            label = { Text(curr.code, fontSize = 11.sp) }
-                        )
-                    }
+                TextButton(onClick = onDismiss) {
+                    Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-
-                var freqDropdownExpanded by remember { mutableStateOf(false) }
-                ExposedDropdownMenuBox(
-                    expanded = freqDropdownExpanded,
-                    onExpandedChange = { freqDropdownExpanded = !freqDropdownExpanded },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedTextField(
-                        value = strings.frequencyName(frequency),
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text(strings.recurrenceFrequencyLabel) },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = freqDropdownExpanded) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(
-                        expanded = freqDropdownExpanded,
-                        onDismissRequest = { freqDropdownExpanded = false }
-                    ) {
-                        RecurrenceFrequency.entries.forEach { freq ->
-                            DropdownMenuItem(
-                                text = { Text(strings.frequencyName(freq)) },
-                                onClick = {
-                                    frequency = freq
-                                    freqDropdownExpanded = false
-                                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        val amt = ((amountInput.replace(',', '.').toDoubleOrNull() ?: 0.0) * 100.0).roundToLong()
+                        if (title.isNotBlank() && amt > 0 && fromAccountId.isNotBlank() && toAccountId.isNotBlank()) {
+                            val now = System.currentTimeMillis()
+                            onSave(
+                                ScheduledTransaction(
+                                    id = UUID.randomUUID().toString(),
+                                    templateTitle = title.trim(),
+                                    frequency = frequency,
+                                    startDate = now,
+                                    nextRunDate = now + (frequency.approxDays * 86400000L),
+                                    fromAccountId = fromAccountId,
+                                    toAccountId = toAccountId,
+                                    amountCents = amt,
+                                    currencyCode = currencyCode,
+                                    note = note.trim()
+                                )
                             )
                         }
-                    }
-                }
-
-                AccountDropdownPicker(
-                    label = strings.fromAccountLabel,
-                    selectedAccountId = fromAccountId,
-                    accounts = usableAccounts,
-                    onAccountSelected = { fromAccountId = it }
-                )
-
-                AccountDropdownPicker(
-                    label = strings.toAccountLabel,
-                    selectedAccountId = toAccountId,
-                    accounts = usableAccounts,
-                    onAccountSelected = { toAccountId = it }
-                )
-
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text(strings.memoNoteLabel) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    },
+                    enabled = canSave,
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = com.example.ui.theme.GnuCashGreen,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp)
                 ) {
-                    TextButton(onClick = onDismiss) { Text(strings.cancel) }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            val amt = ((amountInput.replace(',', '.').toDoubleOrNull() ?: 0.0) * 100.0).roundToLong()
-                            if (title.isNotBlank() && amt > 0 && fromAccountId.isNotBlank() && toAccountId.isNotBlank()) {
-                                val now = System.currentTimeMillis()
-                                onSave(
-                                    ScheduledTransaction(
-                                        id = UUID.randomUUID().toString(),
-                                        templateTitle = title.trim(),
-                                        frequency = frequency,
-                                        startDate = now,
-                                        nextRunDate = now + (frequency.approxDays * 86400000L),
-                                        fromAccountId = fromAccountId,
-                                        toAccountId = toAccountId,
-                                        amountCents = amt,
-                                        currencyCode = currencyCode,
-                                        note = note.trim()
-                                    )
-                                )
-                            }
-                        },
-                        enabled = title.isNotBlank() && (amountInput.replace(',', '.').toDoubleOrNull() ?: 0.0) > 0 && fromAccountId != toAccountId
-                    ) {
-                        Text(strings.createSchedule)
-                    }
+                    Text(strings.createSchedule, fontWeight = FontWeight.Bold)
                 }
             }
         }
+    ) {
+        OutlinedTextField(
+            value = title,
+            onValueChange = { title = it },
+            label = { Text(strings.scheduleTitleLabel) },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true
+        )
+
+        OutlinedTextField(
+            value = amountInput,
+            onValueChange = { if (it.all { c -> c.isDigit() || c == '.' || c == ',' }) amountInput = it },
+            label = { Text("${strings.amountLabel} (${SupportedCurrencies.symbolFor(currencyCode)}) *") },
+            placeholder = { Text("0.00") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true
+        )
+
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SupportedCurrencies.ALL.forEach { curr ->
+                FilterChip(
+                    selected = currencyCode == curr.code,
+                    onClick = { currencyCode = curr.code },
+                    label = { Text(curr.code, fontSize = 11.sp) }
+                )
+            }
+        }
+
+        var freqDropdownExpanded by remember { mutableStateOf(false) }
+        ExposedDropdownMenuBox(
+            expanded = freqDropdownExpanded,
+            onExpandedChange = { freqDropdownExpanded = !freqDropdownExpanded },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            OutlinedTextField(
+                value = strings.frequencyName(frequency),
+                onValueChange = {},
+                readOnly = true,
+                label = { Text(strings.recurrenceFrequencyLabel) },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = freqDropdownExpanded) },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.menuAnchor().fillMaxWidth()
+            )
+            ExposedDropdownMenu(
+                expanded = freqDropdownExpanded,
+                onDismissRequest = { freqDropdownExpanded = false }
+            ) {
+                RecurrenceFrequency.entries.forEach { freq ->
+                    DropdownMenuItem(
+                        text = { Text(strings.frequencyName(freq)) },
+                        onClick = {
+                            frequency = freq
+                            freqDropdownExpanded = false
+                        }
+                    )
+                }
+            }
+        }
+
+        AccountDropdownPicker(
+            label = strings.fromAccountLabel,
+            selectedAccountId = fromAccountId,
+            accounts = usableAccounts,
+            onAccountSelected = { fromAccountId = it }
+        )
+
+        AccountDropdownPicker(
+            label = strings.toAccountLabel,
+            selectedAccountId = toAccountId,
+            accounts = usableAccounts,
+            onAccountSelected = { toAccountId = it }
+        )
+
+        OutlinedTextField(
+            value = note,
+            onValueChange = { note = it },
+            label = { Text(strings.memoNoteLabel) },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

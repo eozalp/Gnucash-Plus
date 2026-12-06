@@ -1,5 +1,6 @@
 package com.example.data.importexport
 
+import android.database.sqlite.SQLiteDatabase
 import com.example.data.local.AccountEntity
 import com.example.data.local.HistoricalRateEntity
 import com.example.data.local.SplitEntity
@@ -11,6 +12,8 @@ import org.xml.sax.Attributes
 import org.xml.sax.helpers.DefaultHandler
 import java.io.BufferedInputStream
 import java.io.BufferedReader
+import java.io.File
+import java.io.FileOutputStream
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.io.InputStreamReader
@@ -50,7 +53,8 @@ data class ParsedGnuCashBook(
     val transactions: List<TransactionEntity>,
     val splits: List<SplitEntity>,
     val detectedCurrencies: Set<String>,
-    val historicalRates: List<HistoricalRateEntity> = emptyList()
+    val historicalRates: List<HistoricalRateEntity> = emptyList(),
+    val wasGzip: Boolean = false
 )
 
 data class GnuCashImportSummary(
@@ -80,6 +84,7 @@ object GnuCashImporter {
         fileName: String? = null,
         defaultCurrency: String = SupportedCurrencies.DEFAULT_CODE,
         totalBytesHint: Long = -1L,
+        cacheDir: File? = null,
         onProgress: ((ImportProgressUpdate) -> Unit)? = null
     ): ParsedGnuCashBook {
         onProgress?.invoke(ImportProgressUpdate(ImportPhase.READING, 0.02f))
@@ -108,6 +113,24 @@ object GnuCashImporter {
         }
         headerProbe.unread(previewBuf, 0, previewRead)
 
+        val rawAsciiHeader = String(previewBuf, 0, previewRead.coerceAtMost(32), Charsets.ISO_8859_1)
+        if (rawAsciiHeader.startsWith("SQLite format 3")) {
+            if (cacheDir == null) {
+                throw IllegalArgumentException(
+                    "GnuCash SQLite file detected. Save as XML in GnuCash Desktop (File -> Save As -> XML) or open on device."
+                )
+            }
+            val tmpFile = File.createTempFile("gnucash_import_", ".sqlite", cacheDir)
+            try {
+                FileOutputStream(tmpFile).use { out ->
+                    headerProbe.copyTo(out, bufferSize = 64 * 1024)
+                }
+                return parseGnuCashSqlite(tmpFile, defaultCurrency, onProgress).copy(wasGzip = false)
+            } finally {
+                runCatching { tmpFile.delete() }
+            }
+        }
+
         val preview = String(previewBuf, 0, previewRead, Charsets.UTF_8)
             .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
         val lowerName = (fileName ?: "").lowercase(Locale.US)
@@ -124,6 +147,7 @@ object GnuCashImporter {
             preview.startsWith("<?xml") || preview.contains("<gnc-v2") || preview.contains("<gnc:book") ||
                 lowerName.endsWith(".gnucash") || lowerName.endsWith(".gnca") || lowerName.endsWith(".xml") -> {
                 parseGnuCashXml(headerProbe, defaultCurrency, ::computeReadProgress, onProgress)
+                    .copy(wasGzip = isGzip)
             }
             preview.startsWith("!Type:") || preview.startsWith("!Account") || lowerName.endsWith(".qif") -> {
                 parseQifStream(headerProbe, defaultCurrency, ::computeReadProgress, onProgress)
@@ -208,7 +232,8 @@ object GnuCashImporter {
             private var accDesc = ""
             private var accPlaceholder = false
             private var accHidden = false
-            private var accColor = "#00897B"
+            private var accFavorite = false
+            private var accColor: String? = null
             private var inAccCommodity = false
 
             private var inTransaction = false
@@ -272,7 +297,8 @@ object GnuCashImporter {
                         accDesc = ""
                         accPlaceholder = false
                         accHidden = false
-                        accColor = "#00897B"
+                        accFavorite = false
+                        accColor = null
                         inAccCommodity = false
                         slotDepth = 0
                         slotKeyStack.clear()
@@ -368,7 +394,7 @@ object GnuCashImporter {
                         } else if (accName.isNotBlank() && !isTemplateCommodity) {
                             val mappedType = mapGnuCashAccountType(accRawType)
                             val isTrading = accRawType.equals("TRADING", ignoreCase = true)
-                            val resolvedColor = if (accColor == "#00897B") defaultColorForType(mappedType) else accColor
+                            val normalizedSpace = normalizeCommoditySpace(accCommoditySpace)
                             accounts.add(
                                 AccountEntity(
                                     id = finalId,
@@ -376,14 +402,15 @@ object GnuCashImporter {
                                     type = mappedType,
                                     parentId = accParentId,
                                     currency = accCurrency,
-                                    colorHex = resolvedColor,
+                                    colorHex = accColor,
                                     description = accDesc,
                                     isPlaceholder = accPlaceholder,
                                     isHidden = accHidden || isTrading,
                                     gnuCashType = accRawType,
                                     accountCode = accCode,
-                                    commoditySpace = accCommoditySpace,
-                                    commodityScu = accCommodityScu
+                                    commoditySpace = normalizedSpace,
+                                    commodityScu = accCommodityScu,
+                                    isFavorite = accFavorite
                                 )
                             )
                             if (accounts.size % 25 == 0) maybeEmitProgress()
@@ -399,7 +426,7 @@ object GnuCashImporter {
                             transactions.add(
                                 TransactionEntity(
                                     id = finalId,
-                                    title = txnTitle.ifBlank { "Imported Transaction" },
+                                    title = txnTitle,
                                     timestamp = txnTimestamp,
                                     note = txnNote,
                                     transactionNumber = txnNum,
@@ -439,7 +466,9 @@ object GnuCashImporter {
                                         inAccount && !inSplit -> when (activeKey) {
                                             "placeholder" -> accPlaceholder = text.equals("true", ignoreCase = true)
                                             "hidden" -> accHidden = text.equals("true", ignoreCase = true)
+                                            "favorite" -> accFavorite = text.equals("true", ignoreCase = true)
                                             "color" -> parseGnuCashColorHex(text)?.let { accColor = it }
+                                            "notes" -> if (accDesc.isBlank() && text.isNotBlank()) accDesc = text
                                         }
                                         inTransaction && !inSplit -> when (activeKey) {
                                             "notes" -> txnNote = text
@@ -454,7 +483,7 @@ object GnuCashImporter {
                             raw.equals("split:id", ignoreCase = true) || tag == "id" -> if (splitId.isBlank()) splitId = text
                             raw.equals("split:memo", ignoreCase = true) || tag == "memo" -> splitMemo = text
                             raw.equals("split:action", ignoreCase = true) || tag == "action" -> splitAction = text
-                            raw.equals("split:reconciled-state", ignoreCase = true) || tag == "reconciled-state" -> splitReconciled = text.ifBlank { "n" }
+                            raw.equals("split:reconciled-state", ignoreCase = true) || tag == "reconciled-state" -> splitReconciled = sanitizeReconciledState(text)
                             raw.equals("split:value", ignoreCase = true) || tag == "value" -> splitValueStr = text
                             raw.equals("split:quantity", ignoreCase = true) || tag == "quantity" -> splitQuantityStr = text
                             raw.equals("split:account", ignoreCase = true) || tag == "account" -> splitAccountId = text
@@ -623,6 +652,284 @@ object GnuCashImporter {
             detectedCurrencies = currencies,
             historicalRates = historicalRates
         )
+    }
+
+    /**
+     * Native GnuCash SQLite3 (.gnucash) importer using Android's built-in read-only SQLite engine.
+     * Supports standard GnuCash Desktop 2.6–5.x SQLite schemas (commodities, accounts, slots,
+     * transactions, splits, prices).
+     */
+    private fun parseGnuCashSqlite(
+        sqliteFile: File,
+        defaultCurrency: String,
+        onProgress: ((ImportProgressUpdate) -> Unit)? = null
+    ): ParsedGnuCashBook {
+        val db = SQLiteDatabase.openDatabase(
+            sqliteFile.absolutePath,
+            null,
+            SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+        )
+        val dateParser = FastDateParser()
+        try {
+            onProgress?.invoke(ImportProgressUpdate(ImportPhase.PARSING, 0.15f))
+
+            // 1. Commodities
+            val commodities = HashMap<String, Pair<String, String>>() // guid -> (space, mnemonic)
+            runCatching {
+                db.rawQuery("SELECT guid, namespace, mnemonic FROM commodities", null).use { c ->
+                    while (c.moveToNext()) {
+                        val guid = c.getString(0) ?: continue
+                        val space = normalizeCommoditySpace(c.getString(1) ?: "CURRENCY")
+                        val mnemonic = normalizeImportedCurrency(c.getString(2) ?: defaultCurrency, defaultCurrency)
+                        commodities[guid] = space to mnemonic
+                    }
+                }
+            }
+
+            // 2. Slots (color, favorite, notes, placeholder, hidden)
+            val colorSlots = HashMap<String, String>()
+            val favoriteGuids = HashSet<String>()
+            val placeholderGuids = HashSet<String>()
+            val hiddenGuids = HashSet<String>()
+            val notesSlots = HashMap<String, String>()
+            runCatching {
+                db.rawQuery("SELECT obj_guid, name, string_val FROM slots WHERE string_val IS NOT NULL", null).use { c ->
+                    while (c.moveToNext()) {
+                        val objGuid = c.getString(0) ?: continue
+                        val key = (c.getString(1) ?: "").lowercase(Locale.US)
+                        val strVal = (c.getString(2) ?: "").trim()
+                        when (key) {
+                            "color" -> parseGnuCashColorHex(strVal)?.let { colorSlots[objGuid] = it }
+                            "favorite" -> if (strVal.equals("true", ignoreCase = true)) favoriteGuids.add(objGuid)
+                            "placeholder" -> if (strVal.equals("true", ignoreCase = true)) placeholderGuids.add(objGuid)
+                            "hidden" -> if (strVal.equals("true", ignoreCase = true)) hiddenGuids.add(objGuid)
+                            "notes" -> if (strVal.isNotBlank()) notesSlots[objGuid] = strVal
+                        }
+                    }
+                }
+            }
+
+            // 3. Accounts
+            val accounts = ArrayList<AccountEntity>(128)
+            val rootAccountIds = HashSet<String>(8)
+            db.rawQuery(
+                "SELECT guid, name, account_type, commodity_guid, commodity_scu, parent_guid, code, description, hidden, placeholder FROM accounts",
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val guid = c.getString(0) ?: continue
+                    val name = (c.getString(1) ?: "").trim()
+                    val rawType = (c.getString(2) ?: "ASSET").uppercase(Locale.US)
+                    val cmdtyGuid = c.getString(3)
+                    val scu = if (!c.isNull(4)) c.getInt(4).coerceAtLeast(1) else 100
+                    val parentGuid = c.getString(5)?.takeIf { it.isNotBlank() }
+                    val code = c.getString(6) ?: ""
+                    val desc = (c.getString(7) ?: "").ifBlank { notesSlots[guid].orEmpty() }
+                    val isHidden = (!c.isNull(8) && c.getInt(8) != 0) || guid in hiddenGuids
+                    val isPlaceholder = (!c.isNull(9) && c.getInt(9) != 0) || guid in placeholderGuids
+
+                    val (space, currency) = commodities[cmdtyGuid] ?: ("CURRENCY" to defaultCurrency)
+                    val isTemplate = space.equals("template", ignoreCase = true)
+                    val isRoot = rawType == "ROOT" || name.equals("Root Account", ignoreCase = true)
+                    if (isRoot) {
+                        rootAccountIds.add(guid)
+                    } else if (name.isNotBlank() && !isTemplate) {
+                        val mappedType = mapGnuCashAccountType(rawType)
+                        val isTrading = rawType == "TRADING"
+                        accounts.add(
+                            AccountEntity(
+                                id = guid,
+                                name = name,
+                                type = mappedType,
+                                parentId = parentGuid,
+                                currency = currency,
+                                colorHex = colorSlots[guid],
+                                description = desc,
+                                isPlaceholder = isPlaceholder,
+                                isHidden = isHidden || isTrading,
+                                gnuCashType = rawType,
+                                accountCode = code,
+                                commoditySpace = space,
+                                commodityScu = scu,
+                                isFavorite = guid in favoriteGuids
+                            )
+                        )
+                    }
+                }
+            }
+
+            val normalizedAccounts = accounts.map { acc ->
+                if (acc.parentId in rootAccountIds) acc.copy(parentId = null) else acc
+            }
+            val accountMap = normalizedAccounts.associateBy { it.id }
+
+            onProgress?.invoke(ImportProgressUpdate(ImportPhase.PARSING, 0.40f, accountsCount = normalizedAccounts.size))
+
+            // 4. Transactions
+            val transactions = ArrayList<TransactionEntity>(512)
+            val txnCurrencies = HashMap<String, String>()
+            db.rawQuery(
+                "SELECT guid, currency_guid, num, post_date, enter_date, description FROM transactions",
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val guid = c.getString(0) ?: continue
+                    val currGuid = c.getString(1)
+                    val num = c.getString(2) ?: ""
+                    val postDateStr = c.getString(3) ?: ""
+                    val enterDateStr = c.getString(4) ?: ""
+                    val desc = c.getString(5) ?: ""
+                    val curr = commodities[currGuid]?.second ?: defaultCurrency
+                    val postedMs = parseSqliteGnuCashDate(postDateStr, dateParser)
+                    val enteredMs = parseSqliteGnuCashDate(enterDateStr, dateParser)
+                    txnCurrencies[guid] = curr
+                    transactions.add(
+                        TransactionEntity(
+                            id = guid,
+                            title = desc,
+                            timestamp = postedMs,
+                            note = notesSlots[guid].orEmpty(),
+                            transactionNumber = num,
+                            currencyCode = curr,
+                            dateEntered = if (enteredMs > 0L) enteredMs else postedMs
+                        )
+                    )
+                }
+            }
+
+            // 5. Splits
+            val validSplits = ArrayList<SplitEntity>(1024)
+            val validTxnIds = HashSet<String>(transactions.size)
+            db.rawQuery(
+                "SELECT guid, tx_guid, account_guid, memo, action, reconcile_state, value_num, value_denom, quantity_num, quantity_denom FROM splits",
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val guid = c.getString(0) ?: continue
+                    val txGuid = c.getString(1) ?: continue
+                    val accGuid = c.getString(2) ?: continue
+                    val acc = accountMap[accGuid] ?: continue
+                    val memo = c.getString(3) ?: ""
+                    val action = c.getString(4) ?: ""
+                    val rec = sanitizeReconciledState(c.getString(5) ?: "n")
+                    val valNum = c.getLong(6)
+                    val valDen = c.getLong(7).takeIf { it != 0L } ?: 100L
+                    val qtyNum = c.getLong(8)
+                    val qtyDen = c.getLong(9).takeIf { it != 0L } ?: 100L
+
+                    val signedValueCents = scaleFractionToCents(valNum, valDen)
+                    val signedQtyCents = scaleFractionToCents(qtyNum, qtyDen)
+                    val signRef = if (signedValueCents != 0L) signedValueCents else signedQtyCents
+                    validTxnIds.add(txGuid)
+                    validSplits.add(
+                        SplitEntity(
+                            id = guid,
+                            transactionId = txGuid,
+                            accountId = accGuid,
+                            amountCents = abs(signedQtyCents),
+                            type = if (signRef < 0L) SplitType.CREDIT else SplitType.DEBIT,
+                            currencyCode = acc.currency.ifBlank { txnCurrencies[txGuid] ?: defaultCurrency },
+                            memo = memo,
+                            reconciledState = rec,
+                            valueCents = abs(signedValueCents),
+                            action = action
+                        )
+                    )
+                }
+            }
+
+            // 6. Historical prices
+            val historicalRates = ArrayList<HistoricalRateEntity>(64)
+            runCatching {
+                db.rawQuery(
+                    "SELECT commodity_guid, currency_guid, date, value_num, value_denom FROM prices",
+                    null
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val cmdty = commodities[c.getString(0)]?.second ?: continue
+                        val curr = commodities[c.getString(1)]?.second ?: continue
+                        val rawDate = (c.getString(2) ?: "").trim()
+                        val dateKey = when {
+                            rawDate.length >= 10 && rawDate[4] == '-' && rawDate[7] == '-' -> rawDate.substring(0, 10)
+                            rawDate.length >= 8 && rawDate.substring(0, 8).all { it.isDigit() } ->
+                                "${rawDate.substring(0, 4)}-${rawDate.substring(4, 6)}-${rawDate.substring(6, 8)}"
+                            else -> continue
+                        }
+                        val num = c.getLong(3).toDouble()
+                        val den = c.getLong(4).toDouble()
+                        if (den == 0.0) continue
+                        val rate = abs(num / den)
+                        if (rate <= 0.0) continue
+                        when {
+                            curr == "TRY" && cmdty != "TRY" ->
+                                historicalRates.add(HistoricalRateEntity(dateKey, cmdty, rate))
+                            cmdty == "TRY" && curr != "TRY" ->
+                                historicalRates.add(HistoricalRateEntity(dateKey, curr, 1.0 / rate))
+                        }
+                    }
+                }
+            }
+
+            val validTransactions = transactions.filter { it.id in validTxnIds }
+            val currencies = HashSet<String>()
+            normalizedAccounts.forEach { currencies.add(it.currency) }
+            validTransactions.forEach { currencies.add(it.currencyCode) }
+            historicalRates.forEach { currencies.add(it.currencyCode) }
+
+            onProgress?.invoke(
+                ImportProgressUpdate(
+                    phase = ImportPhase.PARSING,
+                    progress = 0.70f,
+                    accountsCount = normalizedAccounts.size,
+                    transactionsCount = validTransactions.size,
+                    splitsCount = validSplits.size
+                )
+            )
+
+            return ParsedGnuCashBook(
+                formatLabel = "GnuCash SQLite",
+                accounts = normalizedAccounts,
+                transactions = validTransactions,
+                splits = validSplits,
+                detectedCurrencies = currencies,
+                historicalRates = historicalRates,
+                wasGzip = false
+            )
+        } finally {
+            db.close()
+        }
+    }
+
+    private fun parseSqliteGnuCashDate(raw: String, dateParser: FastDateParser): Long {
+        val s = raw.trim()
+        if (s.isEmpty()) return System.currentTimeMillis()
+        // GnuCash SQLite stores dates as "YYYYMMDDHHMMSS" or "YYYY-MM-DD HH:MM:SS"
+        if (s.length >= 14 && s.substring(0, 14).all { it.isDigit() }) {
+            val formatted = "${s.substring(0, 4)}-${s.substring(4, 6)}-${s.substring(6, 8)} " +
+                "${s.substring(8, 10)}:${s.substring(10, 12)}:${s.substring(12, 14)} +0000"
+            return dateParser.parse(formatted)
+        }
+        return dateParser.parse(s)
+    }
+
+    private fun scaleFractionToCents(num: Long, den: Long): Long {
+        if (den == 0L) return 0L
+        if (den == 100L) return num
+        if (den == 1L) return num * 100L
+        return ((num.toDouble() / den.toDouble()) * 100.0).roundToLong()
+    }
+
+    private fun normalizeCommoditySpace(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.equals("ISO4217", ignoreCase = true) || trimmed.equals("CURRENCY", ignoreCase = true)) {
+            return "CURRENCY"
+        }
+        return trimmed
+    }
+
+    private fun sanitizeReconciledState(raw: String): String {
+        val code = raw.trim().lowercase(Locale.US)
+        return if (code in setOf("n", "c", "y", "f", "v")) code else "n"
     }
 
     private fun parseGnuCashFractionToDouble(raw: String): Double {

@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -503,87 +504,70 @@ fun AiAndDiagnosticsScreen(
     }
 
     if (showDebugLogDialog) {
-        Dialog(
+        com.example.ui.components.AlvetakBottomSheet(
             onDismissRequest = { showDebugLogDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth(0.95f)
-                    .clip(RoundedCornerShape(22.dp)),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.BugReport, contentDescription = null, tint = ForestGreenPrimary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = strings.debugLogTitle,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-                        TextButton(
-                            onClick = {
-                                onClearDebugLog()
-                                debugLogSnapshot = onBuildDebugLog()
-                                Toast.makeText(context, strings.debugLogClearedToast, Toast.LENGTH_SHORT).show()
-                            }
-                        ) {
-                            Text(strings.debugLogClearButton, color = ExpenseRed)
-                        }
+            title = strings.debugLogTitle,
+            titleIcon = Icons.Default.BugReport,
+            titleIconTint = com.example.ui.theme.GnuCashOrange,
+            scrollable = false,
+            headerAction = {
+                TextButton(
+                    onClick = {
+                        onClearDebugLog()
+                        debugLogSnapshot = onBuildDebugLog()
+                        Toast.makeText(context, strings.debugLogClearedToast, Toast.LENGTH_SHORT).show()
                     }
-
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(360.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                ) {
+                    Text(strings.debugLogClearButton, color = ExpenseRed, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { showDebugLogDialog = false }) {
+                        Text(strings.close, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Button(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("GnuCash Debug Log", debugLogSnapshot))
+                            Toast.makeText(context, strings.debugLogCopiedToast, Toast.LENGTH_SHORT).show()
+                        },
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = com.example.ui.theme.GnuCashGreen,
+                            contentColor = Color.White
                         ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("dialog_copy_debug_log_button")
                     ) {
-                        SelectionContainer {
-                            LazyColumn(modifier = Modifier.padding(12.dp)) {
-                                item {
-                                    Text(
-                                        text = debugLogSnapshot,
-                                        fontSize = 11.sp,
-                                        lineHeight = 15.sp,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(strings.debugLogCopyButton, fontWeight = FontWeight.Bold)
                     }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextButton(onClick = { showDebugLogDialog = false }) {
-                            Text(strings.close)
-                        }
-                        Button(
-                            onClick = {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText("GnuCash Debug Log", debugLogSnapshot))
-                                Toast.makeText(context, strings.debugLogCopiedToast, Toast.LENGTH_SHORT).show()
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.testTag("dialog_copy_debug_log_button")
-                        ) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(strings.debugLogCopyButton)
+                }
+            }
+        ) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(360.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.GnuCashDarkBg),
+                border = BorderStroke(1.dp, com.example.ui.theme.GnuCashDarkDivider)
+            ) {
+                SelectionContainer {
+                    LazyColumn(modifier = Modifier.padding(12.dp)) {
+                        item {
+                            Text(
+                                text = debugLogSnapshot,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                color = Color(0xFFE0E0E0)
+                            )
                         }
                     }
                 }

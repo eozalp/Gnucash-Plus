@@ -1,0 +1,580 @@
+package com.example.ui.dialogs
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.importexport.ImportPhase
+import com.example.data.local.LedgerBook
+import com.example.data.repository.ExportFormat
+import com.example.data.repository.ExportPhase
+import com.example.ui.components.AlvetakBottomSheet
+import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.ExpenseRed
+import com.example.ui.theme.GnuCashDarkBg
+import com.example.ui.theme.GnuCashDarkCard
+import com.example.ui.theme.GnuCashDarkDivider
+import com.example.ui.theme.GnuCashGreen
+import com.example.ui.theme.GnuCashOrange
+import com.example.ui.theme.IncomeGreen
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.viewmodel.LedgerExportState
+import com.example.ui.viewmodel.LedgerImportState
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OpenGnuCashFileDialog(
+    fileName: String,
+    activeBookName: String,
+    onOpenAsLinkedBook: () -> Unit,
+    onReplaceCurrentBook: () -> Unit,
+    onMergeIntoCurrentBook: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val isTr = strings.language == AppLanguage.TURKISH
+
+    AlvetakBottomSheet(
+        onDismissRequest = onDismiss,
+        title = if (isTr) "GnuCash Dosyasını Aç" else "Open GnuCash File",
+        titleIcon = Icons.Default.FolderOpen,
+        titleIconTint = GnuCashOrange,
+        scrollable = true
+    ) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = GnuCashDarkBg,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = fileName,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 12.sp,
+                color = GnuCashOrange,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+            )
+        }
+
+        Card(
+            onClick = onOpenAsLinkedBook,
+            colors = CardDefaults.cardColors(containerColor = GnuCashGreen.copy(alpha = 0.22f)),
+            border = BorderStroke(1.dp, GnuCashGreen),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("open_file_as_linked_book")
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text(
+                    text = if (isTr) "Bağlı Defter Olarak Aç (Önerilen)" else "Open as Linked Book (Recommended)",
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    fontSize = 14.sp
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = if (isTr) {
+                        "Ayrı bir defter olarak açar ve Google Drive dosyasına bağlı kalır. Değişiklikleri tek dokunuşla geri kaydedebilirsiniz."
+                    } else {
+                        "Opens as its own book linked to this Drive/device file so you can save changes directly back."
+                    },
+                    fontSize = 12.sp,
+                    color = Color(0xFFC8E6C9)
+                )
+            }
+        }
+
+        Card(
+            onClick = onReplaceCurrentBook,
+            colors = CardDefaults.cardColors(containerColor = GnuCashDarkCard),
+            border = BorderStroke(1.dp, GnuCashDarkDivider),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("open_file_replace_book")
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text(
+                    text = if (isTr) "Mevcut Defterin Üzerine Yaz ($activeBookName)" else "Replace \"$activeBookName\" & Link",
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    fontSize = 13.sp
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = if (isTr) "Aktif defteri temizler, bu dosyayı yükler ve bağlar." else "Replaces active book contents and links to this file.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Card(
+            onClick = onMergeIntoCurrentBook,
+            colors = CardDefaults.cardColors(containerColor = GnuCashDarkCard),
+            border = BorderStroke(1.dp, GnuCashDarkDivider),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("open_file_merge_book")
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text(
+                    text = if (isTr) "Mevcut Defterle Birleştir" else "Merge into Current Book",
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    fontSize = 13.sp
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = if (isTr) "Mevcut kayıtları silmeden hesap ve işlemleri ekler." else "Appends accounts and transactions without erasing current data.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun ExportGnuCashDialog(
+    activeBook: LedgerBook,
+    lastExportTimestampMs: Long,
+    newTransactionsSinceLastExport: Int,
+    onSaveToLinkedDrive: () -> Unit,
+    onLaunchSaveAs: (format: ExportFormat, incrementalOnly: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val isTr = strings.language == AppLanguage.TURKISH
+    var selectedFormat by remember { mutableStateOf(ExportFormat.GNUCASH_GZIP) }
+    var incrementalOnly by remember { mutableStateOf(false) }
+
+    val chipColors = FilterChipDefaults.filterChipColors(
+        containerColor = GnuCashDarkCard,
+        labelColor = Color(0xFFE0E0E0),
+        selectedContainerColor = GnuCashGreen.copy(alpha = 0.28f),
+        selectedLabelColor = Color.White
+    )
+
+    AlvetakBottomSheet(
+        onDismissRequest = onDismiss,
+        title = if (isTr) "Kaydet / Dışa Aktar" else "Save / Export Ledger",
+        titleIcon = Icons.Default.CloudUpload,
+        titleIconTint = GnuCashOrange,
+        scrollable = true
+    ) {
+        if (activeBook.isLinkedToFile) {
+            Button(
+                onClick = {
+                    onDismiss()
+                    onSaveToLinkedDrive()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = GnuCashGreen, contentColor = Color.White),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("export_save_to_linked_drive")
+            ) {
+                Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (isTr) {
+                        "Bağlı Dosyaya Kaydet (${activeBook.linkedFileName ?: "Drive"})"
+                    } else {
+                        "Save to ${activeBook.linkedFileName ?: "Linked File"}"
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Text(
+            text = if (isTr) "Format (GnuCash Masaüstü & Android uyumlu)" else "Format (100% GnuCash Desktop & Android compatible)",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ExportFormat.entries.forEach { fmt ->
+                FilterChip(
+                    selected = selectedFormat == fmt,
+                    onClick = { selectedFormat = fmt },
+                    colors = chipColors,
+                    label = { Text(fmt.shortLabel, fontSize = 12.sp) },
+                    modifier = Modifier.testTag("export_format_${fmt.name.lowercase()}")
+                )
+            }
+        }
+
+        if (lastExportTimestampMs > 0L) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = !incrementalOnly,
+                    onClick = { incrementalOnly = false },
+                    colors = chipColors,
+                    label = { Text(strings.exportScopeFull, fontSize = 12.sp) },
+                    modifier = Modifier.testTag("export_scope_full")
+                )
+                FilterChip(
+                    selected = incrementalOnly,
+                    onClick = { incrementalOnly = true },
+                    colors = chipColors,
+                    label = { Text("${strings.exportScopeIncremental} ($newTransactionsSinceLastExport)", fontSize = 12.sp) },
+                    modifier = Modifier.testTag("export_scope_incremental")
+                )
+            }
+        }
+
+        OutlinedButton(
+            onClick = {
+                onDismiss()
+                onLaunchSaveAs(selectedFormat, incrementalOnly)
+            },
+            border = BorderStroke(1.dp, GnuCashOrange.copy(alpha = 0.7f)),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .testTag("export_save_to_file_button")
+        ) {
+            Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp), tint = GnuCashOrange)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (isTr) "Google Drive / Cihaza Kaydet..." else "Save to Google Drive / Device...",
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LedgerTransferProgressDialogs(
+    ledgerImportState: LedgerImportState,
+    ledgerExportState: LedgerExportState,
+    onClearImportState: () -> Unit,
+    onClearExportState: () -> Unit,
+    onSaveCopyToDrive: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val isTr = strings.language == AppLanguage.TURKISH
+
+    when (val state = ledgerImportState) {
+        is LedgerImportState.Idle -> Unit
+        is LedgerImportState.Importing -> {
+            val pct = (state.progress * 100f).toInt().coerceIn(0, 100)
+            val phaseLabel = when (state.phase) {
+                ImportPhase.READING -> strings.importPhaseReading
+                ImportPhase.PARSING -> strings.importPhaseParsing
+                ImportPhase.SAVING -> strings.importPhaseSaving
+            }
+            val elapsedSec = String.format(Locale.US, "%.1f", state.elapsedMs / 1000.0)
+            AlertDialog(
+                onDismissRequest = {},
+                containerColor = GnuCashDarkCard,
+                title = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(strings.importLedgerTitle, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(
+                            text = "$pct%",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = GnuCashOrange
+                        )
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(phaseLabel, color = Color(0xFFE0E0E0), fontSize = 13.sp)
+                        LinearProgressIndicator(
+                            progress = { state.progress.coerceIn(0.02f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            color = GnuCashOrange,
+                            trackColor = GnuCashDarkDivider
+                        )
+                        val countsLine = if (isTr) {
+                            "${state.accountsCount} hesap · ${state.transactionsCount} işlem · ${state.splitsCount} kayıt"
+                        } else {
+                            "${state.accountsCount} accounts · ${state.transactionsCount} txns · ${state.splitsCount} splits"
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(countsLine, fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${elapsedSec}s", fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                },
+                confirmButton = {}
+            )
+        }
+        is LedgerImportState.Success -> {
+            val s = state.summary
+            val durStr = formatDuration(s.durationMs, strings.language)
+            val summaryText = if (isTr) {
+                "Format: ${s.formatLabel}\n• Hesaplar: ${s.accountsImported}\n• İşlemler: ${s.transactionsImported}\n• Kayıtlar: ${s.splitsImported}\n• Süre: $durStr"
+            } else {
+                "Format: ${s.formatLabel}\n• Accounts: ${s.accountsImported}\n• Transactions: ${s.transactionsImported}\n• Splits: ${s.splitsImported}\n• Duration: $durStr"
+            }
+            AlvetakBottomSheet(
+                onDismissRequest = onClearImportState,
+                title = strings.importSuccessTitle,
+                titleIcon = Icons.Default.CheckCircle,
+                titleIconTint = IncomeGreen,
+                footer = {
+                    Button(
+                        onClick = onClearImportState,
+                        colors = ButtonDefaults.buttonColors(containerColor = GnuCashGreen, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Text(strings.close, fontWeight = FontWeight.Bold)
+                    }
+                }
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = GnuCashDarkCard,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = summaryText,
+                        color = Color(0xFFE0E0E0),
+                        fontSize = 13.sp,
+                        lineHeight = 20.sp,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+        }
+        is LedgerImportState.Error -> {
+            AlvetakBottomSheet(
+                onDismissRequest = onClearImportState,
+                title = strings.importFailedTitle,
+                titleIcon = Icons.Default.FolderOpen,
+                titleIconTint = ExpenseRed,
+                footer = {
+                    Button(
+                        onClick = onClearImportState,
+                        colors = ButtonDefaults.buttonColors(containerColor = GnuCashDarkCard, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Text(strings.close, fontWeight = FontWeight.Bold)
+                    }
+                }
+            ) {
+                Text(state.message, color = Color(0xFFE0E0E0), fontSize = 13.sp)
+            }
+        }
+    }
+
+    when (val exp = ledgerExportState) {
+        is LedgerExportState.Idle -> Unit
+        is LedgerExportState.Exporting -> {
+            val pct = (exp.progress * 100f).toInt().coerceIn(0, 100)
+            val phaseLabel = when (exp.phase) {
+                ExportPhase.LOADING -> strings.exportPhaseLoading
+                ExportPhase.WRITING -> strings.exportPhaseWriting
+                ExportPhase.FINALIZING -> strings.exportPhaseFinalizing
+            }
+            val elapsedSec = String.format(Locale.US, "%.1f", exp.elapsedMs / 1000.0)
+            AlertDialog(
+                onDismissRequest = {},
+                containerColor = GnuCashDarkCard,
+                title = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(exp.format.shortLabel, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("$pct%", fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = GnuCashOrange)
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(phaseLabel, color = Color(0xFFE0E0E0), fontSize = 13.sp)
+                        LinearProgressIndicator(
+                            progress = { exp.progress.coerceIn(0.02f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            color = GnuCashOrange,
+                            trackColor = GnuCashDarkDivider
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(
+                                text = if (exp.totalItems > 0) "${exp.itemsWritten} / ${exp.totalItems}" else "...",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text("${elapsedSec}s", fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                },
+                confirmButton = {}
+            )
+        }
+        is LedgerExportState.Success -> {
+            val s = exp.summary
+            val sizeStr = formatByteSize(s.bytesWritten)
+            val durStr = formatDuration(s.durationMs, strings.language)
+            val summaryText = if (isTr) {
+                "Format: ${s.format.shortLabel}\n• Hesaplar: ${s.accountsExported}\n• İşlemler: ${s.transactionsExported}\n• Boyut: $sizeStr · $durStr"
+            } else {
+                "Format: ${s.format.shortLabel}\n• Accounts: ${s.accountsExported}\n• Transactions: ${s.transactionsExported}\n• Size: $sizeStr · $durStr"
+            }
+            AlvetakBottomSheet(
+                onDismissRequest = onClearExportState,
+                title = strings.exportSuccessTitle,
+                titleIcon = Icons.Default.CheckCircle,
+                titleIconTint = IncomeGreen,
+                footer = {
+                    Button(
+                        onClick = onClearExportState,
+                        colors = ButtonDefaults.buttonColors(containerColor = GnuCashGreen, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Text(strings.close, fontWeight = FontWeight.Bold)
+                    }
+                }
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = GnuCashDarkCard,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = summaryText,
+                        color = Color(0xFFE0E0E0),
+                        fontSize = 13.sp,
+                        lineHeight = 20.sp,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+        }
+        is LedgerExportState.Error -> {
+            AlvetakBottomSheet(
+                onDismissRequest = onClearExportState,
+                title = strings.exportFailedTitle,
+                titleIcon = Icons.Default.CloudUpload,
+                titleIconTint = ExpenseRed,
+                footer = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TextButton(
+                            onClick = onClearExportState,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(strings.close, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (exp.needsSaveAs) {
+                            Button(
+                                onClick = {
+                                    onClearExportState()
+                                    onSaveCopyToDrive()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = GnuCashGreen, contentColor = Color.White),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1.4f)
+                            ) {
+                                Text(
+                                    text = if (isTr) "Drive'a Kopya Kaydet" else "Save Copy to Drive",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            ) {
+                Text(exp.message, color = Color(0xFFE0E0E0), fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+private fun formatDuration(durationMs: Long, language: AppLanguage): String {
+    return if (durationMs < 1000L) {
+        "${durationMs} ms"
+    } else {
+        val sec = String.format(Locale.US, "%.2f", durationMs / 1000.0)
+        if (language == AppLanguage.TURKISH) "$sec sn" else "${sec}s"
+    }
+}
+
+private fun formatByteSize(bytes: Long): String {
+    return when {
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+        else -> String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
+    }
+}

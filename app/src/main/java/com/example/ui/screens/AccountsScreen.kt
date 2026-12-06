@@ -81,6 +81,15 @@ import com.example.model.AccountType
 import com.example.ui.dialogs.AccountDialog
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import com.example.ui.components.AlvetakBottomSheet
 import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.GnuCashDarkBg
 import com.example.ui.theme.GnuCashDarkCard
@@ -90,6 +99,7 @@ import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.resolveAccountAccentColor
 import com.example.ui.util.AccountSearchUtils
 import com.example.ui.util.CurrencyUtils
+import kotlinx.coroutines.delay
 
 /**
  * Exact GnuCash Android Accounts screen:
@@ -98,6 +108,7 @@ import com.example.ui.util.CurrencyUtils
  * - Dark Charcoal (#1C1C1C) canvas with flat #2E2E2E Account Cards + 5dp left accent strip
  * - Classic Orange (#FF9800) circular '+' FAB
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountsScreen(
     accountsTree: List<Account>,
@@ -120,12 +131,30 @@ fun AccountsScreen(
 ) {
     val strings = LocalAppStrings.current
     val isTr = strings.language == AppLanguage.TURKISH
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     var isSearchActive by remember { mutableStateOf(searchQuery.isNotBlank()) }
     var hideZeroOrHidden by remember { mutableStateOf(false) }
     var showNewAccountDialog by remember { mutableStateOf(false) }
     var accountToEdit by remember { mutableStateOf<Account?>(null) }
     var accountToDelete by remember { mutableStateOf<Account?>(null) }
+
+    LaunchedEffect(isSearchActive) {
+        if (isSearchActive) {
+            delay(80)
+            runCatching { searchFocusRequester.requestFocus() }
+            keyboardController?.show()
+        } else {
+            keyboardController?.hide()
+        }
+    }
+
+    BackHandler(enabled = isSearchActive) {
+        isSearchActive = false
+        onSearchQueryChange("")
+        keyboardController?.hide()
+    }
 
     val fullPathMap = remember(flatAccounts) { AccountSearchUtils.buildFullPathMap(flatAccounts) }
     val parentNameMap = remember(flatAccounts) { AccountSearchUtils.buildParentNameMap(flatAccounts) }
@@ -241,6 +270,7 @@ fun AccountsScreen(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .focusRequester(searchFocusRequester)
                                     .testTag("accounts_search_field")
                             )
                         }
@@ -486,31 +516,41 @@ fun AccountsScreen(
     }
 
     accountToDelete?.let { acc ->
-        AlertDialog(
+        AlvetakBottomSheet(
             onDismissRequest = { accountToDelete = null },
-            title = { Text(if (isTr) "Hesabı Sil" else "Delete Account") },
-            text = {
-                Text(
-                    if (isTr) "\"${acc.name}\" hesabını silmek istediğinizden emin misiniz?"
-                    else "Are you sure you want to delete \"${acc.name}\"?"
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDeleteAccount(acc.id)
-                        accountToDelete = null
-                    }
+            title = if (isTr) "Hesabı Sil" else "Delete Account",
+            footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(if (isTr) "Sil" else "Delete", color = ExpenseRed, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { accountToDelete = null }) {
-                    Text(strings.cancel)
+                    TextButton(
+                        onClick = { accountToDelete = null },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Button(
+                        onClick = {
+                            onDeleteAccount(acc.id)
+                            accountToDelete = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (isTr) "Sil" else "Delete", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
-        )
+        ) {
+            Text(
+                text = if (isTr) "\"${acc.name}\" hesabını silmek istediğinizden emin misiniz?"
+                else "Are you sure you want to delete \"${acc.name}\"?",
+                color = Color(0xFFE0E0E0),
+                fontSize = 14.sp
+            )
+        }
     }
 }
 
@@ -702,22 +742,6 @@ fun GnuCashAccountCard(
                                 onClick = {
                                     menuExpanded = false
                                     onEdit()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (account.isFavorite) {
-                                            if (isTr) "Favorilerden Çıkar" else "Remove from Favorites"
-                                        } else {
-                                            if (isTr) "Favorilere Ekle" else "Add to Favorites"
-                                        },
-                                        color = Color.White
-                                    )
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onToggleFavorite()
                                 }
                             )
                             DropdownMenuItem(

@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,15 +47,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
 import com.example.ai.SmartAutocompleteResult
 import com.example.ai.SmartLedgerParser
 import com.example.ai.SmartParseResult
@@ -69,7 +66,8 @@ import com.example.ui.components.SmartEntryDock
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ExpenseRed
-import com.example.ui.theme.GoldenCoin
+import com.example.ui.theme.GnuCashGreen
+import com.example.ui.theme.GnuCashOrange
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
@@ -147,8 +145,8 @@ fun VoiceAiScreen(
             if (lastAutoRecordedBanner != null) {
                 item(key = "auto_recorded_undo_banner") {
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.13f),
+                        shape = RoundedCornerShape(14.dp),
+                        color = GnuCashGreen.copy(alpha = 0.18f),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("auto_recorded_undo_banner")
@@ -164,7 +162,7 @@ fun VoiceAiScreen(
                                 Text(
                                     text = "⚡ ${strings.autoRecordedBannerPrefix} (${(lastAutoRecordedBanner.confidence * 100).toInt()}%)",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = IncomeGreen
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
@@ -226,7 +224,7 @@ fun VoiceAiScreen(
                 item {
                     SectionLabelRow(
                         title = "${strings.confirmWidgetsHeader} (${pendingProposals.size})",
-                        accentColor = MaterialTheme.colorScheme.primary
+                        accentColor = GnuCashOrange
                     )
                 }
 
@@ -307,7 +305,7 @@ fun VoiceAiScreen(
                                     fontFamily = SpaceGroteskFontFamily,
                                     fontSize = 22.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = IncomeGreen
                                 )
                             }
 
@@ -320,10 +318,10 @@ fun VoiceAiScreen(
                                         if (selectedCount in 1 until pendingProposals.size) onAcceptSelected()
                                         else onAcceptAll()
                                     },
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                        containerColor = GnuCashGreen,
+                                        contentColor = Color.White
                                     ),
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                                     modifier = Modifier
@@ -478,94 +476,51 @@ private fun SmartSyntaxStudioCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Bolt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = strings.fastBrainBadge,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${strings.learnedMemoryBadgePrefix} $merchantRulesCount · 0 ms",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Code,
+                        contentDescription = null,
+                        tint = GnuCashOrange,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (isTurkish) "Kısayol Rehberi" else "Syntax Guide",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Surface(
+                    onClick = onToggleExpand,
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (expanded) {
+                        GnuCashOrange.copy(alpha = 0.2f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    modifier = Modifier.testTag("toggle_syntax_guide_button")
                 ) {
-                    Surface(
-                        onClick = onToggleExpand,
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (expanded) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        modifier = Modifier.testTag("toggle_syntax_guide_button")
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Code,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = if (isTurkish) "Rehber" else "Syntax",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Icon(
-                                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("open_parser_settings_button")
-                    ) {
+                        Text(
+                            text = if (expanded) (if (isTurkish) "Gizle" else "Hide") else (if (isTurkish) "Göster" else "Show"),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (expanded) GnuCashOrange else MaterialTheme.colorScheme.onSurface
+                        )
                         Icon(
-                            imageVector = Icons.Default.Tune,
-                            contentDescription = strings.titleAiDiagnostics,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = if (expanded) GnuCashOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
@@ -574,7 +529,7 @@ private fun SmartSyntaxStudioCard(
             AnimatedVisibility(visible = expanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -601,7 +556,7 @@ private fun SmartSyntaxStudioCard(
                     examples.forEach { ex ->
                         Surface(
                             onClick = { onSelectExample(ex.syntax) },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -614,7 +569,7 @@ private fun SmartSyntaxStudioCard(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = GnuCashOrange
                                 )
                                 Text(
                                     text = if (isTurkish) ex.descTr else ex.descEn,
@@ -663,29 +618,38 @@ private fun VoiceStudioEmptyCard(
     hint: String
 ) {
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 28.dp),
+                .padding(horizontal = 24.dp, vertical = 26.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(76.dp)
+                    .size(64.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .background(GnuCashGreen.copy(alpha = 0.22f)),
+                contentAlignment = Alignment.Center
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_voice_orb_art_1796403071617),
-                    contentDescription = title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(GnuCashGreen),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Bolt,
+                        contentDescription = title,
+                        tint = GnuCashOrange,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
             }
             Text(
                 text = title,
@@ -701,12 +665,12 @@ private fun VoiceStudioEmptyCard(
             )
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                color = GnuCashOrange.copy(alpha = 0.15f)
             ) {
                 Text(
                     text = hint,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = GnuCashOrange,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                 )
@@ -723,7 +687,7 @@ private fun VoiceMemoQueueItem(
 ) {
     val strings = LocalAppStrings.current
     val statusColor = when (memo.status) {
-        VoiceMemoStatus.PENDING -> GoldenCoin
+        VoiceMemoStatus.PENDING -> GnuCashOrange
         VoiceMemoStatus.PROCESSED -> IncomeGreen
         VoiceMemoStatus.FAILED -> ExpenseRed
     }
@@ -795,7 +759,7 @@ private fun VoiceMemoQueueItem(
 
             if (memo.status == VoiceMemoStatus.FAILED || memo.status == VoiceMemoStatus.PENDING) {
                 IconButton(onClick = onRetry) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Retry", tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Default.Refresh, contentDescription = "Retry", tint = GnuCashOrange)
                 }
             }
             IconButton(onClick = onDelete) {

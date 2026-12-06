@@ -75,6 +75,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.util.CurrencyUtils
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun TransactionsScreen(
     transactions: List<TransactionWithSplits>,
@@ -570,23 +571,42 @@ fun TransactionsScreen(
     }
 
     if (txnToDelete != null) {
-        AlertDialog(
+        com.example.ui.components.AlvetakBottomSheet(
             onDismissRequest = { txnToDelete = null },
-            title = { Text(strings.deleteTransactionTitle) },
-            text = { Text("'${txnToDelete?.title}' ${strings.deleteTransactionConfirm}") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        txnToDelete?.let { onDeleteTransaction(it.id) }
-                        txnToDelete = null
-                    }
+            title = strings.deleteTransactionTitle,
+            footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(strings.delete, color = MaterialTheme.colorScheme.error)
+                    TextButton(
+                        onClick = { txnToDelete = null },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            txnToDelete?.let { onDeleteTransaction(it.id) }
+                            txnToDelete = null
+                        },
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = ExpenseRed,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.delete, fontWeight = FontWeight.Bold)
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { txnToDelete = null }) { Text(strings.cancel) }
             }
-        )
+        ) {
+            Text(
+                text = "'${txnToDelete?.title}' ${strings.deleteTransactionConfirm}",
+                color = Color(0xFFE0E0E0),
+                fontSize = 14.sp
+            )
+        }
     }
 }

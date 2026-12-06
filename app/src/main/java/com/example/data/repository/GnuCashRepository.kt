@@ -1023,6 +1023,7 @@ class GnuCashRepository(
         format: ExportFormat,
         outputStream: OutputStream,
         sinceTimestampMs: Long? = null,
+        bookId: String = "alvetak-ledger-book-v2",
         onProgress: ((ExportProgressUpdate) -> Unit)? = null
     ): GnuCashExportSummary = withContext(Dispatchers.IO) {
         val startedAt = System.currentTimeMillis()
@@ -1071,6 +1072,7 @@ class GnuCashRepository(
                 transactions = transactions,
                 splitsByTxn = splitsByTxn,
                 historicalPrices = priceEntries,
+                bookId = bookId,
                 maxChars = Int.MAX_VALUE,
                 onItemProgress = { written ->
                     val frac = (written.toFloat() / totalWorkItems.toFloat()).coerceIn(0f, 1f)
@@ -1217,6 +1219,7 @@ class GnuCashRepository(
             transactions: List<TransactionEntity>,
             splitsByTxn: Map<String, List<SplitEntity>>,
             historicalPrices: List<HistoricalRateEntity> = emptyList(),
+            bookId: String = "alvetak-ledger-book-v2",
             maxChars: Int = Int.MAX_VALUE,
             currentLength: (() -> Int)? = null,
             onItemProgress: ((Int) -> Unit)? = null
@@ -1224,115 +1227,140 @@ class GnuCashRepository(
             val utc = java.util.TimeZone.getTimeZone("UTC")
             val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = utc }
             val dateTimeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply { timeZone = utc }
-        var writtenItems = 0
-        var lastEmitMs = 0L
+            var writtenItems = 0
+            var lastEmitMs = 0L
 
-        fun tickProgress() {
-            writtenItems++
-            if (onItemProgress != null && (writtenItems % 100 == 0)) {
-                val now = System.currentTimeMillis()
-                if (now - lastEmitMs >= 80L) {
-                    lastEmitMs = now
-                    onItemProgress(writtenItems)
+            fun buildColonPath(accId: String): String {
+                val chain = ArrayList<String>(4)
+                var curr = accountsById[accId]
+                var guard = 0
+                while (curr != null && guard < 16) {
+                    chain.add(curr.name)
+                    curr = curr.parentId?.let { accountsById[it] }
+                    guard++
                 }
-            }
-        }
-
-        fun hitLimit(): Boolean = currentLength != null && currentLength() >= maxChars
-
-        when (format) {
-            ExportFormat.QIF -> {
-                writer.write("!Type:Bank\n")
-                for (txn in transactions) {
-                    if (hitLimit()) return true
-                    writer.write("D")
-                    writer.write(dateFormat.format(Date(txn.timestamp)))
-                    writer.write("\nP")
-                    writer.write(txn.title)
-                    writer.write("\n")
-                    if (txn.note.isNotBlank()) {
-                        writer.write("M")
-                        writer.write(txn.note)
-                        writer.write("\n")
-                    }
-                    if (txn.transactionNumber.isNotBlank()) {
-                        writer.write("N")
-                        writer.write(txn.transactionNumber)
-                        writer.write("\n")
-                    }
-                    val txnSplits = splitsByTxn[txn.id] ?: emptyList()
-                    val totalDebit = txnSplits.filter { it.type == SplitType.DEBIT }.sumOf { it.valueCents }
-                    writer.write("T")
-                    writer.write(formatCentsDecimal(totalDebit))
-                    writer.write("\n")
-
-                    for (split in txnSplits) {
-                        val acc = accountsById[split.accountId]
-                        writer.write("S")
-                        writer.write(acc?.name ?: "Unknown")
-                        writer.write(" [")
-                        writer.write(split.currencyCode)
-                        writer.write("]\nE")
-                        writer.write(split.memo.ifBlank { "Split entry" })
-                        writer.write("\n$")
-                        if (split.type == SplitType.CREDIT) writer.write("-")
-                        writer.write(formatCentsDecimal(split.amountCents))
-                        writer.write("\n")
-                    }
-                    writer.write("^\n")
-                    tickProgress()
-                }
-                return false
+                if (chain.isEmpty()) return "Unknown"
+                chain.reverse()
+                return chain.joinToString(":")
             }
 
-            ExportFormat.CSV -> {
-                writer.write("Date,Transaction ID,Number,Description,Account,Split Type,Currency,Amount,Memo,Reconciled\n")
-                for (txn in transactions) {
-                    if (hitLimit()) return true
-                    val dateStr = dateFormat.format(Date(txn.timestamp))
-                    val safeTitle = txn.title.replace("\"", "\"\"")
-                    val txnSplits = splitsByTxn[txn.id] ?: emptyList()
-                    for (split in txnSplits) {
-                        val accName = (accountsById[split.accountId]?.name ?: "Unknown").replace("\"", "\"\"")
-                        val amountStr = formatCentsDecimal(split.amountCents)
-                        writer.write("\"")
-                        writer.write(dateStr)
-                        writer.write("\",\"")
-                        writer.write(txn.id)
-                        writer.write("\",\"")
-                        writer.write(txn.transactionNumber)
-                        writer.write("\",\"")
-                        writer.write(safeTitle)
-                        writer.write("\",\"")
-                        writer.write(accName)
-                        writer.write("\",\"")
-                        writer.write(split.type.name)
-                        writer.write("\",\"")
-                        writer.write(split.currencyCode)
-                        writer.write("\",\"")
-                        writer.write(amountStr)
-                        writer.write("\",\"")
-                        writer.write(split.memo.replace("\"", "\"\""))
-                        writer.write("\",\"")
-                        writer.write(split.reconciledState)
-                        writer.write("\"\n")
+            fun tickProgress() {
+                writtenItems++
+                if (onItemProgress != null && (writtenItems % 100 == 0)) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastEmitMs >= 80L) {
+                        lastEmitMs = now
+                        onItemProgress(writtenItems)
                     }
-                    tickProgress()
                 }
-                return false
             }
 
-            ExportFormat.GNUCASH_XML, ExportFormat.GNUCASH_GZIP -> {
-                val bookGuid = toGnuCashGuid("alvetak-ledger-book-v2")
-                val rootGuid = toGnuCashGuid("alvetak-ledger-root-account")
+            fun hitLimit(): Boolean = currentLength != null && currentLength() >= maxChars
 
-                // Collect unique commodities used across accounts, transactions, and prices
-                val commodities = linkedSetOf<Pair<String, String>>()
-                for (acc in accountsList) {
-                    val space = acc.commoditySpace.ifBlank { "CURRENCY" }
-                    val id = acc.currency.ifBlank { SupportedCurrencies.DEFAULT_CODE }
-                    commodities.add(space to id)
+            when (format) {
+                ExportFormat.QIF -> {
+                    writer.write("!Type:Bank\n")
+                    for (txn in transactions) {
+                        if (hitLimit()) return true
+                        writer.write("D")
+                        writer.write(dateFormat.format(Date(txn.timestamp)))
+                        writer.write("\nP")
+                        writer.write(txn.title)
+                        writer.write("\n")
+                        if (txn.note.isNotBlank()) {
+                            writer.write("M")
+                            writer.write(txn.note)
+                            writer.write("\n")
+                        }
+                        if (txn.transactionNumber.isNotBlank()) {
+                            writer.write("N")
+                            writer.write(txn.transactionNumber)
+                            writer.write("\n")
+                        }
+                        val txnSplits = splitsByTxn[txn.id] ?: emptyList()
+                        val totalDebit = txnSplits.filter { it.type == SplitType.DEBIT }.sumOf {
+                            if (it.valueCents > 0L) it.valueCents else it.amountCents
+                        }
+                        writer.write("T")
+                        writer.write(formatCentsDecimal(totalDebit))
+                        writer.write("\n")
+
+                        for (split in txnSplits) {
+                            writer.write("S")
+                            writer.write(buildColonPath(split.accountId))
+                            writer.write("\n")
+                            if (split.memo.isNotBlank()) {
+                                writer.write("E")
+                                writer.write(split.memo)
+                                writer.write("\n")
+                            }
+                            writer.write("$")
+                            if (split.type == SplitType.CREDIT) writer.write("-")
+                            writer.write(formatCentsDecimal(split.amountCents))
+                            writer.write("\n")
+                        }
+                        writer.write("^\n")
+                        tickProgress()
+                    }
+                    return false
                 }
+
+                ExportFormat.CSV -> {
+                    writer.write("Date,Transaction ID,Number,Description,Full Account Name,Split Type,Currency,Amount,Value,Memo,Reconciled\n")
+                    for (txn in transactions) {
+                        if (hitLimit()) return true
+                        val dateStr = dateFormat.format(Date(txn.timestamp))
+                        val safeTitle = txn.title.replace("\"", "\"\"")
+                        val txnSplits = splitsByTxn[txn.id] ?: emptyList()
+                        for (split in txnSplits) {
+                            val accName = buildColonPath(split.accountId).replace("\"", "\"\"")
+                            val signedAmount = if (split.type == SplitType.CREDIT) -split.amountCents else split.amountCents
+                            val effectiveValue = if (split.valueCents > 0L) split.valueCents else split.amountCents
+                            val signedValue = if (split.type == SplitType.CREDIT) -effectiveValue else effectiveValue
+                            writer.write("\"")
+                            writer.write(dateStr)
+                            writer.write("\",\"")
+                            writer.write(txn.id)
+                            writer.write("\",\"")
+                            writer.write(txn.transactionNumber.replace("\"", "\"\""))
+                            writer.write("\",\"")
+                            writer.write(safeTitle)
+                            writer.write("\",\"")
+                            writer.write(accName)
+                            writer.write("\",\"")
+                            writer.write(split.type.name)
+                            writer.write("\",\"")
+                            writer.write(split.currencyCode)
+                            writer.write("\",\"")
+                            writer.write(formatCentsDecimal(signedAmount))
+                            writer.write("\",\"")
+                            writer.write(formatCentsDecimal(signedValue))
+                            writer.write("\",\"")
+                            writer.write(split.memo.replace("\"", "\"\""))
+                            writer.write("\",\"")
+                            writer.write(sanitizeReconciledState(split.reconciledState))
+                            writer.write("\"\n")
+                        }
+                        tickProgress()
+                    }
+                    return false
+                }
+
+                ExportFormat.GNUCASH_XML, ExportFormat.GNUCASH_GZIP -> {
+                    val bookGuid = toGnuCashGuid("alvetak-book-$bookId")
+                    val rootGuid = toGnuCashGuid("alvetak-root-$bookId")
+                    val bookCurrency = accountsList.firstOrNull { it.currency.isNotBlank() }?.currency
+                        ?: transactions.firstOrNull { it.currencyCode.isNotBlank() }?.currencyCode
+                        ?: SupportedCurrencies.DEFAULT_CODE
+
+                    // Collect unique commodities used across accounts, transactions, and prices
+                    val commodities = linkedSetOf<Pair<String, String>>()
+                    commodities.add("CURRENCY" to bookCurrency)
+                    for (acc in accountsList) {
+                        val space = normalizeCommoditySpace(acc.commoditySpace)
+                        val id = acc.currency.ifBlank { SupportedCurrencies.DEFAULT_CODE }
+                        commodities.add(space to id)
+                    }
                 for (txn in transactions) {
                     val id = txn.currencyCode.ifBlank { SupportedCurrencies.DEFAULT_CODE }
                     commodities.add("CURRENCY" to id)
@@ -1354,6 +1382,7 @@ class GnuCashRepository(
                         "     xmlns:cd=\"http://www.gnucash.org/XML/cd\"\n" +
                         "     xmlns:cmdty=\"http://www.gnucash.org/XML/cmdty\"\n" +
                         "     xmlns:price=\"http://www.gnucash.org/XML/price\"\n" +
+                        "     xmlns:recurrence=\"http://www.gnucash.org/XML/recurrence\"\n" +
                         "     xmlns:slot=\"http://www.gnucash.org/XML/slot\"\n" +
                         "     xmlns:split=\"http://www.gnucash.org/XML/split\"\n" +
                         "     xmlns:sx=\"http://www.gnucash.org/XML/sx\"\n" +
@@ -1366,6 +1395,9 @@ class GnuCashRepository(
                 writer.write("  <gnc:count-data cd:type=\"commodity\">${commodities.size}</gnc:count-data>\n")
                 writer.write("  <gnc:count-data cd:type=\"account\">${orderedAccounts.size + 1}</gnc:count-data>\n")
                 writer.write("  <gnc:count-data cd:type=\"transaction\">${transactions.size}</gnc:count-data>\n")
+                if (historicalPrices.isNotEmpty()) {
+                    writer.write("  <gnc:count-data cd:type=\"price\">${historicalPrices.size}</gnc:count-data>\n")
+                }
 
                 for ((space, id) in commodities) {
                     if (hitLimit()) return true
@@ -1402,11 +1434,16 @@ class GnuCashRepository(
                     writer.write("  </gnc:pricedb>\n")
                 }
 
-                // Mandatory GnuCash Root Account
+                // Mandatory GnuCash Root Account (compatible with GnuCash Desktop 2.6–5.x & GnuCash Android)
                 writer.write("  <gnc:account version=\"2.0.0\">\n")
                 writer.write("    <act:name>Root Account</act:name>\n")
                 writer.write("    <act:id type=\"guid\">$rootGuid</act:id>\n")
                 writer.write("    <act:type>ROOT</act:type>\n")
+                writer.write("    <act:commodity>\n")
+                writer.write("      <cmdty:space>CURRENCY</cmdty:space>\n")
+                writer.write("      <cmdty:id>${xmlEscape(bookCurrency)}</cmdty:id>\n")
+                writer.write("    </act:commodity>\n")
+                writer.write("    <act:commodity-scu>100</act:commodity-scu>\n")
                 writer.write("  </gnc:account>\n")
 
                 for (acc in orderedAccounts) {
@@ -1417,9 +1454,12 @@ class GnuCashRepository(
                     } else {
                         rootGuid
                     }
-                    val gncType = acc.gnuCashType?.takeIf { it.isNotBlank() } ?: acc.type.name
-                    val space = acc.commoditySpace.ifBlank { "CURRENCY" }
+                    val gncType = sanitizeGnuCashAccountType(acc.gnuCashType, acc.type)
+                    val space = normalizeCommoditySpace(acc.commoditySpace)
                     val scu = acc.commodityScu.coerceAtLeast(1)
+                    val cleanColor = acc.colorHex?.trim()?.takeIf {
+                        it.isNotEmpty() && !it.equals("Not Set", ignoreCase = true)
+                    }
 
                     writer.write("  <gnc:account version=\"2.0.0\">\n")
                     writer.write("    <act:name>${xmlEscape(acc.name)}</act:name>\n")
@@ -1436,8 +1476,7 @@ class GnuCashRepository(
                     if (acc.description.isNotBlank()) {
                         writer.write("    <act:description>${xmlEscape(acc.description)}</act:description>\n")
                     }
-                    val hasColor = !acc.colorHex.isNullOrBlank()
-                    if (acc.isPlaceholder || acc.isHidden || hasColor) {
+                    if (acc.isPlaceholder || acc.isHidden || acc.isFavorite || cleanColor != null) {
                         writer.write("    <act:slots>\n")
                         if (acc.isPlaceholder) {
                             writer.write("      <slot>\n")
@@ -1451,10 +1490,16 @@ class GnuCashRepository(
                             writer.write("        <slot:value type=\"string\">true</slot:value>\n")
                             writer.write("      </slot>\n")
                         }
-                        if (hasColor) {
+                        if (acc.isFavorite) {
+                            writer.write("      <slot>\n")
+                            writer.write("        <slot:key>favorite</slot:key>\n")
+                            writer.write("        <slot:value type=\"string\">true</slot:value>\n")
+                            writer.write("      </slot>\n")
+                        }
+                        if (cleanColor != null) {
                             writer.write("      <slot>\n")
                             writer.write("        <slot:key>color</slot:key>\n")
-                            writer.write("        <slot:value type=\"string\">${xmlEscape(acc.colorHex!!)}</slot:value>\n")
+                            writer.write("        <slot:value type=\"string\">${xmlEscape(cleanColor)}</slot:value>\n")
                             writer.write("      </slot>\n")
                         }
                         writer.write("    </act:slots>\n")
@@ -1507,6 +1552,13 @@ class GnuCashRepository(
                         val sign = if (split.type == SplitType.CREDIT) "-" else ""
                         val splitGuid = toGnuCashGuid(split.id)
                         val splitAccGuid = toGnuCashGuid(split.accountId)
+                        val effectiveValueCents = if (split.valueCents > 0L) {
+                            split.valueCents
+                        } else if (split.currencyCode.equals(txn.currencyCode, ignoreCase = true)) {
+                            split.amountCents
+                        } else {
+                            split.valueCents
+                        }
                         writer.write("      <trn:split>\n")
                         writer.write("        <split:id type=\"guid\">$splitGuid</split:id>\n")
                         if (split.memo.isNotBlank()) {
@@ -1515,8 +1567,8 @@ class GnuCashRepository(
                         if (split.action.isNotBlank()) {
                             writer.write("        <split:action>${xmlEscape(split.action)}</split:action>\n")
                         }
-                        writer.write("        <split:reconciled-state>${xmlEscape(split.reconciledState.ifBlank { "n" })}</split:reconciled-state>\n")
-                        writer.write("        <split:value>$sign${split.valueCents}/100</split:value>\n")
+                        writer.write("        <split:reconciled-state>${sanitizeReconciledState(split.reconciledState)}</split:reconciled-state>\n")
+                        writer.write("        <split:value>$sign$effectiveValueCents/100</split:value>\n")
                         writer.write("        <split:quantity>$sign${split.amountCents}/100</split:quantity>\n")
                         writer.write("        <split:account type=\"guid\">$splitAccGuid</split:account>\n")
                         writer.write("      </trn:split>\n")
@@ -1531,6 +1583,25 @@ class GnuCashRepository(
                 return false
             }
         }
+    }
+
+    private fun normalizeCommoditySpace(raw: String): String {
+        val trimmed = raw.trim()
+        return if (trimmed.isEmpty() || trimmed.equals("ISO4217", ignoreCase = true)) "CURRENCY" else trimmed
+    }
+
+    private fun sanitizeReconciledState(raw: String): String {
+        val code = raw.trim().lowercase(Locale.US)
+        return if (code in setOf("n", "c", "y", "f", "v")) code else "n"
+    }
+
+    private fun sanitizeGnuCashAccountType(rawGncType: String?, fallback: com.example.model.AccountType): String {
+        val validTypes = setOf(
+            "BANK", "CASH", "CREDIT", "ASSET", "LIABILITY", "STOCK", "MUTUAL",
+            "INCOME", "EXPENSE", "EQUITY", "RECEIVABLE", "PAYABLE", "TRADING"
+        )
+        val upper = rawGncType?.trim()?.uppercase(Locale.US)
+        return if (upper != null && upper in validTypes) upper else fallback.name
     }
 
     private fun toGnuCashGuid(rawId: String): String {
