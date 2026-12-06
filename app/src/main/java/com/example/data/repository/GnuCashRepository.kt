@@ -59,16 +59,31 @@ data class HistoricalLedgerExample(
 enum class ExportFormat(
     val shortLabel: String,
     val extension: String,
-    val mimeType: String
+    val mimeType: String,
+    val isGzip: Boolean = false,
+    val isGnuCashXml: Boolean = false
 ) {
-    GNUCASH_GZIP("GnuCash (.gnucash)", "gnucash", "application/x-gzip"),
-    GNUCASH_XML("XML (.xml)", "xml", "application/xml"),
-    QIF("QIF (.qif)", "qif", "application/octet-stream"),
+    GNUCASH_GZIP("GnuCash (.gnucash)", "gnucash", "application/x-gnucash", isGzip = true, isGnuCashXml = true),
+    GNUCASH_GNCA("GnuCash Pocket (.gnca)", "gnca", "application/x-gnucash", isGzip = true, isGnuCashXml = true),
+    GNUCASH_XML("GnuCash XML (.xml)", "xml", "application/xml", isGzip = false, isGnuCashXml = true),
+    QIF("QIF (.qif)", "qif", "application/qif"),
     CSV("CSV (.csv)", "csv", "text/csv");
 
     fun defaultFileName(): String {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
         return "alvetak_ledger_$stamp.$extension"
+    }
+
+    fun suggestedFileName(linkedFileName: String?, incremental: Boolean = false): String {
+        if (incremental || linkedFileName.isNullOrBlank()) return defaultFileName()
+        val base = linkedFileName
+            .replace(
+                Regex("""(\.gnucash\.gz|\.gnca\.gz|\.xml\.gz|\.gnucash|\.gnca|\.xml|\.qif|\.csv|\.txt|\.gz)$""", RegexOption.IGNORE_CASE),
+                ""
+            )
+            .trim()
+            .ifEmpty { "alvetak_ledger" }
+        return "$base.$extension"
     }
 }
 
@@ -1043,7 +1058,7 @@ class GnuCashRepository(
         val priceEntries = resolveExportPrices()
 
         val totalWorkItems = (
-            (if (format == ExportFormat.GNUCASH_XML || format == ExportFormat.GNUCASH_GZIP) accountsList.size else 0) +
+            (if (format.isGnuCashXml) accountsList.size else 0) +
                 transactions.size
             ).coerceAtLeast(1)
 
@@ -1056,14 +1071,17 @@ class GnuCashRepository(
             )
         )
 
-        val countingOut = CountingOutputStream(BufferedOutputStream(outputStream, 64 * 1024))
-        val targetOut: OutputStream = if (format == ExportFormat.GNUCASH_GZIP) {
+        val bufferedOut = BufferedOutputStream(outputStream, 64 * 1024)
+        val countingOut = CountingOutputStream(bufferedOut)
+        val gzipOut: GZIPOutputStream? = if (format.isGzip) {
             GZIPOutputStream(countingOut, 64 * 1024)
         } else {
-            countingOut
+            null
         }
+        val targetOut: OutputStream = gzipOut ?: countingOut
 
-        BufferedWriter(OutputStreamWriter(targetOut, Charsets.UTF_8), 64 * 1024).use { writer ->
+        val writer = BufferedWriter(OutputStreamWriter(targetOut, Charsets.UTF_8), 64 * 1024)
+        try {
             writeExportToWriter(
                 format = format,
                 writer = writer,
@@ -1095,6 +1113,12 @@ class GnuCashRepository(
                 )
             )
             writer.flush()
+            gzipOut?.finish()
+            gzipOut?.flush()
+            countingOut.flush()
+            bufferedOut.flush()
+        } finally {
+            writer.close()
         }
 
         onProgress?.invoke(
@@ -1139,7 +1163,7 @@ class GnuCashRepository(
         val priceEntries = resolveExportPrices()
 
         val sb = StringBuilder(minOf(maxChars + 512, 20_000))
-        val previewFormat = if (format == ExportFormat.GNUCASH_GZIP) ExportFormat.GNUCASH_XML else format
+        val previewFormat = if (format.isGnuCashXml) ExportFormat.GNUCASH_XML else format
         val truncated = writeExportToWriter(
             format = previewFormat,
             writer = object : Writer() {
@@ -1346,263 +1370,398 @@ class GnuCashRepository(
                     return false
                 }
 
-                ExportFormat.GNUCASH_XML, ExportFormat.GNUCASH_GZIP -> {
+                ExportFormat.GNUCASH_XML, ExportFormat.GNUCASH_GZIP, ExportFormat.GNUCASH_GNCA -> {
                     val bookGuid = toGnuCashGuid("alvetak-book-$bookId")
                     val rootGuid = toGnuCashGuid("alvetak-root-$bookId")
-                    val bookCurrency = accountsList.firstOrNull { it.currency.isNotBlank() }?.currency
-                        ?: transactions.firstOrNull { it.currencyCode.isNotBlank() }?.currencyCode
+
+                    // Filter out any accidental ROOT account row so the file always has exactly one ROOT account
+                    val rootSourceIds = accountsList
+                        .filter {
+                            it.gnuCashType.equals("ROOT", ignoreCase = true) ||
+                                it.name.equals("Root Account", ignoreCase = true)
+                        }
+                        .map { it.id }
+                        .toHashSet()
+                    val nonRootAccounts = accountsList.filter { it.id !in rootSourceIds }
+                    val nonRootById = nonRootAccounts.associateBy { it.id }
+
+                    // Order accounts parent-before-child so GnuCash Desktop & GnuCash Pocket resolve parent GUIDs in 1 pass
+                    val orderedAccounts = orderAccountsTopologically(nonRootAccounts, nonRootById)
+                    val exportedAccountIds = orderedAccounts.map { it.id }.toHashSet()
+
+                    // Pre-filter transactions to those with at least one valid split pointing to an exported account
+                    val exportableTransactions = ArrayList<Pair<TransactionEntity, List<SplitEntity>>>(transactions.size)
+                    for (txn in transactions) {
+                        val validSplits = (splitsByTxn[txn.id] ?: emptyList()).filter { it.accountId in exportedAccountIds }
+                        if (validSplits.isNotEmpty()) {
+                            exportableTransactions.add(txn to validSplits)
+                        }
+                    }
+
+                    val bookCurrency = orderedAccounts.firstOrNull { it.currency.isNotBlank() }?.currency
+                        ?: exportableTransactions.firstOrNull { it.first.currencyCode.isNotBlank() }?.first?.currencyCode
                         ?: SupportedCurrencies.DEFAULT_CODE
 
-                    // Collect unique commodities used across accounts, transactions, and prices
+                    // Filter historical prices strictly so commodity != currency and dates/rates are valid
+                    val validPrices = historicalPrices.filter { p ->
+                        p.currencyCode.isNotBlank() &&
+                            !p.currencyCode.equals("TRY", ignoreCase = true) &&
+                            p.rateToTry.isFinite() &&
+                            p.rateToTry > 0.0 &&
+                            isValidIsoDateKey(p.dateKey)
+                    }
+
+                    // Collect unique non-template commodities and track SCU/fractions
                     val commodities = linkedSetOf<Pair<String, String>>()
+                    val commodityScuMap = HashMap<Pair<String, String>, Int>()
                     commodities.add("CURRENCY" to bookCurrency)
-                    for (acc in accountsList) {
+                    for (acc in orderedAccounts) {
                         val space = normalizeCommoditySpace(acc.commoditySpace)
-                        val id = acc.currency.ifBlank { SupportedCurrencies.DEFAULT_CODE }
-                        commodities.add(space to id)
+                        val id = acc.currency.ifBlank { bookCurrency }
+                        if (!space.equals("template", ignoreCase = true)) {
+                            val key = space to id
+                            commodities.add(key)
+                            if (acc.commodityScu > 0) {
+                                commodityScuMap.putIfAbsent(key, acc.commodityScu)
+                            }
+                        }
                     }
-                for (txn in transactions) {
-                    val id = txn.currencyCode.ifBlank { SupportedCurrencies.DEFAULT_CODE }
-                    commodities.add("CURRENCY" to id)
-                }
-                for (p in historicalPrices) {
-                    if (p.currencyCode.isNotBlank()) commodities.add("CURRENCY" to p.currencyCode)
-                    commodities.add("CURRENCY" to "TRY")
-                }
+                    for ((txn, _) in exportableTransactions) {
+                        val id = txn.currencyCode.ifBlank { bookCurrency }
+                        commodities.add("CURRENCY" to id)
+                    }
+                    if (validPrices.isNotEmpty()) {
+                        commodities.add("CURRENCY" to "TRY")
+                        for (p in validPrices) {
+                            commodities.add("CURRENCY" to p.currencyCode)
+                        }
+                    }
 
-                // Order accounts parent-before-child so GnuCash Desktop always resolves parent GUIDs in 1 pass
-                val orderedAccounts = orderAccountsTopologically(accountsList, accountsById)
+                    writer.write("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n")
+                    writer.write(
+                        "<gnc-v2\n" +
+                            "     xmlns:gnc=\"http://www.gnucash.org/XML/gnc\"\n" +
+                            "     xmlns:act=\"http://www.gnucash.org/XML/act\"\n" +
+                            "     xmlns:book=\"http://www.gnucash.org/XML/book\"\n" +
+                            "     xmlns:cd=\"http://www.gnucash.org/XML/cd\"\n" +
+                            "     xmlns:cmdty=\"http://www.gnucash.org/XML/cmdty\"\n" +
+                            "     xmlns:price=\"http://www.gnucash.org/XML/price\"\n" +
+                            "     xmlns:slot=\"http://www.gnucash.org/XML/slot\"\n" +
+                            "     xmlns:split=\"http://www.gnucash.org/XML/split\"\n" +
+                            "     xmlns:sx=\"http://www.gnucash.org/XML/sx\"\n" +
+                            "     xmlns:trn=\"http://www.gnucash.org/XML/trn\"\n" +
+                            "     xmlns:ts=\"http://www.gnucash.org/XML/ts\"\n" +
+                            "     xmlns:fs=\"http://www.gnucash.org/XML/fs\"\n" +
+                            "     xmlns:bgt=\"http://www.gnucash.org/XML/bgt\"\n" +
+                            "     xmlns:recurrence=\"http://www.gnucash.org/XML/recurrence\"\n" +
+                            "     xmlns:lot=\"http://www.gnucash.org/XML/lot\"\n" +
+                            "     xmlns:addr=\"http://www.gnucash.org/XML/addr\"\n" +
+                            "     xmlns:billterm=\"http://www.gnucash.org/XML/billterm\"\n" +
+                            "     xmlns:bt-days=\"http://www.gnucash.org/XML/bt-days\"\n" +
+                            "     xmlns:bt-prox=\"http://www.gnucash.org/XML/bt-prox\"\n" +
+                            "     xmlns:cust=\"http://www.gnucash.org/XML/cust\"\n" +
+                            "     xmlns:employee=\"http://www.gnucash.org/XML/employee\"\n" +
+                            "     xmlns:entry=\"http://www.gnucash.org/XML/entry\"\n" +
+                            "     xmlns:invoice=\"http://www.gnucash.org/XML/invoice\"\n" +
+                            "     xmlns:job=\"http://www.gnucash.org/XML/job\"\n" +
+                            "     xmlns:order=\"http://www.gnucash.org/XML/order\"\n" +
+                            "     xmlns:owner=\"http://www.gnucash.org/XML/owner\"\n" +
+                            "     xmlns:taxtable=\"http://www.gnucash.org/XML/taxtable\"\n" +
+                            "     xmlns:tte=\"http://www.gnucash.org/XML/tte\"\n" +
+                            "     xmlns:vendor=\"http://www.gnucash.org/XML/vendor\">\n"
+                    )
+                    writer.write("  <gnc:count-data cd:type=\"book\">1</gnc:count-data>\n")
+                    writer.write("  <gnc:book version=\"2.0.0\">\n")
+                    writer.write("    <book:id type=\"guid\">$bookGuid</book:id>\n")
+                    writer.write("    <gnc:count-data cd:type=\"commodity\">${commodities.size}</gnc:count-data>\n")
+                    writer.write("    <gnc:count-data cd:type=\"account\">${orderedAccounts.size + 1}</gnc:count-data>\n")
+                    writer.write("    <gnc:count-data cd:type=\"transaction\">${exportableTransactions.size}</gnc:count-data>\n")
+                    if (validPrices.isNotEmpty()) {
+                        writer.write("    <gnc:count-data cd:type=\"price\">${validPrices.size}</gnc:count-data>\n")
+                    }
 
-                writer.write("<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n")
-                writer.write(
-                    "<gnc-v2\n" +
-                        "     xmlns:gnc=\"http://www.gnucash.org/XML/gnc\"\n" +
-                        "     xmlns:act=\"http://www.gnucash.org/XML/act\"\n" +
-                        "     xmlns:book=\"http://www.gnucash.org/XML/book\"\n" +
-                        "     xmlns:cd=\"http://www.gnucash.org/XML/cd\"\n" +
-                        "     xmlns:cmdty=\"http://www.gnucash.org/XML/cmdty\"\n" +
-                        "     xmlns:price=\"http://www.gnucash.org/XML/price\"\n" +
-                        "     xmlns:recurrence=\"http://www.gnucash.org/XML/recurrence\"\n" +
-                        "     xmlns:slot=\"http://www.gnucash.org/XML/slot\"\n" +
-                        "     xmlns:split=\"http://www.gnucash.org/XML/split\"\n" +
-                        "     xmlns:sx=\"http://www.gnucash.org/XML/sx\"\n" +
-                        "     xmlns:trn=\"http://www.gnucash.org/XML/trn\"\n" +
-                        "     xmlns:ts=\"http://www.gnucash.org/XML/ts\">\n"
-                )
-                writer.write("<gnc:count-data cd:type=\"book\">1</gnc:count-data>\n")
-                writer.write("<gnc:book version=\"2.0.0\">\n")
-                writer.write("  <book:id type=\"guid\">$bookGuid</book:id>\n")
-                writer.write("  <gnc:count-data cd:type=\"commodity\">${commodities.size}</gnc:count-data>\n")
-                writer.write("  <gnc:count-data cd:type=\"account\">${orderedAccounts.size + 1}</gnc:count-data>\n")
-                writer.write("  <gnc:count-data cd:type=\"transaction\">${transactions.size}</gnc:count-data>\n")
-                if (historicalPrices.isNotEmpty()) {
-                    writer.write("  <gnc:count-data cd:type=\"price\">${historicalPrices.size}</gnc:count-data>\n")
-                }
-
-                for ((space, id) in commodities) {
-                    if (hitLimit()) return true
-                    writer.write("  <gnc:commodity version=\"2.0.0\">\n")
-                    writer.write("    <cmdty:space>${xmlEscape(space)}</cmdty:space>\n")
-                    writer.write("    <cmdty:id>${xmlEscape(id)}</cmdty:id>\n")
-                    writer.write("  </gnc:commodity>\n")
-                }
-
-                if (historicalPrices.isNotEmpty()) {
-                    writer.write("  <gnc:pricedb version=\"1\">\n")
-                    for (price in historicalPrices) {
+                    for ((space, id) in commodities) {
                         if (hitLimit()) return true
-                        val scaledNum = kotlin.math.round(price.rateToTry * 10000.0).toLong().coerceAtLeast(1L)
-                        val priceGuid = toGnuCashGuid("price_${price.dateKey}_${price.currencyCode}")
-                        writer.write("    <price>\n")
-                        writer.write("      <price:id type=\"guid\">$priceGuid</price:id>\n")
-                        writer.write("      <price:commodity>\n")
-                        writer.write("        <cmdty:space>CURRENCY</cmdty:space>\n")
-                        writer.write("        <cmdty:id>${xmlEscape(price.currencyCode)}</cmdty:id>\n")
-                        writer.write("      </price:commodity>\n")
-                        writer.write("      <price:currency>\n")
-                        writer.write("        <cmdty:space>CURRENCY</cmdty:space>\n")
-                        writer.write("        <cmdty:id>TRY</cmdty:id>\n")
-                        writer.write("      </price:currency>\n")
-                        writer.write("      <price:time>\n")
-                        writer.write("        <ts:date>${xmlEscape(price.dateKey)} 00:00:00 +0000</ts:date>\n")
-                        writer.write("      </price:time>\n")
-                        writer.write("      <price:source>user:price</price:source>\n")
-                        writer.write("      <price:type>last</price:type>\n")
-                        writer.write("      <price:value>$scaledNum/10000</price:value>\n")
-                        writer.write("    </price>\n")
-                    }
-                    writer.write("  </gnc:pricedb>\n")
-                }
-
-                // Mandatory GnuCash Root Account (compatible with GnuCash Desktop 2.6–5.x & GnuCash Android)
-                writer.write("  <gnc:account version=\"2.0.0\">\n")
-                writer.write("    <act:name>Root Account</act:name>\n")
-                writer.write("    <act:id type=\"guid\">$rootGuid</act:id>\n")
-                writer.write("    <act:type>ROOT</act:type>\n")
-                writer.write("    <act:commodity>\n")
-                writer.write("      <cmdty:space>CURRENCY</cmdty:space>\n")
-                writer.write("      <cmdty:id>${xmlEscape(bookCurrency)}</cmdty:id>\n")
-                writer.write("    </act:commodity>\n")
-                writer.write("    <act:commodity-scu>100</act:commodity-scu>\n")
-                writer.write("  </gnc:account>\n")
-
-                for (acc in orderedAccounts) {
-                    if (hitLimit()) return true
-                    val accGuid = toGnuCashGuid(acc.id)
-                    val parentGuid = if (acc.parentId != null && acc.parentId in accountsById && acc.parentId != acc.id) {
-                        toGnuCashGuid(acc.parentId)
-                    } else {
-                        rootGuid
-                    }
-                    val gncType = sanitizeGnuCashAccountType(acc.gnuCashType, acc.type)
-                    val space = normalizeCommoditySpace(acc.commoditySpace)
-                    val scu = acc.commodityScu.coerceAtLeast(1)
-                    val cleanColor = acc.colorHex?.trim()?.takeIf {
-                        it.isNotEmpty() && !it.equals("Not Set", ignoreCase = true)
-                    }
-
-                    writer.write("  <gnc:account version=\"2.0.0\">\n")
-                    writer.write("    <act:name>${xmlEscape(acc.name)}</act:name>\n")
-                    writer.write("    <act:id type=\"guid\">$accGuid</act:id>\n")
-                    writer.write("    <act:type>${xmlEscape(gncType)}</act:type>\n")
-                    writer.write("    <act:commodity>\n")
-                    writer.write("      <cmdty:space>${xmlEscape(space)}</cmdty:space>\n")
-                    writer.write("      <cmdty:id>${xmlEscape(acc.currency)}</cmdty:id>\n")
-                    writer.write("    </act:commodity>\n")
-                    writer.write("    <act:commodity-scu>$scu</act:commodity-scu>\n")
-                    if (acc.accountCode.isNotBlank()) {
-                        writer.write("    <act:code>${xmlEscape(acc.accountCode)}</act:code>\n")
-                    }
-                    if (acc.description.isNotBlank()) {
-                        writer.write("    <act:description>${xmlEscape(acc.description)}</act:description>\n")
-                    }
-                    if (acc.isPlaceholder || acc.isHidden || acc.isFavorite || cleanColor != null) {
-                        writer.write("    <act:slots>\n")
-                        if (acc.isPlaceholder) {
-                            writer.write("      <slot>\n")
-                            writer.write("        <slot:key>placeholder</slot:key>\n")
-                            writer.write("        <slot:value type=\"string\">true</slot:value>\n")
-                            writer.write("      </slot>\n")
-                        }
-                        if (acc.isHidden) {
-                            writer.write("      <slot>\n")
-                            writer.write("        <slot:key>hidden</slot:key>\n")
-                            writer.write("        <slot:value type=\"string\">true</slot:value>\n")
-                            writer.write("      </slot>\n")
-                        }
-                        if (acc.isFavorite) {
-                            writer.write("      <slot>\n")
-                            writer.write("        <slot:key>favorite</slot:key>\n")
-                            writer.write("        <slot:value type=\"string\">true</slot:value>\n")
-                            writer.write("      </slot>\n")
-                        }
-                        if (cleanColor != null) {
-                            writer.write("      <slot>\n")
-                            writer.write("        <slot:key>color</slot:key>\n")
-                            writer.write("        <slot:value type=\"string\">${xmlEscape(cleanColor)}</slot:value>\n")
-                            writer.write("      </slot>\n")
-                        }
-                        writer.write("    </act:slots>\n")
-                    }
-                    writer.write("    <act:parent type=\"guid\">$parentGuid</act:parent>\n")
-                    writer.write("  </gnc:account>\n")
-                    tickProgress()
-                }
-
-                for (txn in transactions) {
-                    if (hitLimit()) return true
-                    val txnGuid = toGnuCashGuid(txn.id)
-                    val postedDate = Date(txn.timestamp)
-                    val enteredDate = Date(if (txn.dateEntered > 0L) txn.dateEntered else txn.timestamp)
-                    val postedDateOnly = dateFormat.format(postedDate)
-
-                    writer.write("  <gnc:transaction version=\"2.0.0\">\n")
-                    writer.write("    <trn:id type=\"guid\">$txnGuid</trn:id>\n")
-                    writer.write("    <trn:currency>\n")
-                    writer.write("      <cmdty:space>CURRENCY</cmdty:space>\n")
-                    writer.write("      <cmdty:id>${xmlEscape(txn.currencyCode)}</cmdty:id>\n")
-                    writer.write("    </trn:currency>\n")
-                    if (txn.transactionNumber.isNotBlank()) {
-                        writer.write("    <trn:num>${xmlEscape(txn.transactionNumber)}</trn:num>\n")
-                    }
-                    writer.write("    <trn:date-posted>\n")
-                    writer.write("      <ts:date>${dateTimeFormat.format(postedDate)} +0000</ts:date>\n")
-                    writer.write("    </trn:date-posted>\n")
-                    writer.write("    <trn:date-entered>\n")
-                    writer.write("      <ts:date>${dateTimeFormat.format(enteredDate)} +0000</ts:date>\n")
-                    writer.write("    </trn:date-entered>\n")
-                    writer.write("    <trn:description>${xmlEscape(txn.title)}</trn:description>\n")
-                    writer.write("    <trn:slots>\n")
-                    writer.write("      <slot>\n")
-                    writer.write("        <slot:key>date-posted</slot:key>\n")
-                    writer.write("        <slot:value type=\"gdate\">\n")
-                    writer.write("          <gdate>$postedDateOnly</gdate>\n")
-                    writer.write("        </slot:value>\n")
-                    writer.write("      </slot>\n")
-                    if (txn.note.isNotBlank()) {
-                        writer.write("      <slot>\n")
-                        writer.write("        <slot:key>notes</slot:key>\n")
-                        writer.write("        <slot:value type=\"string\">${xmlEscape(txn.note)}</slot:value>\n")
-                        writer.write("      </slot>\n")
-                    }
-                    writer.write("    </trn:slots>\n")
-                    writer.write("    <trn:splits>\n")
-                    val txnSplits = splitsByTxn[txn.id] ?: emptyList()
-                    for (split in txnSplits) {
-                        val sign = if (split.type == SplitType.CREDIT) "-" else ""
-                        val splitGuid = toGnuCashGuid(split.id)
-                        val splitAccGuid = toGnuCashGuid(split.accountId)
-                        val effectiveValueCents = if (split.valueCents > 0L) {
-                            split.valueCents
-                        } else if (split.currencyCode.equals(txn.currencyCode, ignoreCase = true)) {
-                            split.amountCents
+                        val fraction = if (space == "CURRENCY") {
+                            currencyFraction(id)
                         } else {
-                            split.valueCents
+                            commodityScuMap[space to id] ?: 100
                         }
-                        writer.write("      <trn:split>\n")
-                        writer.write("        <split:id type=\"guid\">$splitGuid</split:id>\n")
-                        if (split.memo.isNotBlank()) {
-                            writer.write("        <split:memo>${xmlEscape(split.memo)}</split:memo>\n")
-                        }
-                        if (split.action.isNotBlank()) {
-                            writer.write("        <split:action>${xmlEscape(split.action)}</split:action>\n")
-                        }
-                        writer.write("        <split:reconciled-state>${sanitizeReconciledState(split.reconciledState)}</split:reconciled-state>\n")
-                        writer.write("        <split:value>$sign$effectiveValueCents/100</split:value>\n")
-                        writer.write("        <split:quantity>$sign${split.amountCents}/100</split:quantity>\n")
-                        writer.write("        <split:account type=\"guid\">$splitAccGuid</split:account>\n")
-                        writer.write("      </trn:split>\n")
+                        writer.write("    <gnc:commodity version=\"2.0.0\">\n")
+                        writer.write("      <cmdty:space>${xmlEscape(space)}</cmdty:space>\n")
+                        writer.write("      <cmdty:id>${xmlEscape(id)}</cmdty:id>\n")
+                        writer.write("      <cmdty:fraction>$fraction</cmdty:fraction>\n")
+                        writer.write("    </gnc:commodity>\n")
                     }
-                    writer.write("    </trn:splits>\n")
-                    writer.write("  </gnc:transaction>\n")
-                    tickProgress()
-                }
 
-                writer.write("</gnc:book>\n")
-                writer.write("</gnc-v2>\n")
-                return false
+                    // Mandatory GnuCash template commodity (expected by GnuCash Desktop & GnuCash Pocket)
+                    writer.write("    <gnc:commodity version=\"2.0.0\">\n")
+                    writer.write("      <cmdty:space>template</cmdty:space>\n")
+                    writer.write("      <cmdty:id>template</cmdty:id>\n")
+                    writer.write("      <cmdty:name>template</cmdty:name>\n")
+                    writer.write("      <cmdty:xcode>template</cmdty:xcode>\n")
+                    writer.write("      <cmdty:fraction>1</cmdty:fraction>\n")
+                    writer.write("    </gnc:commodity>\n")
+
+                    if (validPrices.isNotEmpty()) {
+                        writer.write("    <gnc:pricedb version=\"1\">\n")
+                        for (price in validPrices) {
+                            if (hitLimit()) return true
+                            val rawNum = kotlin.math.round(price.rateToTry * 10000.0).toLong().coerceAtLeast(1L)
+                            val divisor = gcd(rawNum, 10000L)
+                            val num = rawNum / divisor
+                            val den = 10000L / divisor
+                            val priceGuid = toGnuCashGuid("price_${price.dateKey}_${price.currencyCode}")
+                            writer.write("      <price>\n")
+                            writer.write("        <price:id type=\"guid\">$priceGuid</price:id>\n")
+                            writer.write("        <price:commodity>\n")
+                            writer.write("          <cmdty:space>CURRENCY</cmdty:space>\n")
+                            writer.write("          <cmdty:id>${xmlEscape(price.currencyCode)}</cmdty:id>\n")
+                            writer.write("        </price:commodity>\n")
+                            writer.write("        <price:currency>\n")
+                            writer.write("          <cmdty:space>CURRENCY</cmdty:space>\n")
+                            writer.write("          <cmdty:id>TRY</cmdty:id>\n")
+                            writer.write("        </price:currency>\n")
+                            writer.write("        <price:time>\n")
+                            writer.write("          <ts:date>${xmlEscape(price.dateKey)} 00:00:00 +0000</ts:date>\n")
+                            writer.write("        </price:time>\n")
+                            writer.write("        <price:source>user:price</price:source>\n")
+                            writer.write("        <price:type>last</price:type>\n")
+                            writer.write("        <price:value>$num/$den</price:value>\n")
+                            writer.write("      </price>\n")
+                        }
+                        writer.write("    </gnc:pricedb>\n")
+                    }
+
+                    // Mandatory GnuCash Root Account (compatible with GnuCash Desktop 2.6–5.x & GnuCash Pocket)
+                    writer.write("    <gnc:account version=\"2.0.0\">\n")
+                    writer.write("      <act:name>Root Account</act:name>\n")
+                    writer.write("      <act:id type=\"guid\">$rootGuid</act:id>\n")
+                    writer.write("      <act:type>ROOT</act:type>\n")
+                    writer.write("      <act:commodity>\n")
+                    writer.write("        <cmdty:space>CURRENCY</cmdty:space>\n")
+                    writer.write("        <cmdty:id>${xmlEscape(bookCurrency)}</cmdty:id>\n")
+                    writer.write("      </act:commodity>\n")
+                    writer.write("      <act:commodity-scu>${currencyFraction(bookCurrency)}</act:commodity-scu>\n")
+                    writer.write("    </gnc:account>\n")
+
+                    for (acc in orderedAccounts) {
+                        if (hitLimit()) return true
+                        val accGuid = toGnuCashGuid(acc.id)
+                        val parentGuid = if (acc.parentId != null && acc.parentId in exportedAccountIds && acc.parentId != acc.id) {
+                            toGnuCashGuid(acc.parentId)
+                        } else {
+                            rootGuid
+                        }
+                        val gncType = sanitizeGnuCashAccountType(acc.gnuCashType, acc.type)
+                        val space = normalizeCommoditySpace(acc.commoditySpace)
+                        val accCurrency = acc.currency.ifBlank { bookCurrency }
+                        val scu = if (acc.commodityScu > 0) acc.commodityScu else currencyFraction(accCurrency)
+                        val gncColor = formatGnuCashRgbColor(acc.colorHex)
+
+                        writer.write("    <gnc:account version=\"2.0.0\">\n")
+                        writer.write("      <act:name>${xmlEscape(acc.name)}</act:name>\n")
+                        writer.write("      <act:id type=\"guid\">$accGuid</act:id>\n")
+                        writer.write("      <act:type>${xmlEscape(gncType)}</act:type>\n")
+                        writer.write("      <act:commodity>\n")
+                        writer.write("        <cmdty:space>${xmlEscape(space)}</cmdty:space>\n")
+                        writer.write("        <cmdty:id>${xmlEscape(accCurrency)}</cmdty:id>\n")
+                        writer.write("      </act:commodity>\n")
+                        writer.write("      <act:commodity-scu>$scu</act:commodity-scu>\n")
+                        if (acc.accountCode.isNotBlank()) {
+                            writer.write("      <act:code>${xmlEscape(acc.accountCode)}</act:code>\n")
+                        }
+                        if (acc.description.isNotBlank()) {
+                            writer.write("      <act:description>${xmlEscape(acc.description)}</act:description>\n")
+                        }
+                        if (acc.isPlaceholder || acc.isHidden || acc.isFavorite || gncColor != null) {
+                            writer.write("      <act:slots>\n")
+                            if (acc.isPlaceholder) {
+                                writer.write("        <slot>\n")
+                                writer.write("          <slot:key>placeholder</slot:key>\n")
+                                writer.write("          <slot:value type=\"string\">true</slot:value>\n")
+                                writer.write("        </slot>\n")
+                            }
+                            if (acc.isHidden) {
+                                writer.write("        <slot>\n")
+                                writer.write("          <slot:key>hidden</slot:key>\n")
+                                writer.write("          <slot:value type=\"string\">true</slot:value>\n")
+                                writer.write("        </slot>\n")
+                            }
+                            if (gncColor != null) {
+                                writer.write("        <slot>\n")
+                                writer.write("          <slot:key>color</slot:key>\n")
+                                writer.write("          <slot:value type=\"string\">${xmlEscape(gncColor)}</slot:value>\n")
+                                writer.write("        </slot>\n")
+                            }
+                            if (acc.isFavorite) {
+                                writer.write("        <slot>\n")
+                                writer.write("          <slot:key>favorite</slot:key>\n")
+                                writer.write("          <slot:value type=\"string\">true</slot:value>\n")
+                                writer.write("        </slot>\n")
+                            }
+                            writer.write("      </act:slots>\n")
+                        }
+                        writer.write("      <act:parent type=\"guid\">$parentGuid</act:parent>\n")
+                        writer.write("    </gnc:account>\n")
+                        tickProgress()
+                    }
+
+                    for ((txn, txnSplits) in exportableTransactions) {
+                        if (hitLimit()) return true
+                        val txnGuid = toGnuCashGuid(txn.id)
+                        val txnCurrency = txn.currencyCode.ifBlank { bookCurrency }
+                        val txnFraction = currencyFraction(txnCurrency)
+                        val postedDate = Date(txn.timestamp)
+                        val enteredDate = Date(if (txn.dateEntered > 0L) txn.dateEntered else txn.timestamp)
+                        val postedDateOnly = dateFormat.format(postedDate)
+
+                        writer.write("    <gnc:transaction version=\"2.0.0\">\n")
+                        writer.write("      <trn:id type=\"guid\">$txnGuid</trn:id>\n")
+                        writer.write("      <trn:currency>\n")
+                        writer.write("        <cmdty:space>CURRENCY</cmdty:space>\n")
+                        writer.write("        <cmdty:id>${xmlEscape(txnCurrency)}</cmdty:id>\n")
+                        writer.write("      </trn:currency>\n")
+                        if (txn.transactionNumber.isNotBlank()) {
+                            writer.write("      <trn:num>${xmlEscape(txn.transactionNumber)}</trn:num>\n")
+                        }
+                        writer.write("      <trn:date-posted>\n")
+                        writer.write("        <ts:date>${dateTimeFormat.format(postedDate)} +0000</ts:date>\n")
+                        writer.write("      </trn:date-posted>\n")
+                        writer.write("      <trn:date-entered>\n")
+                        writer.write("        <ts:date>${dateTimeFormat.format(enteredDate)} +0000</ts:date>\n")
+                        writer.write("      </trn:date-entered>\n")
+                        writer.write("      <trn:description>${xmlEscape(txn.title)}</trn:description>\n")
+                        writer.write("      <trn:slots>\n")
+                        writer.write("        <slot>\n")
+                        writer.write("          <slot:key>date-posted</slot:key>\n")
+                        writer.write("          <slot:value type=\"gdate\">\n")
+                        writer.write("            <gdate>$postedDateOnly</gdate>\n")
+                        writer.write("          </slot:value>\n")
+                        writer.write("        </slot>\n")
+                        if (txn.note.isNotBlank()) {
+                            writer.write("        <slot>\n")
+                            writer.write("          <slot:key>notes</slot:key>\n")
+                            writer.write("          <slot:value type=\"string\">${xmlEscape(txn.note)}</slot:value>\n")
+                            writer.write("        </slot>\n")
+                        }
+                        writer.write("      </trn:slots>\n")
+                        writer.write("      <trn:splits>\n")
+                        for (split in txnSplits) {
+                            val sign = if (split.type == SplitType.CREDIT) -1L else 1L
+                            val splitGuid = toGnuCashGuid(split.id)
+                            val splitAccGuid = toGnuCashGuid(split.accountId)
+                            val splitAcc = nonRootById[split.accountId]
+                            val splitAccScu = splitAcc?.commodityScu?.takeIf { it > 0 }
+                                ?: currencyFraction(splitAcc?.currency?.ifBlank { txnCurrency } ?: txnCurrency)
+                            val effectiveValueCents = if (split.valueCents > 0L) split.valueCents else split.amountCents
+                            val valueStr = formatCentsAsGnuCashFraction(sign * effectiveValueCents, txnFraction)
+                            val qtyStr = formatCentsAsGnuCashFraction(sign * split.amountCents, splitAccScu)
+
+                            writer.write("        <trn:split>\n")
+                            writer.write("          <split:id type=\"guid\">$splitGuid</split:id>\n")
+                            if (split.memo.isNotBlank()) {
+                                writer.write("          <split:memo>${xmlEscape(split.memo)}</split:memo>\n")
+                            }
+                            if (split.action.isNotBlank()) {
+                                writer.write("          <split:action>${xmlEscape(split.action)}</split:action>\n")
+                            }
+                            writer.write("          <split:reconciled-state>${sanitizeReconciledState(split.reconciledState)}</split:reconciled-state>\n")
+                            writer.write("          <split:value>$valueStr</split:value>\n")
+                            writer.write("          <split:quantity>$qtyStr</split:quantity>\n")
+                            writer.write("          <split:account type=\"guid\">$splitAccGuid</split:account>\n")
+                            writer.write("        </trn:split>\n")
+                        }
+                        writer.write("      </trn:splits>\n")
+                        writer.write("    </gnc:transaction>\n")
+                        tickProgress()
+                    }
+
+                    writer.write("  </gnc:book>\n")
+                    writer.write("</gnc-v2>\n")
+                    return false
+                }
             }
         }
-    }
 
-    private fun normalizeCommoditySpace(raw: String): String {
-        val trimmed = raw.trim()
-        return if (trimmed.isEmpty() || trimmed.equals("ISO4217", ignoreCase = true)) "CURRENCY" else trimmed
-    }
+        private fun normalizeCommoditySpace(raw: String): String {
+            val trimmed = raw.trim()
+            return if (trimmed.isEmpty() || trimmed.equals("ISO4217", ignoreCase = true)) "CURRENCY" else trimmed
+        }
 
-    private fun sanitizeReconciledState(raw: String): String {
-        val code = raw.trim().lowercase(Locale.US)
-        return if (code in setOf("n", "c", "y", "f", "v")) code else "n"
-    }
+        private fun currencyFraction(code: String): Int = when (code.trim().uppercase(Locale.US)) {
+            "JPY", "KRW", "VND", "CLP", "HUF", "ISK", "RWF", "UGX", "PYG" -> 1
+            "KWD", "BHD", "OMR", "JOD", "TND", "IQD", "LYD" -> 1000
+            else -> 100
+        }
 
-    private fun sanitizeGnuCashAccountType(rawGncType: String?, fallback: com.example.model.AccountType): String {
-        val validTypes = setOf(
-            "BANK", "CASH", "CREDIT", "ASSET", "LIABILITY", "STOCK", "MUTUAL",
-            "INCOME", "EXPENSE", "EQUITY", "RECEIVABLE", "PAYABLE", "TRADING"
-        )
-        val upper = rawGncType?.trim()?.uppercase(Locale.US)
-        return if (upper != null && upper in validTypes) upper else fallback.name
-    }
+        private fun formatCentsAsGnuCashFraction(signedCents: Long, denominator: Int): String {
+            val den = denominator.coerceAtLeast(1)
+            if (den == 100) return "$signedCents/100"
+            if (den == 1) {
+                val rounded = kotlin.math.round(signedCents / 100.0).toLong()
+                return "$rounded/1"
+            }
+            val scaled = kotlin.math.round((signedCents / 100.0) * den).toLong()
+            return "$scaled/$den"
+        }
+
+        private fun formatGnuCashRgbColor(raw: String?): String? {
+            val trimmed = raw?.trim() ?: return null
+            if (trimmed.isEmpty() || trimmed.equals("Not Set", ignoreCase = true)) return null
+            val rgbMatch = Regex("""^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$""", RegexOption.IGNORE_CASE)
+                .matchEntire(trimmed)
+            if (rgbMatch != null) {
+                val r = rgbMatch.groupValues[1].toIntOrNull()?.coerceIn(0, 255) ?: return null
+                val g = rgbMatch.groupValues[2].toIntOrNull()?.coerceIn(0, 255) ?: return null
+                val b = rgbMatch.groupValues[3].toIntOrNull()?.coerceIn(0, 255) ?: return null
+                return "rgb($r,$g,$b)"
+            }
+            val hex = trimmed.removePrefix("#")
+            val rgbHex = when (hex.length) {
+                6 -> hex
+                8 -> hex.substring(2) // strip alpha from #AARRGGBB
+                else -> return null
+            }
+            val r = rgbHex.substring(0, 2).toIntOrNull(16) ?: return null
+            val g = rgbHex.substring(2, 4).toIntOrNull(16) ?: return null
+            val b = rgbHex.substring(4, 6).toIntOrNull(16) ?: return null
+            return "rgb($r,$g,$b)"
+        }
+
+        private fun isValidIsoDateKey(dateKey: String): Boolean {
+            if (dateKey.length != 10 || dateKey[4] != '-' || dateKey[7] != '-') return false
+            for (i in dateKey.indices) {
+                if (i == 4 || i == 7) continue
+                if (dateKey[i] !in '0'..'9') return false
+            }
+            return true
+        }
+
+        private fun gcd(a: Long, b: Long): Long {
+            var x = kotlin.math.abs(a)
+            var y = kotlin.math.abs(b)
+            while (y != 0L) {
+                val t = x % y
+                x = y
+                y = t
+            }
+            return x.coerceAtLeast(1L)
+        }
+
+        private fun sanitizeReconciledState(raw: String): String {
+            val code = raw.trim().lowercase(Locale.US)
+            return if (code in setOf("n", "c", "y", "f", "v")) code else "n"
+        }
+
+        private fun sanitizeGnuCashAccountType(rawGncType: String?, fallback: com.example.model.AccountType): String {
+            val validTypes = setOf(
+                "BANK", "CASH", "CREDIT", "ASSET", "LIABILITY", "STOCK", "MUTUAL",
+                "CURRENCY", "INCOME", "EXPENSE", "EQUITY", "RECEIVABLE", "PAYABLE", "TRADING"
+            )
+            val upper = rawGncType?.trim()?.uppercase(Locale.US)
+            return if (upper != null && upper in validTypes) upper else fallback.name
+        }
 
     private fun toGnuCashGuid(rawId: String): String {
         val trimmed = rawId.trim()

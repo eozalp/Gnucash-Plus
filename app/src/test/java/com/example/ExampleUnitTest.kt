@@ -1835,6 +1835,147 @@ class ExampleUnitTest {
         assertTrue(csv.contains("\"50.00\""))
         assertTrue(csv.contains("\"-50.00\""))
     }
+
+    @Test
+    fun gnuCashPocketSchema_fullCompatibilityAndNamespaceValidation() {
+        val rootDupGuid = "00000000000000000000000000000001"
+        val assetGuid = "11fa67ab80d2e7862fecf31fc390c5c2"
+        val gbpAccGuid = "a8508cc9ea344d92824e4b46a02fa7b1"
+        val cashGuid = "b687a487849470c25e0ff5aaad6a522b"
+        val txnGuid = "76577f38a1f144e2858fb91718a57661"
+        val orphanTxnGuid = "99999999999999999999999999999999"
+
+        val accounts = listOf(
+            // Accidental duplicate ROOT account must be filtered out
+            com.example.data.local.AccountEntity(
+                id = rootDupGuid,
+                name = "Root Account",
+                type = AccountType.ASSET,
+                parentId = null,
+                currency = "TRY",
+                gnuCashType = "ROOT"
+            ),
+            com.example.data.local.AccountEntity(
+                id = assetGuid,
+                name = "100 Varlıklar",
+                type = AccountType.ASSET,
+                parentId = rootDupGuid,
+                currency = "TRY",
+                colorHex = "#1469EB",
+                description = "Assets",
+                gnuCashType = "ASSET"
+            ),
+            com.example.data.local.AccountEntity(
+                id = gbpAccGuid,
+                name = "GBP",
+                type = AccountType.ASSET,
+                parentId = assetGuid,
+                currency = "TRY",
+                gnuCashType = "CURRENCY"
+            ),
+            com.example.data.local.AccountEntity(
+                id = cashGuid,
+                name = "# 121 Nakit##",
+                type = AccountType.ASSET,
+                parentId = assetGuid,
+                currency = "TRY",
+                colorHex = "rgb(43, 138, 109)",
+                gnuCashType = "CASH",
+                isFavorite = true
+            )
+        )
+
+        val txns = listOf(
+            com.example.data.local.TransactionEntity(
+                id = txnGuid,
+                title = "Ptt",
+                timestamp = 1783510972000L,
+                note = "Transfer note",
+                currencyCode = "TRY",
+                dateEntered = 1783510972000L
+            ),
+            // Orphan transaction pointing to a deleted account must be excluded from count-data & body
+            com.example.data.local.TransactionEntity(
+                id = orphanTxnGuid,
+                title = "Orphan",
+                timestamp = 1783510972000L,
+                currencyCode = "TRY"
+            )
+        )
+
+        val splits = mapOf(
+            txnGuid to listOf(
+                com.example.data.local.SplitEntity("3f9761f40f1147d1860bab98008316f7", txnGuid, gbpAccGuid, 10_000L, SplitType.DEBIT, "TRY", valueCents = 10_000L),
+                com.example.data.local.SplitEntity("c9776b43e73e489c962da447f5a777ff", txnGuid, cashGuid, 10_000L, SplitType.CREDIT, "TRY", valueCents = 10_000L)
+            ),
+            orphanTxnGuid to listOf(
+                com.example.data.local.SplitEntity("88888888888888888888888888888888", orphanTxnGuid, "missing_account_id", 5_000L, SplitType.DEBIT, "TRY", valueCents = 5_000L)
+            )
+        )
+
+        val prices = listOf(
+            // Self-price TRY->TRY must be filtered out
+            com.example.data.local.HistoricalRateEntity("2026-07-08", "TRY", 1.0),
+            com.example.data.local.HistoricalRateEntity("2026-07-08", "USD", 35.42)
+        )
+
+        val sw = java.io.StringWriter()
+        com.example.data.repository.GnuCashRepository.writeExportToWriter(
+            format = com.example.data.repository.ExportFormat.GNUCASH_GNCA,
+            writer = sw,
+            accountsList = accounts,
+            accountsById = accounts.associateBy { it.id },
+            transactions = txns,
+            splitsByTxn = splits,
+            historicalPrices = prices,
+            bookId = "anadosya_v11"
+        )
+        val xml = sw.toString()
+
+        // 1. Validate XML namespaces strictly with a namespace-aware SAX parser
+        val nsFactory = javax.xml.parsers.SAXParserFactory.newInstance().apply {
+            isNamespaceAware = true
+        }
+        nsFactory.newSAXParser().parse(
+            java.io.ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)),
+            org.xml.sax.helpers.DefaultHandler()
+        )
+
+        // 2. Verify exact GnuCash Pocket / Desktop structure
+        assertTrue(xml.startsWith("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"))
+        assertTrue(xml.contains("xmlns:vendor=\"http://www.gnucash.org/XML/vendor\""))
+        assertTrue(xml.contains("<cmdty:fraction>100</cmdty:fraction>"))
+        assertTrue(xml.contains("<cmdty:space>template</cmdty:space>"))
+        assertTrue(xml.contains("<cmdty:xcode>template</cmdty:xcode>"))
+        assertTrue(xml.contains("<gnc:count-data cd:type=\"account\">4</gnc:count-data>")) // 1 Root + 3 non-root
+        assertTrue(xml.contains("<gnc:count-data cd:type=\"transaction\">1</gnc:count-data>")) // orphan excluded
+        assertTrue(xml.contains("<gnc:count-data cd:type=\"price\">1</gnc:count-data>")) // TRY->TRY excluded
+        assertEquals(1, Regex("<act:type>ROOT</act:type>").findAll(xml).count())
+        assertTrue(xml.contains("<act:type>CURRENCY</act:type>"))
+        assertTrue(xml.contains("<slot:value type=\"string\">rgb(20,105,235)</slot:value>"))
+        assertTrue(xml.contains("<slot:value type=\"string\">rgb(43,138,109)</slot:value>"))
+        assertFalse(xml.contains("#1469EB"))
+
+        // 3. Verify ExportFormat MIME types & filenames never produce .gz
+        assertEquals("application/x-gnucash", com.example.data.repository.ExportFormat.GNUCASH_GZIP.mimeType)
+        assertEquals("application/x-gnucash", com.example.data.repository.ExportFormat.GNUCASH_GNCA.mimeType)
+        assertEquals("ANADOSYAv11.gnucash", com.example.data.repository.ExportFormat.GNUCASH_GZIP.suggestedFileName("ANADOSYAv11.gnucash.gz"))
+        assertEquals("ANADOSYAv11.gnca", com.example.data.repository.ExportFormat.GNUCASH_GNCA.suggestedFileName("ANADOSYAv11.txt"))
+        assertEquals("ANADOSYAv11.xml", com.example.data.repository.ExportFormat.GNUCASH_XML.suggestedFileName("ANADOSYAv11.gnucash"))
+
+        // 4. Verify GnuCashImporter handles GZIP .gnca AND stray preamble before <?xml
+        val preambleXml = "alvtk\r\n\r\n$xml"
+        val parsedPreamble = com.example.data.importexport.GnuCashImporter.parseStream(
+            inputStream = java.io.ByteArrayInputStream(preambleXml.toByteArray(Charsets.UTF_8)),
+            fileName = "ANADOSYAv11.txt",
+            defaultCurrency = "TRY"
+        )
+        assertEquals(3, parsedPreamble.accounts.size)
+        assertEquals(1, parsedPreamble.transactions.size)
+        assertEquals("CURRENCY", parsedPreamble.accounts.first { it.id == gbpAccGuid }.gnuCashType)
+        assertEquals("#1469EB", parsedPreamble.accounts.first { it.id == assetGuid }.colorHex)
+        assertEquals("#2B8A6D", parsedPreamble.accounts.first { it.id == cashGuid }.colorHex)
+    }
 }
 
 

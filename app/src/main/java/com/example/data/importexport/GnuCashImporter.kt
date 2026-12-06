@@ -146,6 +146,17 @@ object GnuCashImporter {
         return when {
             preview.startsWith("<?xml") || preview.contains("<gnc-v2") || preview.contains("<gnc:book") ||
                 lowerName.endsWith(".gnucash") || lowerName.endsWith(".gnca") || lowerName.endsWith(".xml") -> {
+                // Advance past any UTF-8 BOM or stray preamble before the first '<' so SAX never fails in prolog
+                val xmlStartIdx = indexOfXmlStart(previewBuf, previewRead)
+                if (xmlStartIdx > 0) {
+                    var toSkip = xmlStartIdx
+                    val discard = ByteArray(xmlStartIdx)
+                    while (toSkip > 0) {
+                        val n = headerProbe.read(discard, 0, toSkip)
+                        if (n <= 0) break
+                        toSkip -= n
+                    }
+                }
                 parseGnuCashXml(headerProbe, defaultCurrency, ::computeReadProgress, onProgress)
                     .copy(wasGzip = isGzip)
             }
@@ -1392,8 +1403,29 @@ object GnuCashImporter {
         return null
     }
 
+    private fun indexOfXmlStart(buf: ByteArray, length: Int): Int {
+        val needleXml = "<?xml".toByteArray(Charsets.US_ASCII)
+        val needleGnc = "<gnc-v2".toByteArray(Charsets.US_ASCII)
+        val idxXml = indexOfBytes(buf, length, needleXml)
+        if (idxXml >= 0) return idxXml
+        val idxGnc = indexOfBytes(buf, length, needleGnc)
+        if (idxGnc >= 0) return idxGnc
+        return -1
+    }
+
+    private fun indexOfBytes(haystack: ByteArray, haystackLen: Int, needle: ByteArray): Int {
+        if (needle.isEmpty() || haystackLen < needle.size) return -1
+        outer@ for (i in 0..(haystackLen - needle.size)) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return i
+        }
+        return -1
+    }
+
     private fun mapGnuCashAccountType(raw: String): AccountType = when (raw.uppercase(Locale.US)) {
-        "ASSET", "BANK", "CASH", "STOCK", "MUTUAL", "RECEIVABLE" -> AccountType.ASSET
+        "ASSET", "BANK", "CASH", "STOCK", "MUTUAL", "CURRENCY", "RECEIVABLE" -> AccountType.ASSET
         "LIABILITY", "CREDIT", "PAYABLE" -> AccountType.LIABILITY
         "INCOME" -> AccountType.INCOME
         "EXPENSE" -> AccountType.EXPENSE

@@ -1,5 +1,7 @@
 package com.example
 
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -8,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
@@ -273,7 +276,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         val createExportFileLauncher = rememberLauncherForActivityResult(
-                            contract = ActivityResultContracts.CreateDocument("*/*")
+                            contract = CreateExportDocumentContract
                         ) { uri ->
                             if (uri != null) {
                                 viewModel.exportLedgerToUri(
@@ -290,14 +293,11 @@ class MainActivity : ComponentActivity() {
                             pendingExportFormat = format
                             pendingExportIncremental = incremental
                             pendingLinkAfterExport = linkOnSave
-                            val suggestedName = if (!incremental && activeBook.linkedFileName != null &&
-                                (format == ExportFormat.GNUCASH_GZIP || format == ExportFormat.GNUCASH_XML)
-                            ) {
-                                activeBook.linkedFileName!!
-                            } else {
-                                format.defaultFileName()
-                            }
-                            createExportFileLauncher.launch(suggestedName)
+                            val suggestedName = format.suggestedFileName(
+                                linkedFileName = activeBook.linkedFileName,
+                                incremental = incremental
+                            )
+                            createExportFileLauncher.launch(suggestedName to format.mimeType)
                         }
 
                         val accountDepthMap = remember(flatAccounts) {
@@ -893,7 +893,12 @@ class MainActivity : ComponentActivity() {
                             onClearImportState = { viewModel.clearLedgerImportState() },
                             onClearExportState = { viewModel.clearLedgerExportState() },
                             onSaveCopyToDrive = {
-                                val fmt = if (activeBook.linkedFileIsGzip) ExportFormat.GNUCASH_GZIP else ExportFormat.GNUCASH_XML
+                                val linkedLower = (activeBook.linkedFileName ?: "").lowercase()
+                                val fmt = when {
+                                    activeBook.linkedFileIsGzip && linkedLower.endsWith(".gnca") -> ExportFormat.GNUCASH_GNCA
+                                    activeBook.linkedFileIsGzip -> ExportFormat.GNUCASH_GZIP
+                                    else -> ExportFormat.GNUCASH_XML
+                                }
                                 launchExportSaveAs(fmt, incremental = false, linkOnSave = true)
                             }
                         )
@@ -902,6 +907,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+}
+
+private object CreateExportDocumentContract : ActivityResultContract<Pair<String, String>, Uri?>() {
+    override fun createIntent(context: Context, input: Pair<String, String>): Intent {
+        val (fileName, mimeType) = input
+        return Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeType
+            putExtra(Intent.EXTRA_TITLE, fileName)
+        }
+    }
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? {
+        return if (resultCode == Activity.RESULT_OK) intent?.data else null
     }
 }
 

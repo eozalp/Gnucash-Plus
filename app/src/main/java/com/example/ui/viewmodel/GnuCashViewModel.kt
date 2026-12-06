@@ -762,16 +762,10 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         val raw = (fileName ?: "").trim()
         if (raw.isEmpty()) return "GnuCash Book"
         val stripped = raw
-            .removeSuffix(".gnucash")
-            .removeSuffix(".GNUCASH")
-            .removeSuffix(".gnca")
-            .removeSuffix(".GNCA")
-            .removeSuffix(".xml")
-            .removeSuffix(".XML")
-            .removeSuffix(".qif")
-            .removeSuffix(".QIF")
-            .removeSuffix(".csv")
-            .removeSuffix(".CSV")
+            .replace(
+                Regex("""(\.gnucash\.gz|\.gnca\.gz|\.xml\.gz|\.gnucash|\.gnca|\.xml|\.qif|\.csv|\.gz)$""", RegexOption.IGNORE_CASE),
+                ""
+            )
             .trim()
         return stripped.ifBlank { raw }
     }
@@ -1005,7 +999,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         name = deriveBookTitleFromFileName(fileName),
                         linkedFileUri = uri.toString(),
                         linkedFileName = fileName ?: getDisplayNameForUri(uri),
-                        linkedFileIsGzip = parsedBook.wasGzip || (fileName?.lowercase(Locale.US)?.endsWith(".gnucash") == true),
+                        linkedFileIsGzip = parsedBook.wasGzip ||
+                            (fileName?.lowercase(Locale.US)?.let { it.endsWith(".gnucash") || it.endsWith(".gnca") } == true),
                         lastSyncedAt = System.currentTimeMillis()
                     )
                     bookManager.setActiveBookId(chosen.id)
@@ -1040,7 +1035,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 val isGnuCashFile = parsedBook.formatLabel.startsWith("GnuCash") ||
                     lowerName.endsWith(".gnucash") || lowerName.endsWith(".gnca") || lowerName.endsWith(".xml")
                 if (isGnuCashFile && (openAsNewBook || effectiveMode == ImportMode.REPLACE_LEDGER)) {
-                    val isGzipFormat = parsedBook.wasGzip || lowerName.endsWith(".gnucash")
+                    val isGzipFormat = parsedBook.wasGzip || lowerName.endsWith(".gnucash") || lowerName.endsWith(".gnca")
                     val updated = bookManager.updateBookLink(
                         bookId = targetBook.id,
                         uriString = uri.toString(),
@@ -1086,7 +1081,12 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         val book = _activeBook.value
         val uriStr = book.linkedFileUri ?: return
         val uri = Uri.parse(uriStr)
-        val format = if (book.linkedFileIsGzip) ExportFormat.GNUCASH_GZIP else ExportFormat.GNUCASH_XML
+        val linkedLower = (book.linkedFileName ?: "").lowercase(Locale.US)
+        val format = when {
+            book.linkedFileIsGzip && linkedLower.endsWith(".gnca") -> ExportFormat.GNUCASH_GNCA
+            book.linkedFileIsGzip -> ExportFormat.GNUCASH_GZIP
+            else -> ExportFormat.GNUCASH_XML
+        }
 
         viewModelScope.launch {
             val startedAt = System.currentTimeMillis()
@@ -1214,8 +1214,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 _lastExportTimestampMs.value = finishedAt
                 sharedPrefs.edit().putLong("last_export_ts", finishedAt).apply()
 
-                val isFullGnuCash = !incrementalOnly &&
-                    (format == ExportFormat.GNUCASH_GZIP || format == ExportFormat.GNUCASH_XML)
+                val isFullGnuCash = !incrementalOnly && format.isGnuCashXml
                 if (isFullGnuCash && (linkAfterExport || !active.isLinkedToFile)) {
                     takePersistableFilePermission(uri)
                     val displayName = getDisplayNameForUri(uri)
@@ -1223,7 +1222,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         bookId = active.id,
                         uriString = uri.toString(),
                         fileName = displayName,
-                        isGzip = format == ExportFormat.GNUCASH_GZIP,
+                        isGzip = format.isGzip,
                         syncedAt = finishedAt
                     )
                     _books.value = updated
