@@ -766,7 +766,6 @@ private fun GnuCashTransactionCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .tactilePress(0.985f)
             .clip(RoundedCornerShape(4.dp))
             .clickable(onClick = onClick)
             .testTag("register_txn_card_${transaction.id}"),

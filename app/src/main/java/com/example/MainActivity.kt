@@ -190,13 +190,8 @@ class MainActivity : ComponentActivity() {
                     AnimatedContent(
                         targetState = isLocked,
                         transitionSpec = {
-                            if (!targetState) {
-                                (fadeIn(tween(240, easing = AlvetakMotion.EmphasizedDecelerate)) +
-                                    scaleIn(tween(260, easing = AlvetakMotion.EmphasizedDecelerate), initialScale = 0.96f)) togetherWith
-                                    (fadeOut(tween(170)) + scaleOut(tween(200), targetScale = 1.04f))
-                            } else {
-                                fadeIn(tween(200)) togetherWith fadeOut(tween(150))
-                            }
+                            fadeIn(tween(160, easing = AlvetakMotion.EmphasizedDecelerate)) togetherWith
+                                fadeOut(tween(120))
                         },
                         label = "AppLockTransition"
                     ) { locked ->
@@ -1241,7 +1236,6 @@ private fun DrawerNavRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(48.dp)
-            .tactilePress(0.98f)
             .background(bg)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp)

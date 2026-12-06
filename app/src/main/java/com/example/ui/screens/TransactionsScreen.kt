@@ -244,7 +244,6 @@ fun TransactionsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateItem(placementSpec = AlvetakMotion.itemPlacementSpring())
-                            .tactilePress(0.985f)
                             .testTag("transaction_card_${txn.id}"),
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = cardBg)

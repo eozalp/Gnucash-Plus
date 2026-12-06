@@ -15,8 +15,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
@@ -70,202 +68,165 @@ import com.example.ui.theme.GnuCashOrange
 import com.example.ui.theme.IncomeGreen
 
 /**
- * Centralized Material 3 Expressive Motion & Micro-Interaction tokens for Alvetak Ledger.
- * Fast, responsive, spring-driven choreography that stays crisp (160–280ms) and never blocks input.
+ * Understated, critically damped motion tokens for Alvetak Ledger.
+ * Calm, composed, zero-overshoot choreography (120–190ms) that clarifies spatial context
+ * without ever feeling flashy, bouncy, or distracting.
  */
 object AlvetakMotion {
-    val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
-    val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
+    val EmphasizedDecelerate = CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f)
+    val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0.0f, 1.0f, 1.0f)
     val StandardEasing = FastOutSlowInEasing
 
     fun <T> snappySpring() = spring<T>(
-        dampingRatio = 0.76f,
+        dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = Spring.StiffnessMedium
     )
 
     fun <T> bouncySpring() = spring<T>(
-        dampingRatio = 0.50f,
+        dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = Spring.StiffnessMedium
     )
 
     fun gentleSizeSpring() = spring<IntSize>(
-        dampingRatio = 0.86f,
-        stiffness = Spring.StiffnessMediumLow
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMedium
     )
 
     fun itemPlacementSpring() = spring<IntOffset>(
-        dampingRatio = 0.82f,
-        stiffness = Spring.StiffnessMediumLow
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMedium
     )
 
-    /** Shared-axis horizontal drill-in (e.g., Accounts -> Account Register -> Sub-account). */
+    /** Subtle horizontal drill-in (Accounts -> Register -> Sub-account). Zero scaling. */
     fun drillInTransition(): ContentTransform =
         (slideInHorizontally(
-            animationSpec = tween(260, easing = EmphasizedDecelerate),
-            initialOffsetX = { fullWidth -> (fullWidth * 0.22f).toInt() }
+            animationSpec = tween(180, easing = EmphasizedDecelerate),
+            initialOffsetX = { fullWidth -> (fullWidth * 0.05f).toInt() }
         ) + fadeIn(
-            animationSpec = tween(200, easing = EmphasizedDecelerate)
+            animationSpec = tween(150, easing = EmphasizedDecelerate)
         )) togetherWith (slideOutHorizontally(
-            animationSpec = tween(220, easing = EmphasizedAccelerate),
-            targetOffsetX = { fullWidth -> -(fullWidth * 0.08f).toInt() }
+            animationSpec = tween(140, easing = EmphasizedAccelerate),
+            targetOffsetX = { fullWidth -> -(fullWidth * 0.02f).toInt() }
         ) + fadeOut(
-            animationSpec = tween(160, easing = FastOutLinearInEasing)
-        ) + scaleOut(
-            animationSpec = tween(220, easing = EmphasizedAccelerate),
-            targetScale = 0.97f
+            animationSpec = tween(110, easing = FastOutLinearInEasing)
         ))
 
-    /** Shared-axis horizontal pop/back navigation. */
+    /** Subtle horizontal back navigation. Zero scaling. */
     fun drillOutTransition(): ContentTransform =
         (slideInHorizontally(
-            animationSpec = tween(240, easing = EmphasizedDecelerate),
-            initialOffsetX = { fullWidth -> -(fullWidth * 0.10f).toInt() }
+            animationSpec = tween(170, easing = EmphasizedDecelerate),
+            initialOffsetX = { fullWidth -> -(fullWidth * 0.03f).toInt() }
         ) + fadeIn(
-            animationSpec = tween(200, easing = EmphasizedDecelerate)
-        ) + scaleIn(
-            animationSpec = tween(240, easing = EmphasizedDecelerate),
-            initialScale = 0.97f
+            animationSpec = tween(140, easing = EmphasizedDecelerate)
         )) togetherWith (slideOutHorizontally(
-            animationSpec = tween(210, easing = EmphasizedAccelerate),
-            targetOffsetX = { fullWidth -> (fullWidth * 0.26f).toInt() }
+            animationSpec = tween(140, easing = EmphasizedAccelerate),
+            targetOffsetX = { fullWidth -> (fullWidth * 0.05f).toInt() }
         ) + fadeOut(
-            animationSpec = tween(150, easing = FastOutLinearInEasing)
+            animationSpec = tween(110, easing = FastOutLinearInEasing)
         ))
 
-    /** Bottom-up modal rise (e.g., opening Transaction Editor). */
+    /** Calm vertical rise for full-screen Transaction Editor. Zero background shrink. */
     fun modalSlideUpTransition(): ContentTransform =
         (slideInVertically(
-            animationSpec = tween(270, easing = EmphasizedDecelerate),
-            initialOffsetY = { fullHeight -> (fullHeight * 0.14f).toInt() }
+            animationSpec = tween(190, easing = EmphasizedDecelerate),
+            initialOffsetY = { fullHeight -> (fullHeight * 0.04f).toInt() }
         ) + fadeIn(
-            animationSpec = tween(190, easing = EmphasizedDecelerate)
-        ) + scaleIn(
-            animationSpec = tween(270, easing = EmphasizedDecelerate),
-            initialScale = 0.97f
-        )) togetherWith (fadeOut(
-            animationSpec = tween(160, easing = FastOutLinearInEasing)
-        ) + scaleOut(
-            animationSpec = tween(220, easing = EmphasizedAccelerate),
-            targetScale = 0.97f
-        ))
+            animationSpec = tween(150, easing = EmphasizedDecelerate)
+        )) togetherWith fadeOut(
+            animationSpec = tween(110, easing = FastOutLinearInEasing)
+        )
 
-    /** Smooth downward modal dismiss (closing Transaction Editor). */
+    /** Calm downward dismiss for Transaction Editor. */
     fun modalSlideDownTransition(): ContentTransform =
-        (fadeIn(
-            animationSpec = tween(210, easing = EmphasizedDecelerate)
-        ) + scaleIn(
-            animationSpec = tween(240, easing = EmphasizedDecelerate),
-            initialScale = 0.97f
-        )) togetherWith (slideOutVertically(
-            animationSpec = tween(210, easing = EmphasizedAccelerate),
-            targetOffsetY = { fullHeight -> (fullHeight * 0.16f).toInt() }
+        fadeIn(
+            animationSpec = tween(150, easing = EmphasizedDecelerate)
+        ) togetherWith (slideOutVertically(
+            animationSpec = tween(150, easing = EmphasizedAccelerate),
+            targetOffsetY = { fullHeight -> (fullHeight * 0.04f).toInt() }
         ) + fadeOut(
-            animationSpec = tween(160, easing = FastOutLinearInEasing)
+            animationSpec = tween(110, easing = FastOutLinearInEasing)
         ))
 
-    /** Top-level drawer destination switch: gentle vertical micro-glide + crisp crossfade. */
+    /** Crisp crossfade with minimal settle for top-level drawer switches. */
     fun drawerDestinationTransition(): ContentTransform =
-        (fadeIn(
-            animationSpec = tween(220, easing = EmphasizedDecelerate)
-        ) + slideInVertically(
-            animationSpec = tween(220, easing = EmphasizedDecelerate),
-            initialOffsetY = { fullHeight -> (fullHeight * 0.03f).toInt().coerceIn(12, 36) }
-        )) togetherWith (fadeOut(
-            animationSpec = tween(130, easing = FastOutLinearInEasing)
-        ))
+        fadeIn(
+            animationSpec = tween(150, easing = EmphasizedDecelerate)
+        ) togetherWith fadeOut(
+            animationSpec = tween(100, easing = FastOutLinearInEasing)
+        )
 
-    /** Directional horizontal slide for tab / segmented control switches. */
+    /** Understated directional whisper for tab & mode switches. */
     fun tabSlideTransition(forward: Boolean): ContentTransform {
         val dir = if (forward) 1 else -1
         return (slideInHorizontally(
-            animationSpec = tween(220, easing = EmphasizedDecelerate),
-            initialOffsetX = { fullWidth -> (fullWidth * 0.14f * dir).toInt() }
+            animationSpec = tween(160, easing = EmphasizedDecelerate),
+            initialOffsetX = { fullWidth -> (fullWidth * 0.035f * dir).toInt() }
         ) + fadeIn(
-            animationSpec = tween(180, easing = EmphasizedDecelerate)
+            animationSpec = tween(140, easing = EmphasizedDecelerate)
         )) togetherWith (slideOutHorizontally(
-            animationSpec = tween(170, easing = EmphasizedAccelerate),
-            targetOffsetX = { fullWidth -> -(fullWidth * 0.10f * dir).toInt() }
+            animationSpec = tween(120, easing = EmphasizedAccelerate),
+            targetOffsetX = { fullWidth -> -(fullWidth * 0.025f * dir).toInt() }
         ) + fadeOut(
-            animationSpec = tween(130, easing = FastOutLinearInEasing)
+            animationSpec = tween(90, easing = FastOutLinearInEasing)
         ))
     }
 
-    /** Crisp toolbar title / search bar swap. */
-    fun toolbarSwapTransition(toSearch: Boolean): ContentTransform {
-        val dir = if (toSearch) 1 else -1
-        return (fadeIn(tween(180, easing = EmphasizedDecelerate)) + slideInHorizontally(
-            animationSpec = tween(210, easing = EmphasizedDecelerate),
-            initialOffsetX = { (it * 0.08f * dir).toInt() }
-        )) togetherWith (fadeOut(tween(120)) + slideOutHorizontally(
-            animationSpec = tween(150),
-            targetOffsetX = { -(it * 0.06f * dir).toInt() }
-        ))
-    }
+    /** Clean crossfade between toolbar title and search input. */
+    fun toolbarSwapTransition(toSearch: Boolean): ContentTransform =
+        fadeIn(tween(140, easing = EmphasizedDecelerate)) togetherWith
+            fadeOut(tween(90, easing = FastOutLinearInEasing))
 
-    /** Smooth top-bar title crossfade with subtle vertical slide. */
+    /** Clean crossfade for TopAppBar titles without vertical jumping. */
     fun titleSwapTransition(): ContentTransform =
-        (fadeIn(tween(190, easing = EmphasizedDecelerate)) + slideInVertically(
-            animationSpec = tween(190, easing = EmphasizedDecelerate),
-            initialOffsetY = { it / 3 }
-        )) togetherWith (fadeOut(tween(120)) + slideOutVertically(
-            animationSpec = tween(120),
-            targetOffsetY = { -it / 4 }
-        ))
+        fadeIn(tween(140, easing = EmphasizedDecelerate)) togetherWith
+            fadeOut(tween(90, easing = FastOutLinearInEasing))
 
-    /** Fluid panel / card expand & collapse (previews, split details, suggestion strips). */
+    /** Smooth, calm expand/collapse for previews, split breakdowns, and banners. */
     fun panelExpandEnter(): EnterTransition =
-        fadeIn(tween(180, easing = EmphasizedDecelerate)) +
+        fadeIn(tween(140, easing = EmphasizedDecelerate)) +
             expandVertically(
-                animationSpec = tween(220, easing = EmphasizedDecelerate),
+                animationSpec = tween(170, easing = EmphasizedDecelerate),
                 expandFrom = Alignment.Top
             )
 
     fun panelExpandExit(): ExitTransition =
-        fadeOut(tween(130, easing = FastOutLinearInEasing)) +
+        fadeOut(tween(100, easing = FastOutLinearInEasing)) +
             shrinkVertically(
-                animationSpec = tween(180, easing = EmphasizedAccelerate),
+                animationSpec = tween(140, easing = EmphasizedAccelerate),
                 shrinkTowards = Alignment.Top
             )
 
-    /** Bottom-anchored calculator keyboard entrance/exit. */
+    /** Clean bottom-anchored expand/collapse for calculator keyboards. */
     fun keyboardEnter(): EnterTransition =
-        fadeIn(tween(160, easing = EmphasizedDecelerate)) +
+        fadeIn(tween(120, easing = EmphasizedDecelerate)) +
             expandVertically(
-                animationSpec = tween(230, easing = EmphasizedDecelerate),
+                animationSpec = tween(170, easing = EmphasizedDecelerate),
                 expandFrom = Alignment.Bottom
-            ) +
-            slideInVertically(
-                animationSpec = tween(230, easing = EmphasizedDecelerate),
-                initialOffsetY = { it / 4 }
             )
 
     fun keyboardExit(): ExitTransition =
-        fadeOut(tween(120, easing = FastOutLinearInEasing)) +
+        fadeOut(tween(90, easing = FastOutLinearInEasing)) +
             shrinkVertically(
-                animationSpec = tween(180, easing = EmphasizedAccelerate),
+                animationSpec = tween(140, easing = EmphasizedAccelerate),
                 shrinkTowards = Alignment.Bottom
-            ) +
-            slideOutVertically(
-                animationSpec = tween(180, easing = EmphasizedAccelerate),
-                targetOffsetY = { it / 5 }
             )
 }
 
 /**
- * Non-interfering tactile press-scale micro-interaction.
- * Uses [PointerEventPass.Initial] without consuming events so ripples, clicks, and scrolls
- * remain completely untouched while giving buttons, FABs, and keycaps a crisp physical squish.
+ * Refined, barely perceptible tactile depress for compact interactive buttons & keycaps.
+ * Critically damped (zero bounce) and clamped to >= 0.97f so controls feel solid, never rubbery.
  */
 fun Modifier.tactilePress(
-    pressedScale: Float = 0.95f,
+    pressedScale: Float = 0.98f,
     enabled: Boolean = true
 ): Modifier = composed {
     if (!enabled) return@composed this
+    val refinedScale = pressedScale.coerceIn(0.97f, 0.995f)
     var isPressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) pressedScale else 1f,
+        targetValue = if (isPressed) refinedScale else 1f,
         animationSpec = spring(
-            dampingRatio = 0.58f,
+            dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessHigh
         ),
         label = "tactilePressScale"
@@ -289,7 +250,7 @@ fun Modifier.tactilePress(
 }
 
 /**
- * Animated toggle icon with a spring pop bounce + smooth tint morph (ideal for Favorite hearts & stars).
+ * Composed toggle icon with a subtle critically-damped settle and smooth tint morph (zero overshoot).
  */
 @Composable
 fun BouncyToggleIcon(
@@ -309,11 +270,11 @@ fun BouncyToggleIcon(
         if (!hasInitialized) {
             hasInitialized = true
         } else {
-            scaleAnim.snapTo(0.76f)
+            scaleAnim.snapTo(0.92f)
             scaleAnim.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
-                    dampingRatio = 0.42f,
+                    dampingRatio = Spring.DampingRatioNoBouncy,
                     stiffness = Spring.StiffnessMedium
                 )
             )
@@ -322,8 +283,8 @@ fun BouncyToggleIcon(
 
     val tint by animateColorAsState(
         targetValue = if (active) activeTint else inactiveTint,
-        animationSpec = tween(200),
-        label = "bouncyIconTint"
+        animationSpec = tween(160),
+        label = "toggleIconTint"
     )
 
     Icon(
@@ -354,16 +315,16 @@ fun AlvetakSnackbarHost(
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) { data: SnackbarData ->
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(12.dp),
             color = GnuCashDarkCardElevated,
-            border = BorderStroke(1.dp, GnuCashGreen.copy(alpha = 0.55f)),
-            shadowElevation = 8.dp,
+            border = BorderStroke(1.dp, GnuCashGreen.copy(alpha = 0.45f)),
+            shadowElevation = 6.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -371,7 +332,7 @@ fun AlvetakSnackbarHost(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = null,
                     tint = IncomeGreen,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(18.dp)
                 )
                 Text(
                     text = data.visuals.message,

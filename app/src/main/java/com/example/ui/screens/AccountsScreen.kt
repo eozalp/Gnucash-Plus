@@ -440,8 +440,8 @@ fun AccountsScreen(
         floatingActionButton = {
             AnimatedVisibility(
                 visible = !isSearchActive,
-                enter = scaleIn(AlvetakMotion.snappySpring()) + fadeIn(),
-                exit = scaleOut() + fadeOut()
+                enter = fadeIn(androidx.compose.animation.core.tween(150)),
+                exit = fadeOut(androidx.compose.animation.core.tween(100))
             ) {
                 FloatingActionButton(
                     onClick = {
@@ -657,7 +657,6 @@ fun GnuCashAccountCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .tactilePress(0.985f)
             .clip(RoundedCornerShape(4.dp))
             .clickable(onClick = onClick)
             .testTag("account_item_${account.id}"),

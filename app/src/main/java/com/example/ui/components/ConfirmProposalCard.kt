@@ -182,8 +182,8 @@ fun ConfirmProposalWidget(
                         ) {
                             androidx.compose.animation.AnimatedVisibility(
                                 visible = proposal.isSelected,
-                                enter = scaleIn(AlvetakMotion.bouncySpring()) + fadeIn(tween(120)),
-                                exit = scaleOut() + fadeOut(tween(100))
+                                enter = fadeIn(tween(120)),
+                                exit = fadeOut(tween(90))
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Check,
