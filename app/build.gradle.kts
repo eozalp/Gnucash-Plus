@@ -63,7 +63,25 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all { testTask ->
+        testTask.systemProperty("robolectric.offline", "true")
+        testTask.systemProperty(
+          "robolectric.dependency.dir",
+          layout.buildDirectory.dir("robolectric-sdks").get().asFile.absolutePath
+        )
+        testTask.testLogging {
+          events("failed", "skipped")
+          exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+          showExceptions = true
+          showCauses = true
+          showStackTraces = true
+        }
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
@@ -143,4 +161,21 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
+}
+
+// Pre-fetch Robolectric's Android 16 (SDK 36) pre-instrumented jar via Gradle's resilient
+// dependency resolver & build cache instead of Robolectric's runtime MavenArtifactFetcher.
+val robolectricSdk by configurations.creating { isTransitive = false }
+
+dependencies {
+  robolectricSdk("org.robolectric:android-all-instrumented:16-robolectric-13921718-i7")
+}
+
+val prepareRobolectricSdks by tasks.registering(Sync::class) {
+  from(robolectricSdk)
+  into(layout.buildDirectory.dir("robolectric-sdks"))
+}
+
+tasks.withType<Test>().configureEach {
+  dependsOn(prepareRobolectricSdks)
 }
