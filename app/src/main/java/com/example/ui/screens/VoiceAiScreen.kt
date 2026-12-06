@@ -402,50 +402,32 @@ fun VoiceAiScreen(
                 }
             }
 
-            // 3. RECENT ENTRIES HISTORY
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            // 3. ONLY ACTIVE FAILED/PENDING RETRY ITEMS (Never clutter with old processed entries)
+            val activeRetryMemos = voiceMemos.filter { it.status != VoiceMemoStatus.PROCESSED }
+            if (activeRetryMemos.isNotEmpty()) {
+                item {
                     SectionLabelRow(
                         title = if (pendingMemosCount > 0) {
                             "${strings.dailyVoiceQueueHeader} · ${String.format(strings.pendingCountFormat, pendingMemosCount)}"
                         } else {
-                            "${strings.dailyVoiceQueueHeader} (${voiceMemos.size})"
+                            "${strings.dailyVoiceQueueHeader} (${activeRetryMemos.size})"
                         },
-                        accentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        accentColor = ExpenseRed
                     )
-                    if (processedMemosCount > 0) {
-                        TextButton(onClick = onClearProcessedMemos) {
-                            Text(
-                                text = strings.clearProcessedMemos,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
                 }
-            }
-
-            if (voiceMemos.isEmpty()) {
+                items(activeRetryMemos, key = { it.id }) { memo ->
+                    VoiceMemoQueueItem(
+                        memo = memo,
+                        onRetry = { onRetryFailedMemo(memo) },
+                        onDelete = { onDeleteVoiceMemo(memo.id) }
+                    )
+                }
+            } else if (pendingProposals.isEmpty() && lastAutoRecordedBanner == null) {
                 item {
                     VoiceStudioEmptyCard(
                         title = strings.emptyVoiceQueueTitle,
                         subtitle = strings.emptyVoiceQueueSubtitle,
                         hint = strings.noProposalsHint
-                    )
-                }
-            } else {
-                items(voiceMemos, key = { it.id }) { memo ->
-                    VoiceMemoQueueItem(
-                        memo = memo,
-                        onRetry = { onRetryFailedMemo(memo) },
-                        onDelete = { onDeleteVoiceMemo(memo.id) }
                     )
                 }
             }

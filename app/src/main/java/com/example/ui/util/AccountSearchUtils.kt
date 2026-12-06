@@ -73,4 +73,33 @@ object AccountSearchUtils {
         }
         return result
     }
+
+    /**
+     * Builds GnuCash colon-delimited full path, e.g. "Varlık:#Nakit" or "Gider:Mutfak Ve Temizlik".
+     */
+    fun buildColonPath(accountId: String, byId: Map<String, Account>): String {
+        val parts = ArrayList<String>(4)
+        var current: Account? = byId[accountId]
+        var guard = 0
+        while (current != null && guard < 12) {
+            parts.add(current.name)
+            current = current.parentId?.let { byId[it] }
+            guard++
+        }
+        parts.reverse()
+        return parts.joinToString(":")
+    }
+
+    /**
+     * Builds a map of accountId -> full GnuCash colon path (e.g. "Gider:Fatura").
+     */
+    fun buildFullPathMap(accounts: List<Account>): Map<String, String> {
+        val byId = accounts.associateBy { it.id }
+        val result = HashMap<String, String>(accounts.size)
+        for (acc in accounts) {
+            result[acc.id] = buildColonPath(acc.id, byId)
+        }
+        return result
+    }
 }
+

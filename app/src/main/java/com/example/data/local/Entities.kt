@@ -27,7 +27,8 @@ data class AccountEntity(
     val gnuCashType: String? = null,
     val accountCode: String = "",
     val commoditySpace: String = "CURRENCY",
-    val commodityScu: Int = 100
+    val commodityScu: Int = 100,
+    val isFavorite: Boolean = false
 )
 
 @Entity(

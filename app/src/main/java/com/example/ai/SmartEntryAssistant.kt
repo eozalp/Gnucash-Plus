@@ -692,31 +692,7 @@ object SmartAutocompleteEngine {
 
         val out = mutableListOf<SmartSuggestion>()
 
-        // 8a. Learned Merchant Rules first
-        val matchingRules = merchantRules
-            .filter { rule ->
-                rule.normalizedKeyword.contains(normQuery) ||
-                    SmartLedgerParser.normalizeText(rule.displayTitle).contains(normQuery)
-            }
-            .sortedByDescending { it.hitCount }
-            .take(2)
-        for (rule in matchingRules) {
-            val toAcc = accountById[rule.toAccountId]
-            val sub = if (toAcc != null) "➔ ${toAcc.name}" else ""
-            out.add(
-                SmartSuggestion(
-                    id = "rule_${rule.normalizedKeyword}",
-                    label = "⚡ ${rule.displayTitle}",
-                    subtitle = sub,
-                    insertText = "${rule.displayTitle} ",
-                    replaceRange = replaceRange,
-                    kind = SuggestionKind.MERCHANT_RULE,
-                    accountId = rule.toAccountId
-                )
-            )
-        }
-
-        // 8b. Matching folders (for drill-down) & leaf accounts
+        // 8. Matching folders (for drill-down) & leaf accounts (never offer old entries)
         val scoredAccounts = rankAccountsForAutocomplete(
             query = normQuery,
             pool = activeAccounts,
@@ -814,30 +790,6 @@ object SmartAutocompleteEngine {
                 )
             )
         }
-
-        // Add top 2 learned merchant rules for instant 1-tap start
-        merchantRules
-            .sortedByDescending { it.hitCount }
-            .take(2)
-            .forEach { rule ->
-                val fromAcc = accountById[rule.fromAccountId]
-                val toAcc = accountById[rule.toAccountId]
-                if (fromAcc != null && toAcc != null) {
-                    val srcTag = formatTagInsertion("@", fromAcc.name)
-                    out.add(
-                        SmartSuggestion(
-                            id = "start_rule_${rule.normalizedKeyword}",
-                            label = "⚡ ${rule.displayTitle}",
-                            subtitle = "${fromAcc.name}➔${toAcc.name}",
-                            insertText = "$srcTag ${rule.displayTitle} ",
-                            replaceRange = 0 until 0,
-                            kind = SuggestionKind.MERCHANT_RULE,
-                            accountId = toAcc.id,
-                            currencyCode = rule.currencyCode
-                        )
-                    )
-                }
-            }
 
         return out.take(maxSuggestions)
     }

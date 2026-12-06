@@ -96,6 +96,7 @@ data class Account(
     val accountCode: String = "",
     val commoditySpace: String = "CURRENCY",
     val commodityScu: Int = 100,
+    val isFavorite: Boolean = false,
     val directBalanceCents: Long = 0L,
     val totalBalanceCents: Long = 0L,
     val totalBalanceBaseCents: Long = 0L,

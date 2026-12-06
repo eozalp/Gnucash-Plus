@@ -55,15 +55,28 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
 
+import com.example.data.local.BookManager
+import com.example.data.local.LedgerBook
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flatMapLatest
+
 enum class AppScreen {
-    VOICE_AI,
     ACCOUNTS,
+    VOICE_AI,
     LEDGER,
+    SCHEDULED,
     REPORTS,
     SETTINGS,
     AI_DIAGNOSTICS,
-    ACCOUNT_REGISTER
+    ACCOUNT_REGISTER,
+    TRANSACTION_EDITOR
 }
+
+data class TransactionEditorRequest(
+    val contextAccountId: String? = null,
+    val editingTransaction: TransactionWithSplits? = null,
+    val openSplitEditorInitially: Boolean = false
+)
 
 data class AutoRecordedToast(
     val transactionId: String,
@@ -127,11 +140,25 @@ sealed class LedgerExportState {
     data class Error(val message: String) : LedgerExportState()
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class GnuCashViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val database = AppDatabase.getInstance(application)
-    private val repository = GnuCashRepository(database.gnuCashDao(), database)
     private val sharedPrefs = application.getSharedPreferences("gnucash_prefs", Context.MODE_PRIVATE)
+    private val bookManager = BookManager(sharedPrefs)
+
+    private val _books = MutableStateFlow(bookManager.getBooks())
+    val books: StateFlow<List<LedgerBook>> = _books.asStateFlow()
+
+    private val _activeBook = MutableStateFlow(bookManager.getActiveBook())
+    val activeBook: StateFlow<LedgerBook> = _activeBook.asStateFlow()
+
+    private fun openRepoForBook(book: LedgerBook): GnuCashRepository {
+        val db = AppDatabase.getInstance(getApplication(), book.dbName)
+        return GnuCashRepository(db.gnuCashDao(), db)
+    }
+
+    private val _activeRepository = MutableStateFlow(openRepoForBook(_activeBook.value))
+    private val repository: GnuCashRepository get() = _activeRepository.value
 
     @Volatile
     private var cachedGrounding: GnuCashRepository.LedgerGroundingBundle =
@@ -158,12 +185,22 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     )
     val baseCurrency: StateFlow<String> = _baseCurrency.asStateFlow()
 
-    // Navigation
-    private val _currentScreen = MutableStateFlow(AppScreen.VOICE_AI)
+    // Navigation (Defaults to GnuCash Accounts hierarchy screen)
+    private val _currentScreen = MutableStateFlow(AppScreen.ACCOUNTS)
     val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
+
+    private val _accountsTabIndex = MutableStateFlow(1) // 0 = RECENT, 1 = ALL, 2 = FAVORITES
+    val accountsTabIndex: StateFlow<Int> = _accountsTabIndex.asStateFlow()
 
     private val _selectedAccountId = MutableStateFlow<String?>(null)
     val selectedAccountId: StateFlow<String?> = _selectedAccountId.asStateFlow()
+
+    private val _accountBackStack = MutableStateFlow<List<String>>(emptyList())
+
+    private val _transactionEditorRequest = MutableStateFlow<TransactionEditorRequest?>(null)
+    val transactionEditorRequest: StateFlow<TransactionEditorRequest?> = _transactionEditorRequest.asStateFlow()
+
+    private var screenBeforeEditor: AppScreen = AppScreen.ACCOUNTS
 
     // Passcode security
     private val _isLocked = MutableStateFlow(false)
@@ -221,19 +258,22 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     val debugLogCount: StateFlow<Int> = AppDebugLog.entriesCount
 
-    // Learned Merchant Memory & Historical FX
-    private val merchantRulesState = repository.merchantRulesFlow
+    // Learned Merchant Memory & Historical FX (Reactive across Book switches)
+    private val merchantRulesState = _activeRepository
+        .flatMapLatest { it.merchantRulesFlow }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val merchantRulesCount: StateFlow<Int> = merchantRulesState
         .map { it.size }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
-    val historicalRates: StateFlow<List<HistoricalRateEntity>> = repository.historicalRatesFlow
+    val historicalRates: StateFlow<List<HistoricalRateEntity>> = _activeRepository
+        .flatMapLatest { it.historicalRatesFlow }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Exchange Rates
-    val exchangeRates: StateFlow<List<ExchangeRate>> = repository.exchangeRatesFlow
+    val exchangeRates: StateFlow<List<ExchangeRate>> = _activeRepository
+        .flatMapLatest { it.exchangeRatesFlow }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val ratesMap: StateFlow<Map<String, Double>> = exchangeRates
@@ -247,14 +287,21 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             SupportedCurrencies.ALL.associate { it.code to it.defaultRateToTry }
         )
 
-    // Repository Flows
-    val accountsTree: StateFlow<List<Account>> = repository.observeAccountsTree(_baseCurrency)
+    // Repository Flows (Reactive across Book switches)
+    val accountsTree: StateFlow<List<Account>> = _activeRepository
+        .flatMapLatest { it.observeAccountsTree(_baseCurrency) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val flatAccounts: StateFlow<List<Account>> = repository.observeFlatAccounts(_baseCurrency)
+    val flatAccounts: StateFlow<List<Account>> = _activeRepository
+        .flatMapLatest { it.observeFlatAccounts(_baseCurrency) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val allTransactions: StateFlow<List<TransactionWithSplits>> = repository.transactionsFlow
+    val accountLastUsedMap: StateFlow<Map<String, Long>> = _activeRepository
+        .flatMapLatest { it.accountLastUsedFlow }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val allTransactions: StateFlow<List<TransactionWithSplits>> = _activeRepository
+        .flatMapLatest { it.transactionsFlow }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val newTransactionsSinceLastExport: StateFlow<Int> = combine(
@@ -265,13 +312,16 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
-    val scheduledTransactions: StateFlow<List<ScheduledTransaction>> = repository.scheduledTransactionsFlow
+    val scheduledTransactions: StateFlow<List<ScheduledTransaction>> = _activeRepository
+        .flatMapLatest { it.scheduledTransactionsFlow }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val voiceMemos: StateFlow<List<VoiceMemo>> = repository.voiceMemosFlow
+    val voiceMemos: StateFlow<List<VoiceMemo>> = _activeRepository
+        .flatMapLatest { it.voiceMemosFlow }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val pendingProposals: StateFlow<List<PendingAiProposal>> = repository.pendingProposalsFlow
+    val pendingProposals: StateFlow<List<PendingAiProposal>> = _activeRepository
+        .flatMapLatest { it.pendingProposalsFlow }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Background-Computed Rich Reports Dashboard (0 main-thread math, uses historical FX snapshots)
@@ -562,14 +612,119 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // --- Multi-Book Management ---
+    fun switchBook(bookId: String) {
+        val target = _books.value.firstOrNull { it.id == bookId } ?: return
+        if (target.id == _activeBook.value.id) return
+        bookManager.setActiveBookId(target.id)
+        _activeBook.value = target
+        _activeRepository.value = openRepoForBook(target)
+        _selectedAccountId.value = null
+        _accountBackStack.value = emptyList()
+        _currentScreen.value = AppScreen.ACCOUNTS
+        viewModelScope.launch {
+            repository.initializeIfNeeded(_language.value)
+            refreshParserGroundingCache()
+        }
+    }
+
+    fun createNewBook(name: String) {
+        val created = bookManager.createBook(name)
+        _books.value = bookManager.getBooks()
+        switchBook(created.id)
+    }
+
+    fun renameBook(bookId: String, newName: String) {
+        val updated = bookManager.renameBook(bookId, newName)
+        _books.value = updated
+        if (_activeBook.value.id == bookId) {
+            _activeBook.value = updated.firstOrNull { it.id == bookId } ?: _activeBook.value
+        }
+    }
+
+    fun deleteBook(bookId: String) {
+        val (remaining, removed) = bookManager.deleteBook(bookId)
+        if (removed == null) return
+        _books.value = remaining
+        AppDatabase.closeAndRemove(getApplication(), removed.dbName)
+        if (_activeBook.value.id == removed.id) {
+            val next = remaining.first()
+            _activeBook.value = next
+            _activeRepository.value = openRepoForBook(next)
+            _selectedAccountId.value = null
+            _accountBackStack.value = emptyList()
+            viewModelScope.launch {
+                repository.initializeIfNeeded(_language.value)
+                refreshParserGroundingCache()
+            }
+        }
+    }
+
     // --- Navigation & Preferences ---
     fun navigateTo(screen: AppScreen) {
+        if (screen != AppScreen.ACCOUNT_REGISTER) {
+            _accountBackStack.value = emptyList()
+        }
         _currentScreen.value = screen
     }
 
+    fun setAccountsTabIndex(index: Int) {
+        _accountsTabIndex.value = index.coerceIn(0, 2)
+    }
+
+    fun openAccountsTab(tabIndex: Int) {
+        _accountsTabIndex.value = tabIndex.coerceIn(0, 2)
+        _selectedAccountId.value = null
+        _accountBackStack.value = emptyList()
+        _currentScreen.value = AppScreen.ACCOUNTS
+    }
+
     fun openAccountRegister(accountId: String) {
+        val current = _selectedAccountId.value
+        if (_currentScreen.value == AppScreen.ACCOUNT_REGISTER && current != null && current != accountId) {
+            _accountBackStack.value = _accountBackStack.value + current
+        }
         _selectedAccountId.value = accountId
         _currentScreen.value = AppScreen.ACCOUNT_REGISTER
+    }
+
+    fun navigateUpFromAccountRegister() {
+        val stack = _accountBackStack.value
+        if (stack.isNotEmpty()) {
+            val previous = stack.last()
+            _accountBackStack.value = stack.dropLast(1)
+            _selectedAccountId.value = previous
+        } else {
+            _selectedAccountId.value = null
+            _currentScreen.value = AppScreen.ACCOUNTS
+        }
+    }
+
+    fun openTransactionEditor(
+        contextAccountId: String? = null,
+        editingTransaction: TransactionWithSplits? = null,
+        openSplitEditorInitially: Boolean = false
+    ) {
+        if (_currentScreen.value != AppScreen.TRANSACTION_EDITOR) {
+            screenBeforeEditor = _currentScreen.value
+        }
+        _transactionEditorRequest.value = TransactionEditorRequest(
+            contextAccountId = contextAccountId,
+            editingTransaction = editingTransaction,
+            openSplitEditorInitially = openSplitEditorInitially
+        )
+        _currentScreen.value = AppScreen.TRANSACTION_EDITOR
+    }
+
+    fun closeTransactionEditor() {
+        _transactionEditorRequest.value = null
+        _currentScreen.value = screenBeforeEditor
+    }
+
+    fun toggleAccountFavorite(accountId: String, isFavorite: Boolean) {
+        viewModelScope.launch {
+            repository.setAccountFavorite(accountId, isFavorite)
+        }
     }
 
     fun setLanguage(lang: AppLanguage) {

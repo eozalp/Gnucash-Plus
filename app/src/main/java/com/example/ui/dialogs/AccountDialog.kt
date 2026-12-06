@@ -62,6 +62,7 @@ fun AccountDialog(
     accountToEdit: Account? = null,
     defaultType: AccountType = AccountType.EXPENSE,
     defaultCurrency: String = SupportedCurrencies.DEFAULT_CODE,
+    initialParentId: String? = null,
     onDismiss: () -> Unit,
     onSave: (Account) -> Unit
 ) {
@@ -69,7 +70,7 @@ fun AccountDialog(
 
     var name by remember { mutableStateOf(accountToEdit?.name ?: "") }
     var type by remember { mutableStateOf(accountToEdit?.type ?: defaultType) }
-    var parentId by remember { mutableStateOf<String?>(accountToEdit?.parentId) }
+    var parentId by remember { mutableStateOf<String?>(accountToEdit?.parentId ?: initialParentId) }
     var currency by remember { mutableStateOf(accountToEdit?.currency ?: defaultCurrency) }
     var description by remember { mutableStateOf(accountToEdit?.description ?: "") }
     var isPlaceholder by remember { mutableStateOf(accountToEdit?.isPlaceholder ?: false) }
@@ -315,7 +316,9 @@ fun AccountDialog(
                                         currency = currency,
                                         colorHex = selectedColorHex,
                                         description = description.trim(),
-                                        isPlaceholder = isPlaceholder
+                                        isPlaceholder = isPlaceholder,
+                                        isHidden = accountToEdit?.isHidden ?: false,
+                                        isFavorite = accountToEdit?.isFavorite ?: false
                                     )
                                 )
                             }

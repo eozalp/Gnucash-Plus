@@ -7,6 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import java.util.concurrent.ConcurrentHashMap
 
 @Database(
     entities = [
@@ -20,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MerchantRuleEntity::class,
         HistoricalRateEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -28,8 +29,9 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun gnuCashDao(): GnuCashDao
 
     companion object {
-        @Volatile
-        private var INSTANCE: AppDatabase? = null
+        const val DEFAULT_DB_NAME = "gnucash_pocket.db"
+
+        private val instances = ConcurrentHashMap<String, AppDatabase>()
 
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -82,17 +84,32 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        fun getInstance(context: Context): AppDatabase {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `accounts` ADD COLUMN `isFavorite` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        fun getInstance(context: Context, dbName: String = DEFAULT_DB_NAME): AppDatabase {
+            val safeName = dbName.ifBlank { DEFAULT_DB_NAME }
+            return instances[safeName] ?: synchronized(this) {
+                instances[safeName] ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
-                    "gnucash_pocket.db"
+                    safeName
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
-                    .fallbackToDestructiveMigration()
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
-                    .also { INSTANCE = it }
+                    .also { instances[safeName] = it }
+            }
+        }
+
+        fun closeAndRemove(context: Context, dbName: String) {
+            if (dbName == DEFAULT_DB_NAME) return
+            synchronized(this) {
+                instances.remove(dbName)?.close()
+                context.applicationContext.deleteDatabase(dbName)
             }
         }
     }

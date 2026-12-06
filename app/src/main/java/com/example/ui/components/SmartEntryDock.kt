@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -383,20 +384,18 @@ fun SmartEntryDock(
                     .padding(horizontal = 12.dp, vertical = if (showCalculator) 6.dp else 10.dp),
                 verticalArrangement = Arrangement.spacedBy(if (showCalculator) 5.dp else 8.dp)
             ) {
-                // Upper contextual area (Live Preview + Autosuggestions) shrinks/scrolls if vertical space is tight,
-                // guaranteeing the composer row and all 6 rows of the Calculator Keyboard are NEVER clipped.
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(if (showCalculator) 5.dp else 8.dp)
+                // 1. Live Preview Slot (compact & scrollable so it NEVER pushes Autosuggestions or Composer off-screen)
+                AnimatedVisibility(
+                    visible = currentText.trim().length >= 2 && (livePreview != null || activeMathAtCursor != null),
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                    modifier = Modifier.weight(1f, fill = false)
                 ) {
-                    // 1. Borderless Interactive Live Preview Strip
-                    AnimatedVisibility(
-                        visible = currentText.trim().length >= 2 && (livePreview != null || activeMathAtCursor != null),
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = if (showCalculator) 108.dp else 184.dp)
+                            .verticalScroll(rememberScrollState())
                     ) {
                         LiveSmartPreviewCard(
                             preview = livePreview,
@@ -441,63 +440,63 @@ fun SmartEntryDock(
                             onEvaluateMath = { evaluateActiveMathInline() }
                         )
                     }
+                }
 
-                    // 2. Context-Guided Autosuggestion Strip (Borderless Tonal Pills)
-                    AnimatedVisibility(
-                        visible = autocompleteResult.suggestions.isNotEmpty(),
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically()
+                // 2. Context-Guided Autosuggestion Strip — ALWAYS PINNED outside verticalScroll so it is never obstructed!
+                AnimatedVisibility(
+                    visible = autocompleteResult.suggestions.isNotEmpty(),
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("autosuggestion_strip"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .testTag("autosuggestion_strip"),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (autocompleteResult.contextLabel.isNotBlank()) {
-                                Text(
-                                    text = autocompleteResult.contextLabel.uppercase(),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.6.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(start = 2.dp, end = 4.dp),
-                                    maxLines = 1
-                                )
-                            }
+                        if (autocompleteResult.contextLabel.isNotBlank()) {
+                            Text(
+                                text = autocompleteResult.contextLabel.uppercase(),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.6.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 2.dp, end = 4.dp),
+                                maxLines = 1
+                            )
+                        }
 
-                            autocompleteResult.suggestions.forEach { sug ->
-                                SuggestionChipItem(
-                                    suggestion = sug,
-                                    primaryAccent = primaryAccent,
-                                    dateAccent = dateAccent,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        if (sug.id == SmartAutocompleteEngine.DATE_CALENDAR_PICKER_ID) {
-                                            activePickerMode = PreviewPickerMode.NONE
-                                            showDatePickerDialog = true
-                                        } else {
-                                            val prevText = inputValue.text
-                                            val prevCursor = inputValue.selection.end
-                                            val updated = replaceRangeAtCursor(
-                                                start = sug.replaceRange.first,
-                                                end = sug.replaceRange.last + 1,
-                                                insertion = sug.insertText
-                                            )
-                                            applyAutoSwitchIfEnabled(
-                                                newValue = updated,
-                                                trigger = SmartInputTrigger.PICKED_SUGGESTION,
-                                                previousText = prevText,
-                                                previousCursorPos = prevCursor,
-                                                suggestionKind = sug.kind,
-                                                insertedText = sug.insertText
-                                            )
-                                        }
+                        autocompleteResult.suggestions.forEach { sug ->
+                            SuggestionChipItem(
+                                suggestion = sug,
+                                primaryAccent = primaryAccent,
+                                dateAccent = dateAccent,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (sug.id == SmartAutocompleteEngine.DATE_CALENDAR_PICKER_ID) {
+                                        activePickerMode = PreviewPickerMode.NONE
+                                        showDatePickerDialog = true
+                                    } else {
+                                        val prevText = inputValue.text
+                                        val prevCursor = inputValue.selection.end
+                                        val updated = replaceRangeAtCursor(
+                                            start = sug.replaceRange.first,
+                                            end = sug.replaceRange.last + 1,
+                                            insertion = sug.insertText
+                                        )
+                                        applyAutoSwitchIfEnabled(
+                                            newValue = updated,
+                                            trigger = SmartInputTrigger.PICKED_SUGGESTION,
+                                            previousText = prevText,
+                                            previousCursorPos = prevCursor,
+                                            suggestionKind = sug.kind,
+                                            insertedText = sug.insertText
+                                        )
                                     }
-                                )
-                            }
+                                }
+                            )
                         }
                     }
                 }
@@ -711,7 +710,7 @@ fun SmartEntryDock(
                                     }
                                     .testTag("voice_manual_input"),
                                 shape = RoundedCornerShape(16.dp),
-                                maxLines = if (showCalculator) 2 else 3,
+                                maxLines = 2,
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 14.sp,
@@ -952,6 +951,7 @@ private fun LiveSmartPreviewCard(
                             },
                             modifier = Modifier
                                 .weight(1f, fill = false)
+                                .widthIn(max = 128.dp)
                                 .testTag("preview_pick_source_pill")
                         ) {
                             Text(
@@ -995,6 +995,7 @@ private fun LiveSmartPreviewCard(
                             },
                             modifier = Modifier
                                 .weight(1f, fill = false)
+                                .widthIn(max = 128.dp)
                                 .testTag("preview_pick_target_pill")
                         ) {
                             Text(
@@ -1179,13 +1180,16 @@ private fun LiveSmartPreviewCard(
                                         Surface(
                                             onClick = { onPickSourceAccount(acc) },
                                             shape = RoundedCornerShape(10.dp),
-                                            color = primaryAccent.copy(alpha = 0.14f)
+                                            color = primaryAccent.copy(alpha = 0.14f),
+                                            modifier = Modifier.widthIn(max = 152.dp)
                                         ) {
                                             Text(
                                                 text = "@${acc.name}",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                                             )
                                         }
@@ -1203,13 +1207,16 @@ private fun LiveSmartPreviewCard(
                                         Surface(
                                             onClick = { onPickTargetAccount(acc) },
                                             shape = RoundedCornerShape(10.dp),
-                                            color = IncomeGreen.copy(alpha = 0.14f)
+                                            color = IncomeGreen.copy(alpha = 0.14f),
+                                            modifier = Modifier.widthIn(max = 152.dp)
                                         ) {
                                             Text(
                                                 text = "#${acc.name}",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                                             )
                                         }
@@ -1370,6 +1377,7 @@ private fun SuggestionChipItem(
         color = accent.copy(alpha = 0.13f),
         modifier = Modifier
             .heightIn(min = 38.dp)
+            .widthIn(max = 164.dp)
             .testTag("suggestion_${suggestion.id}")
     ) {
         Row(

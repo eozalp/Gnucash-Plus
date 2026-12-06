@@ -504,6 +504,7 @@ class GnuCashRepository(
                 accountCode = entity.accountCode,
                 commoditySpace = entity.commoditySpace,
                 commodityScu = entity.commodityScu,
+                isFavorite = entity.isFavorite,
                 directBalanceCents = direct,
                 totalBalanceCents = direct,
                 totalBalanceBaseCents = directBase
@@ -588,6 +589,7 @@ class GnuCashRepository(
                 accountCode = entity.accountCode,
                 commoditySpace = entity.commoditySpace,
                 commodityScu = entity.commodityScu,
+                isFavorite = entity.isFavorite,
                 directBalanceCents = direct,
                 totalBalanceCents = direct,
                 totalBalanceBaseCents = directBase
@@ -923,13 +925,22 @@ class GnuCashRepository(
                 gnuCashType = e.gnuCashType,
                 accountCode = e.accountCode,
                 commoditySpace = e.commoditySpace,
-                commodityScu = e.commodityScu
+                commodityScu = e.commodityScu,
+                isFavorite = e.isFavorite
             )
         }
     }
 
     suspend fun getAccountUsageCounts(): Map<String, Int> = withContext(Dispatchers.IO) {
         dao.getAccountUsageCounts().associate { it.accountId to it.usageCount }
+    }
+
+    val accountLastUsedFlow: Flow<Map<String, Long>> = dao.getAccountLastUsedFlow()
+        .map { list -> list.associate { it.accountId to it.lastUsedAt } }
+        .flowOn(Dispatchers.Default)
+
+    suspend fun setAccountFavorite(accountId: String, isFavorite: Boolean) = withContext(Dispatchers.IO) {
+        dao.setAccountFavorite(accountId, isFavorite)
     }
 
     suspend fun saveAccount(account: Account) = withContext(Dispatchers.IO) {
@@ -946,7 +957,8 @@ class GnuCashRepository(
             gnuCashType = account.gnuCashType,
             accountCode = account.accountCode,
             commoditySpace = account.commoditySpace,
-            commodityScu = account.commodityScu
+            commodityScu = account.commodityScu,
+            isFavorite = account.isFavorite
         )
         dao.insertAccount(entity)
     }

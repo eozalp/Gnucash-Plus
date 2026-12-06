@@ -1024,9 +1024,10 @@ class ExampleUnitTest {
         assertTrue("Expected child accounts under 110 Mal", nestedSugs.any { it.label == "Gümüş Yüzük" })
         assertTrue("Expected child accounts under 110 Mal", nestedSugs.any { it.label == "Bijuteri" })
 
-        // 4. Learned merchant rule autocomplete on `sta`
+        // 4. Old merchant entries are NOT offered in autocomplete or starter suggestions
+        assertTrue(starters.none { it.kind == SuggestionKind.MERCHANT_RULE })
         val merchSugs = SmartAutocompleteEngine.suggest("@nakit 180 sta", 14, accounts, rules)
-        assertTrue(merchSugs.any { it.kind == SuggestionKind.MERCHANT_RULE && it.label.contains("Starbucks") })
+        assertTrue(merchSugs.none { it.kind == SuggestionKind.MERCHANT_RULE })
 
         // 5. Quote-aware nested drill-down inside `@"110 Mal>` preserves opening quote & replaces full tag cleanly
         val quotedPath = "@\"110 Mal>"

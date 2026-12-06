@@ -16,6 +16,11 @@ data class AccountUsageCount(
     val usageCount: Int
 )
 
+data class AccountLastUsed(
+    val accountId: String,
+    val lastUsedAt: Long
+)
+
 @Dao
 interface GnuCashDao {
 
@@ -40,6 +45,9 @@ interface GnuCashDao {
 
     @Delete
     suspend fun deleteAccount(account: AccountEntity)
+
+    @Query("UPDATE accounts SET isFavorite = :isFavorite WHERE id = :accountId")
+    suspend fun setAccountFavorite(accountId: String, isFavorite: Boolean)
 
     @Query("SELECT COUNT(*) FROM accounts")
     suspend fun getAccountCount(): Int
@@ -87,6 +95,17 @@ interface GnuCashDao {
 
     @Query("SELECT accountId, COUNT(*) AS usageCount FROM splits GROUP BY accountId")
     suspend fun getAccountUsageCounts(): List<AccountUsageCount>
+
+    @Query(
+        """
+        SELECT s.accountId AS accountId, MAX(t.timestamp) AS lastUsedAt
+        FROM splits s
+        INNER JOIN transactions t ON s.transactionId = t.id
+        GROUP BY s.accountId
+        ORDER BY lastUsedAt DESC
+        """
+    )
+    fun getAccountLastUsedFlow(): Flow<List<AccountLastUsed>>
 
     @Transaction
     suspend fun insertTransactionWithSplits(

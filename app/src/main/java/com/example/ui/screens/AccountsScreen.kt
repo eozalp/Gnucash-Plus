@@ -1,496 +1,470 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreditCard
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MonetizationOn
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TrendingDown
 import androidx.compose.material.icons.filled.TrendingUp
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
 import com.example.model.Account
 import com.example.model.AccountType
 import com.example.ui.dialogs.AccountDialog
+import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
-import com.example.ui.theme.DeepVaultBright
-import com.example.ui.theme.DeepVaultDark
-import com.example.ui.theme.DeepVaultMid
 import com.example.ui.theme.ExpenseRed
-import com.example.ui.theme.ForestGreenPrimary
-import com.example.ui.theme.GoldShimmer
-import com.example.ui.theme.GoldenCoin
+import com.example.ui.theme.GnuCashDarkBg
+import com.example.ui.theme.GnuCashDarkCard
+import com.example.ui.theme.GnuCashGreen
+import com.example.ui.theme.GnuCashOrange
 import com.example.ui.theme.IncomeGreen
-import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.SpaceGroteskFontFamily
+import com.example.ui.theme.resolveAccountAccentColor
 import com.example.ui.util.AccountSearchUtils
 import com.example.ui.util.CurrencyUtils
 
+/**
+ * Exact GnuCash Android Accounts screen:
+ * - Forest Green (#2E7D32) TopAppBar with Navigation Drawer button, Title, Smart Input shortcut, Search, Visibility toggle
+ * - 3-tab strip (RECENT | ALL | FAVORITES) with classic Orange (#FF9800) underline indicator
+ * - Dark Charcoal (#1C1C1C) canvas with flat #2E2E2E Account Cards + 5dp left accent strip
+ * - Classic Orange (#FF9800) circular '+' FAB
+ */
 @Composable
 fun AccountsScreen(
     accountsTree: List<Account>,
     flatAccounts: List<Account>,
-    netWorth: Long,
-    totalAssets: Long,
-    totalLiabilities: Long,
+    accountLastUsedMap: Map<String, Long>,
     baseCurrency: String,
+    selectedTabIndex: Int,
+    onSelectTab: (Int) -> Unit,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
+    pendingProposalCount: Int,
+    onOpenDrawer: () -> Unit,
+    onOpenSmartInput: () -> Unit,
     onOpenAccountRegister: (String) -> Unit,
+    onQuickAddTransaction: (String) -> Unit,
+    onToggleFavorite: (String, Boolean) -> Unit,
     onSaveAccount: (Account) -> Unit,
     onDeleteAccount: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val isTr = strings.language == AppLanguage.TURKISH
+
+    var isSearchActive by remember { mutableStateOf(searchQuery.isNotBlank()) }
+    var hideZeroOrHidden by remember { mutableStateOf(false) }
     var showNewAccountDialog by remember { mutableStateOf(false) }
     var accountToEdit by remember { mutableStateOf<Account?>(null) }
-    var selectedTypeFilter by remember { mutableStateOf<AccountType?>(null) }
-    val expandedMap = remember { mutableStateMapOf<String, Boolean>() }
-    val isLargeTree = flatAccounts.size > 35
-    val defaultExpandDepth = if (isLargeTree) 0 else 2
+    var accountToDelete by remember { mutableStateOf<Account?>(null) }
+
+    val fullPathMap = remember(flatAccounts) { AccountSearchUtils.buildFullPathMap(flatAccounts) }
     val parentNameMap = remember(flatAccounts) { AccountSearchUtils.buildParentNameMap(flatAccounts) }
-
-    val visibleRows = remember(
-        accountsTree,
-        searchQuery,
-        selectedTypeFilter,
-        expandedMap.toMap(),
-        defaultExpandDepth,
-        parentNameMap
-    ) {
-        val out = mutableListOf<VisibleAccountRow>()
-        val isFiltering = searchQuery.isNotBlank() || selectedTypeFilter != null
-
-        fun filterTree(acc: Account): Account? {
-            if (!isFiltering) return acc
-            val typeOk = selectedTypeFilter == null || acc.type == selectedTypeFilter
-            val queryOk = searchQuery.isBlank() || AccountSearchUtils.matchesAccount(
-                account = acc,
-                rawQuery = searchQuery,
-                parentName = parentNameMap[acc.id].orEmpty(),
-                typeLabel = strings.accountTypeName(acc.type)
-            )
-            val selfMatches = typeOk && queryOk
-            val matchingChildren = acc.subAccounts.mapNotNull { filterTree(it) }
-            return if (selfMatches || matchingChildren.isNotEmpty()) {
-                val childrenToKeep = if (selfMatches && selectedTypeFilter == null && searchQuery.isNotBlank()) {
-                    acc.subAccounts
-                } else {
-                    matchingChildren
-                }
-                acc.copy(subAccounts = childrenToKeep)
-            } else {
-                null
-            }
-        }
-
-        fun flatten(acc: Account, depth: Int) {
-            val hasChildren = acc.subAccounts.isNotEmpty()
-            val isExpanded = if (isFiltering) true else (expandedMap[acc.id] ?: (depth < defaultExpandDepth))
-            out.add(
-                VisibleAccountRow(
-                    account = acc,
-                    depth = depth,
-                    hasChildren = hasChildren,
-                    childCount = acc.subAccounts.size,
-                    isExpanded = isExpanded
-                )
-            )
-            if (hasChildren && isExpanded) {
-                acc.subAccounts.forEach { child -> flatten(child, depth + 1) }
-            }
-        }
-
-        accountsTree.mapNotNull { filterTree(it) }.forEach { root -> flatten(root, 0) }
-        out
+    val childCountMap = remember(flatAccounts) {
+        flatAccounts.groupingBy { it.parentId }.eachCount()
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 92.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // Luxury Vault Net Worth Hero Card
-            item {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("net_worth_card"),
-                    shape = RoundedCornerShape(26.dp),
-                    colors = CardDefaults.cardColors(containerColor = DeepVaultDark),
-                    border = BorderStroke(1.2.dp, GoldShimmer.copy(alpha = 0.45f)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
-                ) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_vault_hero_bg_1796403067071),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .matchParentSize()
-                                .graphicsLayer {
-                                    scaleX = 1.26f
-                                    scaleY = 1.26f
-                                    alpha = 0.56f
-                                }
-                        )
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            DeepVaultDark.copy(alpha = 0.84f),
-                                            DeepVaultMid.copy(alpha = 0.55f),
-                                            DeepVaultBright.copy(alpha = 0.35f)
-                                        )
-                                    )
-                                )
-                        )
-
-                        Column(modifier = Modifier.padding(20.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = Color.White.copy(alpha = 0.14f)
-                                ) {
-                                    Text(
-                                        text = "${strings.netWorthHeader} · $baseCurrency",
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 10.sp,
-                                        color = GoldShimmer,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.8.sp,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(GoldShimmer.copy(alpha = 0.2f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.MonetizationOn,
-                                        contentDescription = null,
-                                        tint = GoldShimmer,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            Text(
-                                text = CurrencyUtils.formatCents(netWorth, baseCurrency, strings.language.locale),
-                                fontFamily = SpaceGroteskFontFamily,
-                                fontSize = 34.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.8).sp,
-                                color = Color.White
-                            )
-
-                            Spacer(modifier = Modifier.height(16.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = Color.White.copy(alpha = 0.11f),
-                                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color(0xFF6EF0BD))
-                                            )
-                                            Text(
-                                                strings.totalAssets,
-                                                color = Color.White.copy(alpha = 0.78f),
-                                                style = MaterialTheme.typography.labelSmall
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            CurrencyUtils.formatCents(totalAssets, baseCurrency, strings.language.locale),
-                                            fontFamily = SpaceGroteskFontFamily,
-                                            fontSize = 15.sp,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = Color.White.copy(alpha = 0.11f),
-                                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color(0xFFFF9E9E))
-                                            )
-                                            Text(
-                                                strings.totalLiabilities,
-                                                color = Color.White.copy(alpha = 0.78f),
-                                                style = MaterialTheme.typography.labelSmall
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            CurrencyUtils.formatCents(totalLiabilities, baseCurrency, strings.language.locale),
-                                            fontFamily = SpaceGroteskFontFamily,
-                                            fontSize = 15.sp,
-                                            color = Color(0xFFFFD6D6),
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Soft Pill Instant Search Bar + Type Filter Chips
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = onSearchQueryChange,
-                        leadingIcon = {
-                            Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { onSearchQueryChange("") },
-                                    modifier = Modifier.testTag("accounts_search_clear")
-                                ) {
-                                    Icon(Icons.Default.Clear, contentDescription = strings.clearFiltersButton)
-                                }
-                            }
-                        },
-                        placeholder = { Text(strings.searchAccountsPlaceholder) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("accounts_search_field"),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        singleLine = true
+    val displayedAccounts = remember(
+        accountsTree,
+        flatAccounts,
+        accountLastUsedMap,
+        selectedTabIndex,
+        searchQuery,
+        isSearchActive,
+        hideZeroOrHidden,
+        parentNameMap
+    ) {
+        val baseList = when {
+            isSearchActive && searchQuery.isNotBlank() -> {
+                flatAccounts.filter { acc ->
+                    AccountSearchUtils.matchesAccount(
+                        account = acc,
+                        rawQuery = searchQuery,
+                        parentName = fullPathMap[acc.id].orEmpty(),
+                        typeLabel = strings.accountTypeName(acc.type)
                     )
-
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        item {
-                            FilterChip(
-                                selected = selectedTypeFilter == null,
-                                onClick = { selectedTypeFilter = null },
-                                label = { Text(strings.filterAllTypes, fontSize = 12.sp) }
-                            )
-                        }
-                        items(AccountType.entries) { accType ->
-                            FilterChip(
-                                selected = selectedTypeFilter == accType,
-                                onClick = {
-                                    selectedTypeFilter = if (selectedTypeFilter == accType) null else accType
-                                },
-                                label = { Text(strings.accountTypeName(accType), fontSize = 12.sp) }
-                            )
-                        }
-                    }
-                }
+                }.sortedBy { it.name.lowercase() }
             }
+            selectedTabIndex == 0 -> {
+                // RECENT: accounts with recorded activity ordered by most recent timestamp
+                val used = flatAccounts
+                    .filter { !it.isPlaceholder && accountLastUsedMap.containsKey(it.id) }
+                    .sortedByDescending { accountLastUsedMap[it.id] ?: 0L }
+                if (used.isNotEmpty()) used
+                else flatAccounts.filter { !it.isPlaceholder }.take(15)
+            }
+            selectedTabIndex == 2 -> {
+                // FAVORITES: accounts starred with heart
+                flatAccounts
+                    .filter { it.isFavorite }
+                    .sortedBy { it.name.lowercase() }
+            }
+            else -> {
+                // ALL: top-level root accounts (GnuCash exact drill-down hierarchy)
+                accountsTree.sortedBy { it.name.lowercase() }
+            }
+        }
 
-            item {
+        if (hideZeroOrHidden) {
+            baseList.filter { acc ->
+                !acc.isHidden && (acc.totalBalanceCents != 0L || acc.totalBalanceBaseCents != 0L || (childCountMap[acc.id] ?: 0) > 0)
+            }
+        } else {
+            baseList.filter { !it.isHidden }
+        }
+    }
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = GnuCashDarkBg,
+        topBar = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(GnuCashGreen)
+                    .statusBarsPadding()
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .height(56.dp)
+                        .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    if (isSearchActive) {
+                        IconButton(
+                            onClick = {
+                                isSearchActive = false
+                                onSearchQueryChange("")
+                            },
+                            modifier = Modifier.testTag("accounts_search_back")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = if (isTr) "Geri" else "Back",
+                                tint = Color.White
+                            )
+                        }
                         Box(
                             modifier = Modifier
-                                .width(4.dp)
-                                .height(14.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(MaterialTheme.colorScheme.primary)
-                        )
-                        Text(
-                            text = strings.chartOfAccountsHeader,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp
-                        )
-                    }
-                    Text(
-                        text = "${visibleRows.size} / ${flatAccounts.size}",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+                                .weight(1f)
+                                .padding(horizontal = 4.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = strings.searchAccountsPlaceholder,
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    fontSize = 17.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = onSearchQueryChange,
+                                singleLine = true,
+                                cursorBrush = SolidColor(GnuCashOrange),
+                                textStyle = TextStyle(
+                                    color = Color.White,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Normal
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("accounts_search_field")
+                            )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onSearchQueryChange("") },
+                                modifier = Modifier.testTag("accounts_search_clear")
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = strings.clearFiltersButton, tint = Color.White)
+                            }
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onOpenDrawer,
+                            modifier = Modifier.testTag("accounts_drawer_button")
+                        ) {
+                            Icon(
+                                Icons.Default.Menu,
+                                contentDescription = "Menu",
+                                tint = Color.White
+                            )
+                        }
 
-            if (visibleRows.isEmpty()) {
-                item {
-                    Card(
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
+                        Text(
+                            text = if (isTr) "Hesaplar" else "Accounts",
+                            color = Color.White,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .weight(1f)
+                                .padding(start = 12.dp)
+                        )
+
+                        // Quick Smart Input action in toolbar
+                        IconButton(
+                            onClick = onOpenSmartInput,
+                            modifier = Modifier.testTag("accounts_smart_input_button")
+                        ) {
+                            if (pendingProposalCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge(
+                                            containerColor = GnuCashOrange,
+                                            contentColor = Color.White
+                                        ) {
+                                            Text(pendingProposalCount.toString(), fontSize = 10.sp)
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Default.Bolt,
+                                        contentDescription = strings.navVoiceAi,
+                                        tint = Color.White
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    Icons.Default.Bolt,
+                                    contentDescription = strings.navVoiceAi,
+                                    tint = Color.White
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { isSearchActive = true },
+                            modifier = Modifier.testTag("accounts_search_toggle")
                         ) {
                             Icon(
                                 Icons.Default.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(32.dp)
+                                contentDescription = strings.searchAccountsPlaceholder,
+                                tint = Color.White
                             )
-                            Text(strings.noMatchingAccounts, fontWeight = FontWeight.SemiBold)
-                            if (searchQuery.isNotBlank() || selectedTypeFilter != null) {
-                                TextButton(
-                                    onClick = {
-                                        onSearchQueryChange("")
-                                        selectedTypeFilter = null
-                                    }
-                                ) {
-                                    Text(strings.clearFiltersButton)
-                                }
-                            }
+                        }
+
+                        IconButton(
+                            onClick = { hideZeroOrHidden = !hideZeroOrHidden },
+                            modifier = Modifier.testTag("accounts_visibility_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (hideZeroOrHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                contentDescription = if (isTr) "Sıfır bakiyeleri gizle" else "Toggle zero balances",
+                                tint = Color.White.copy(alpha = if (hideZeroOrHidden) 1f else 0.85f)
+                            )
                         }
                     }
                 }
-            } else {
-                items(visibleRows, key = { it.account.id }) { row ->
-                    AccountRowItem(
-                        row = row,
+
+                // Classic GnuCash 3-tab strip: RECENT | ALL | FAVORITES
+                if (!isSearchActive) {
+                    val tabTitles = if (isTr) {
+                        listOf("SON", "TÜMÜ", "FAVORİLER")
+                    } else {
+                        listOf("RECENT", "ALL", "FAVORITES")
+                    }
+                    TabRow(
+                        selectedTabIndex = selectedTabIndex,
+                        containerColor = GnuCashGreen,
+                        contentColor = Color.White,
+                        indicator = { tabPositions ->
+                            if (selectedTabIndex in tabPositions.indices) {
+                                TabRowDefaults.SecondaryIndicator(
+                                    modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTabIndex]),
+                                    height = 3.dp,
+                                    color = GnuCashOrange
+                                )
+                            }
+                        },
+                        divider = {}
+                    ) {
+                        tabTitles.forEachIndexed { index, title ->
+                            val selected = selectedTabIndex == index
+                            Tab(
+                                selected = selected,
+                                onClick = { onSelectTab(index) },
+                                modifier = Modifier.testTag("accounts_tab_$index"),
+                                text = {
+                                    Text(
+                                        text = title,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+                                        letterSpacing = 0.6.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = { showNewAccountDialog = true },
+                containerColor = GnuCashOrange,
+                contentColor = Color.White,
+                shape = CircleShape,
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .testTag("add_account_fab")
+            ) {
+                Icon(
+                    Icons.Default.Add,
+                    contentDescription = strings.addAccount,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        }
+    ) { innerPadding ->
+        if (displayedAccounts.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = when {
+                            isSearchActive -> Icons.Default.Search
+                            selectedTabIndex == 2 -> Icons.Default.FavoriteBorder
+                            else -> Icons.Default.Folder
+                        },
+                        contentDescription = null,
+                        tint = Color(0xFF757575),
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Text(
+                        text = when {
+                            isSearchActive -> strings.noMatchingAccounts
+                            selectedTabIndex == 2 -> if (isTr) "Henüz favori hesap yok" else "No favorite accounts yet"
+                            selectedTabIndex == 0 -> if (isTr) "Son kullanılan hesap yok" else "No recent accounts"
+                            else -> if (isTr) "Hesap bulunamadı" else "No accounts found"
+                        },
+                        color = Color(0xFFBDBDBD),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    if (selectedTabIndex == 2) {
+                        Text(
+                            text = if (isTr) "Favorilere eklemek için herhangi bir hesaptaki kalp simgesine dokunun"
+                            else "Tap the heart icon on any account to pin it here",
+                            color = Color(0xFF8A8A8A),
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 92.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(displayedAccounts, key = { it.id }) { account ->
+                    val subCount = childCountMap[account.id] ?: account.subAccounts.size
+                    val showPathSubtitle = isSearchActive || selectedTabIndex == 0 || selectedTabIndex == 2
+                    val pathParent = if (showPathSubtitle) {
+                        fullPathMap[account.id]?.substringBeforeLast(":", "")?.takeIf { it.isNotBlank() }
+                    } else null
+
+                    GnuCashAccountCard(
+                        account = account,
+                        subAccountCount = subCount,
+                        parentPathSubtitle = pathParent,
                         baseCurrency = baseCurrency,
-                        onToggleExpand = { expandedMap[row.account.id] = !row.isExpanded },
-                        onOpenRegister = onOpenAccountRegister,
-                        onEditAccount = { accountToEdit = it }
+                        onClick = { onOpenAccountRegister(account.id) },
+                        onToggleFavorite = { onToggleFavorite(account.id, !account.isFavorite) },
+                        onQuickAddTransaction = { onQuickAddTransaction(account.id) },
+                        onEdit = { accountToEdit = account },
+                        onDelete = { accountToDelete = account }
                     )
                 }
             }
-        }
-
-        FloatingActionButton(
-            onClick = { showNewAccountDialog = true },
-            containerColor = ForestGreenPrimary,
-            contentColor = Color.White,
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(20.dp)
-                .testTag("add_account_fab")
-        ) {
-            Icon(Icons.Default.Add, contentDescription = strings.addAccount)
         }
     }
 
@@ -510,174 +484,251 @@ fun AccountsScreen(
             }
         )
     }
+
+    accountToDelete?.let { acc ->
+        AlertDialog(
+            onDismissRequest = { accountToDelete = null },
+            title = { Text(if (isTr) "Hesabı Sil" else "Delete Account") },
+            text = {
+                Text(
+                    if (isTr) "\"${acc.name}\" hesabını silmek istediğinizden emin misiniz?"
+                    else "Are you sure you want to delete \"${acc.name}\"?"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteAccount(acc.id)
+                        accountToDelete = null
+                    }
+                ) {
+                    Text(if (isTr) "Sil" else "Delete", color = ExpenseRed, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { accountToDelete = null }) {
+                    Text(strings.cancel)
+                }
+            }
+        )
+    }
 }
 
-private data class VisibleAccountRow(
-    val account: Account,
-    val depth: Int,
-    val hasChildren: Boolean,
-    val childCount: Int,
-    val isExpanded: Boolean
-)
-
+/**
+ * Exact GnuCash Android flat dark account card (#2E2E2E) with 5dp left accent bar,
+ * Account Name, sub-account count or path, Heart favorite toggle, colored balance,
+ * quick '+' add-transaction icon, and '⋮' overflow menu.
+ * Shared across root AccountsScreen and AccountRegisterScreen (SUB-ACCOUNTS tab).
+ */
 @Composable
-private fun AccountRowItem(
-    row: VisibleAccountRow,
+fun GnuCashAccountCard(
+    account: Account,
+    subAccountCount: Int,
+    parentPathSubtitle: String?,
     baseCurrency: String,
-    onToggleExpand: () -> Unit,
-    onOpenRegister: (String) -> Unit,
-    onEditAccount: (Account) -> Unit
+    onClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onQuickAddTransaction: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
-    val account = row.account
-    val depth = row.depth
-    val hasChildren = row.hasChildren
-    val isExpanded = row.isExpanded
-    val typeColor = CurrencyUtils.getAccountTypeColor(account.type)
-    val indentDp = (depth.coerceAtMost(5) * 14).dp
+    val isTr = strings.language == AppLanguage.TURKISH
+    val stripColor = resolveAccountAccentColor(account)
+    var menuExpanded by remember { mutableStateOf(false) }
 
-    Card(
-        modifier = Modifier
+    val displayCents = if (account.isPlaceholder) account.totalBalanceBaseCents else account.totalBalanceCents
+    val displayCurrency = if (account.isPlaceholder) baseCurrency else account.currency
+    val balanceColor = when {
+        displayCents == 0L -> Color(0xFFA0A0A0)
+        account.type == AccountType.EXPENSE -> ExpenseRed
+        account.type == AccountType.LIABILITY -> if (displayCents > 0L) ExpenseRed else IncomeGreen
+        account.type == AccountType.INCOME -> if (displayCents >= 0L) IncomeGreen else ExpenseRed
+        account.type == AccountType.ASSET -> if (displayCents >= 0L) IncomeGreen else ExpenseRed
+        else -> Color(0xFFD0D0D0)
+    }
+
+    val formattedBalance = remember(displayCents, displayCurrency, strings.language) {
+        val raw = CurrencyUtils.formatCents(displayCents, displayCurrency, strings.language.locale)
+        // GnuCash displays negative expenses as red or signed cleanly
+        raw
+    }
+
+    Surface(
+        modifier = modifier
             .fillMaxWidth()
-            .padding(start = indentDp)
+            .clip(RoundedCornerShape(4.dp))
+            .clickable(onClick = onClick)
             .testTag("account_item_${account.id}"),
-        shape = RoundedCornerShape(if (depth == 0) 20.dp else 15.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (depth == 0) MaterialTheme.colorScheme.surface
-            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-        ),
-        border = BorderStroke(
-            width = if (depth == 0) 1.dp else 0.6.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (depth == 0) 1f else 0.7f)
-        )
+        shape = RoundedCornerShape(4.dp),
+        color = GnuCashDarkCard,
+        tonalElevation = 0.dp,
+        shadowElevation = 1.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable {
-                    if (account.isPlaceholder && hasChildren) {
-                        onToggleExpand()
-                    } else {
-                        onOpenRegister(account.id)
-                    }
-                }
-                .padding(horizontal = 14.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .height(IntrinsicSize.Min)
         ) {
+            // Left vertical account color strip (5dp)
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(typeColor.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
+                    .width(5.dp)
+                    .fillMaxHeight()
+                    .background(stripColor)
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 6.dp)
             ) {
-                Icon(
-                    imageVector = getAccountIcon(account.type, account.isPlaceholder),
-                    contentDescription = null,
-                    tint = typeColor,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = account.name,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontWeight = if (account.isPlaceholder || depth == 0) FontWeight.Bold else FontWeight.SemiBold
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (hasChildren) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                        ) {
-                            Text(
-                                text = "${row.childCount}",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                        }
-                    }
-                    if (!account.isPlaceholder && !account.currency.equals(baseCurrency, ignoreCase = true)) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = GoldenCoin.copy(alpha = 0.2f)
-                        ) {
-                            Text(
-                                text = account.currency,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (account.description.isNotBlank()) {
-                    Text(
-                        text = account.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Column(horizontalAlignment = Alignment.End) {
-                val displayCents = if (account.isPlaceholder) account.totalBalanceBaseCents else account.totalBalanceCents
-                val displayCurrency = if (account.isPlaceholder) baseCurrency else account.currency
-
-                Text(
-                    text = CurrencyUtils.formatCents(displayCents, displayCurrency, strings.language.locale),
-                    fontFamily = SpaceGroteskFontFamily,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = when (account.type) {
-                        AccountType.ASSET -> if (displayCents >= 0) IncomeGreen else ExpenseRed
-                        AccountType.LIABILITY -> if (displayCents > 0) ExpenseRed else IncomeGreen
-                        AccountType.EXPENSE -> ExpenseRed
-                        AccountType.INCOME -> IncomeGreen
-                        AccountType.EQUITY -> MaterialTheme.colorScheme.onSurface
-                    }
-                )
-
-                if (!account.isPlaceholder && !account.currency.equals(baseCurrency, ignoreCase = true)) {
-                    Text(
-                        text = "≈ ${CurrencyUtils.formatCents(account.totalBalanceBaseCents, baseCurrency, strings.language.locale)}",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            if (hasChildren) {
-                IconButton(
-                    onClick = onToggleExpand,
-                    modifier = Modifier.size(36.dp)
+                // Top Row: Account Name + Subtitle + Favorite Heart
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Icon(
-                        imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = account.name,
+                            color = Color(0xFFEEEEEE),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val subtitleText = when {
+                            !parentPathSubtitle.isNullOrBlank() && subAccountCount > 0 ->
+                                "$parentPathSubtitle · " + (if (isTr) "$subAccountCount alt hesap" else "$subAccountCount sub-accounts")
+                            !parentPathSubtitle.isNullOrBlank() -> parentPathSubtitle
+                            subAccountCount > 0 ->
+                                if (isTr) "$subAccountCount alt hesap" else if (subAccountCount == 1) "1 sub-account" else "$subAccountCount sub-accounts"
+                            else -> null
+                        }
+                        if (subtitleText != null) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = subtitleText,
+                                color = Color(0xFF9E9E9E),
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("favorite_account_${account.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (account.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = if (isTr) "Favori" else "Favorite",
+                            tint = if (account.isFavorite) Color(0xFFE53935) else Color(0xFF9E9E9E),
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                // Bottom Row: Balance + Quick '+' Transaction + '⋮' Menu
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = formattedBalance,
+                            color = balanceColor,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Normal,
+                            maxLines = 1
+                        )
+                        if (!account.isPlaceholder && !account.currency.equals(baseCurrency, ignoreCase = true)) {
+                            Text(
+                                text = "≈ ${CurrencyUtils.formatCents(account.totalBalanceBaseCents, baseCurrency, strings.language.locale)}",
+                                color = Color(0xFF8E8E8E),
+                                fontSize = 11.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    if (!account.isPlaceholder) {
+                        IconButton(
+                            onClick = onQuickAddTransaction,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("quick_add_txn_${account.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = if (isTr) "Yeni işlem" else "New transaction",
+                                tint = Color(0xFFBDBDBD),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("account_menu_${account.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = if (isTr) "Diğer" else "More",
+                                tint = Color(0xFFBDBDBD),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                            containerColor = Color(0xFF333333)
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (isTr) "Hesabı Düzenle" else "Edit Account", color = Color.White) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onEdit()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (account.isFavorite) {
+                                            if (isTr) "Favorilerden Çıkar" else "Remove from Favorites"
+                                        } else {
+                                            if (isTr) "Favorilere Ekle" else "Add to Favorites"
+                                        },
+                                        color = Color.White
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onToggleFavorite()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isTr) "Sil" else "Delete", color = ExpenseRed) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDelete()
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
