@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -34,6 +35,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,6 +70,7 @@ fun AlvetakBottomSheet(
     footer: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
@@ -88,6 +92,7 @@ fun AlvetakBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize(animationSpec = AlvetakMotion.gentleSizeSpring())
                 .navigationBarsPadding()
                 .imePadding()
         ) {
@@ -130,8 +135,13 @@ fun AlvetakBottomSheet(
                         headerAction()
                     }
                     IconButton(
-                        onClick = onDismissRequest,
-                        modifier = Modifier.size(40.dp)
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onDismissRequest()
+                        },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .tactilePress(0.90f)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,

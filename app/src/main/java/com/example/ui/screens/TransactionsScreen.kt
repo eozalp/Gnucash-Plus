@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -55,7 +58,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import com.example.ui.components.AlvetakMotion
+import com.example.ui.components.tactilePress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -93,6 +101,7 @@ fun TransactionsScreen(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val haptic = LocalHapticFeedback.current
     var showAddDialog by remember { mutableStateOf(false) }
     var showAccountFilterPicker by remember { mutableStateOf(false) }
     var txnToDelete by remember { mutableStateOf<TransactionWithSplits?>(null) }
@@ -216,25 +225,38 @@ fun TransactionsScreen(
             } else {
                 items(displayedTransactions, key = { it.id }) { txn ->
                     val isExpanded = expandedTxns[txn.id] == true
+                    val cardBg by animateColorAsState(
+                        targetValue = if (isExpanded) {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        },
+                        animationSpec = tween(200),
+                        label = "txnCardBg"
+                    )
+                    val chevronRotation by animateFloatAsState(
+                        targetValue = if (isExpanded) 180f else 0f,
+                        animationSpec = AlvetakMotion.snappySpring(),
+                        label = "txnChevronRot"
+                    )
 
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .animateItem(placementSpec = AlvetakMotion.itemPlacementSpring())
+                            .tactilePress(0.985f)
                             .testTag("transaction_card_${txn.id}"),
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isExpanded) {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer
-                            }
-                        )
+                        colors = CardDefaults.cardColors(containerColor = cardBg)
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { expandedTxns[txn.id] = !isExpanded },
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        expandedTxns[txn.id] = !isExpanded
+                                    },
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
@@ -333,21 +355,30 @@ fun TransactionsScreen(
                                         }
 
                                         IconButton(
-                                            onClick = { expandedTxns[txn.id] = !isExpanded },
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                expandedTxns[txn.id] = !isExpanded
+                                            },
                                             modifier = Modifier.size(24.dp)
                                         ) {
                                             Icon(
-                                                imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                                imageVector = Icons.Default.ExpandMore,
                                                 contentDescription = null,
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .graphicsLayer { rotationZ = chevronRotation }
                                             )
                                         }
                                     }
                                 }
                             }
 
-                            AnimatedVisibility(visible = isExpanded) {
+                            AnimatedVisibility(
+                                visible = isExpanded,
+                                enter = AlvetakMotion.panelExpandEnter(),
+                                exit = AlvetakMotion.panelExpandExit()
+                            ) {
                                 Column(modifier = Modifier.padding(top = 12.dp)) {
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                     Spacer(modifier = Modifier.height(10.dp))

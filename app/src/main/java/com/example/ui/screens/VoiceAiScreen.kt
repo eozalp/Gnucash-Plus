@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,8 +62,10 @@ import com.example.model.Account
 import com.example.model.PendingAiProposal
 import com.example.model.VoiceMemo
 import com.example.model.VoiceMemoStatus
+import com.example.ui.components.AlvetakMotion
 import com.example.ui.components.ConfirmProposalWidget
 import com.example.ui.components.SmartEntryDock
+import com.example.ui.components.tactilePress
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ExpenseRed
@@ -149,6 +152,7 @@ fun VoiceAiScreen(
                         color = GnuCashGreen.copy(alpha = 0.18f),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .animateItem(placementSpec = AlvetakMotion.itemPlacementSpring())
                             .testTag("auto_recorded_undo_banner")
                     ) {
                         Row(
@@ -327,6 +331,7 @@ fun VoiceAiScreen(
                                     modifier = Modifier
                                         .weight(1.25f)
                                         .height(48.dp)
+                                        .tactilePress(0.95f)
                                         .testTag("batch_accept_button")
                                 ) {
                                     Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -353,6 +358,7 @@ fun VoiceAiScreen(
                                     modifier = Modifier
                                         .weight(0.95f)
                                         .height(48.dp)
+                                        .tactilePress(0.95f)
                                         .testTag("batch_deny_button")
                                 ) {
                                     Row(
@@ -395,7 +401,8 @@ fun VoiceAiScreen(
                         onToggleSelect = { onToggleProposalSelection(proposal) },
                         onUpdateProposal = onUpdateProposal,
                         onAccept = { onAcceptProposal(proposal) },
-                        onDeny = { onDenyProposal(proposal.id) }
+                        onDeny = { onDenyProposal(proposal.id) },
+                        modifier = Modifier.animateItem(placementSpec = AlvetakMotion.itemPlacementSpring())
                     )
                 }
             }
@@ -461,6 +468,7 @@ private fun SmartSyntaxStudioCard(
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier
             .fillMaxWidth()
+            .animateContentSize(animationSpec = AlvetakMotion.gentleSizeSpring())
             .testTag("smart_syntax_studio_card")
     ) {
         Column(

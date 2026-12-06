@@ -2,6 +2,8 @@ package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -410,8 +412,8 @@ fun SmartEntryDock(
                 // 1. Live Preview Slot (compact & scrollable so it NEVER pushes Autosuggestions or Composer off-screen)
                 AnimatedVisibility(
                     visible = currentText.trim().length >= 2 && (livePreview != null || activeMathAtCursor != null),
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically(),
+                    enter = AlvetakMotion.panelExpandEnter(),
+                    exit = AlvetakMotion.panelExpandExit(),
                     modifier = Modifier.weight(1f, fill = false)
                 ) {
                     Box(
@@ -474,8 +476,8 @@ fun SmartEntryDock(
                 // 2. Context-Guided Autosuggestion Strip — ALWAYS PINNED outside verticalScroll so it is never obstructed!
                 AnimatedVisibility(
                     visible = autocompleteResult.suggestions.isNotEmpty(),
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically()
+                    enter = AlvetakMotion.panelExpandEnter(),
+                    exit = AlvetakMotion.panelExpandExit()
                 ) {
                     Row(
                         modifier = Modifier
@@ -540,19 +542,25 @@ fun SmartEntryDock(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Auto Keyboard Switch Pill (Text <-> Calculator)
+                    val autoSwitchBg by animateColorAsState(
+                        targetValue = if (autoSwitchKeyboard) {
+                            GnuCashOrange.copy(alpha = 0.18f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        animationSpec = tween(180),
+                        label = "autoSwitchBg"
+                    )
                     Surface(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             autoSwitchKeyboard = !autoSwitchKeyboard
                         },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (autoSwitchKeyboard) {
-                            GnuCashOrange.copy(alpha = 0.18f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
+                        color = autoSwitchBg,
                         modifier = Modifier
                             .heightIn(min = 34.dp)
+                            .tactilePress(0.94f)
                             .testTag("auto_keyboard_toggle_chip")
                     ) {
                         Row(
@@ -636,6 +644,15 @@ fun SmartEntryDock(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val calcToggleBg by animateColorAsState(
+                        targetValue = if (showCalculator) {
+                            GnuCashOrange
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        },
+                        animationSpec = tween(180),
+                        label = "calcToggleBg"
+                    )
                     Surface(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -644,13 +661,10 @@ fun SmartEntryDock(
                             )
                         },
                         shape = RoundedCornerShape(14.dp),
-                        color = if (showCalculator) {
-                            GnuCashOrange
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
-                        },
+                        color = calcToggleBg,
                         modifier = Modifier
                             .size(48.dp)
+                            .tactilePress(0.91f)
                             .testTag("toggle_calculator_keyboard_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -771,17 +785,23 @@ fun SmartEntryDock(
                     }
 
                     val canSubmit = currentText.isNotBlank()
-                    Surface(
-                        onClick = { if (canSubmit) submitCurrent() },
-                        enabled = canSubmit,
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (canSubmit) {
+                    val sendBg by animateColorAsState(
+                        targetValue = if (canSubmit) {
                             GnuCashGreen
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerHigh
                         },
+                        animationSpec = tween(180),
+                        label = "smartSendBg"
+                    )
+                    Surface(
+                        onClick = { if (canSubmit) submitCurrent() },
+                        enabled = canSubmit,
+                        shape = RoundedCornerShape(14.dp),
+                        color = sendBg,
                         modifier = Modifier
                             .size(48.dp)
+                            .tactilePress(0.91f, enabled = canSubmit)
                             .testTag("add_voice_memo_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -802,8 +822,8 @@ fun SmartEntryDock(
                 // 5. Sleek Borderless Full Calculator Keyboard
                 AnimatedVisibility(
                     visible = showCalculator,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically()
+                    enter = AlvetakMotion.keyboardEnter(),
+                    exit = AlvetakMotion.keyboardExit()
                 ) {
                     InlineCalculatorKeyboard(
                         activeMath = activeMathAtCursor,
@@ -1641,6 +1661,7 @@ private fun InlineCalculatorKeyboard(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(38.dp)
+                                .tactilePress(0.92f)
                                 .testTag("calc_key_$key")
                         ) {
                             Box(contentAlignment = Alignment.Center) {

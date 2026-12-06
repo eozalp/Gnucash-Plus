@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -62,7 +66,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import com.example.ui.components.AlvetakMotion
+import com.example.ui.components.BouncyToggleIcon
+import com.example.ui.components.tactilePress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -123,6 +133,7 @@ fun AccountRegisterScreen(
 ) {
     val strings = LocalAppStrings.current
     val isTr = strings.language == AppLanguage.TURKISH
+    val haptic = LocalHapticFeedback.current
 
     BackHandler { onNavigateUp() }
 
@@ -136,7 +147,11 @@ fun AccountRegisterScreen(
         return
     }
 
-    val headerColor = resolveAccountHeaderBarColor(account)
+    val headerColor by animateColorAsState(
+        targetValue = resolveAccountHeaderBarColor(account),
+        animationSpec = tween(260),
+        label = "registerHeaderColor"
+    )
     val fullColonPath = fullPathMap[account.id] ?: account.name
 
     val directChildren = remember(flatAccounts, accountId) {
@@ -249,11 +264,18 @@ fun AccountRegisterScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
+                            val breadcrumbChevronRotation by animateFloatAsState(
+                                targetValue = if (showBreadcrumbMenu) 180f else 0f,
+                                animationSpec = AlvetakMotion.snappySpring(),
+                                label = "breadcrumbChevronRotation"
+                            )
                             Icon(
                                 imageVector = Icons.Default.ArrowDropDown,
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .graphicsLayer { rotationZ = breadcrumbChevronRotation }
                             )
                         }
 
@@ -303,13 +325,20 @@ fun AccountRegisterScreen(
 
                     // Favorite Heart Toggle
                     IconButton(
-                        onClick = { onToggleFavorite(account.id, !account.isFavorite) },
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleFavorite(account.id, !account.isFavorite)
+                        },
                         modifier = Modifier.testTag("register_favorite_toggle")
                     ) {
-                        Icon(
-                            imageVector = if (account.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        BouncyToggleIcon(
+                            active = account.isFavorite,
+                            activeIcon = Icons.Default.Favorite,
+                            inactiveIcon = Icons.Default.FavoriteBorder,
+                            activeTint = Color.White,
+                            inactiveTint = Color.White.copy(alpha = 0.85f),
                             contentDescription = if (isTr) "Favori" else "Favorite",
-                            tint = Color.White
+                            iconSize = 24.dp
                         )
                     }
 
@@ -396,7 +425,12 @@ fun AccountRegisterScreen(
                         val isSelected = selectedTab == idx
                         Tab(
                             selected = isSelected,
-                            onClick = { selectedTab = idx },
+                            onClick = {
+                                if (!isSelected) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    selectedTab = idx
+                                }
+                            },
                             modifier = Modifier.testTag("register_tab_$idx"),
                             text = {
                                 Text(
@@ -416,6 +450,7 @@ fun AccountRegisterScreen(
         floatingActionButton = {
             FloatingActionButton(
                 onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     if (selectedTab == 0) {
                         editingAccount = null
                         showAccountDialog = true
@@ -429,6 +464,7 @@ fun AccountRegisterScreen(
                 elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
                 modifier = Modifier
                     .navigationBarsPadding()
+                    .tactilePress(0.92f)
                     .testTag("register_fab")
             ) {
                 Icon(
@@ -439,110 +475,119 @@ fun AccountRegisterScreen(
             }
         }
     ) { innerPadding ->
-        if (selectedTab == 0) {
-            // SUB-ACCOUNTS TAB (Screenshot 3)
-            if (displayedChildren.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = { AlvetakMotion.tabSlideTransition(forward = targetState > initialState) },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            label = "RegisterTabContentTransition"
+        ) { tab ->
+            if (tab == 0) {
+                // SUB-ACCOUNTS TAB (Screenshot 3)
+                if (displayedChildren.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Folder, contentDescription = null, tint = Color(0xFF757575), modifier = Modifier.size(44.dp))
-                        Text(
-                            text = if (isTr) "Alt hesap yok" else "No sub-accounts",
-                            color = Color(0xFFBDBDBD),
-                            fontSize = 15.sp
-                        )
-                        Text(
-                            text = if (isTr) "Yeni alt hesap eklemek için + düğmesine dokunun"
-                            else "Tap + to create a sub-account under ${account.name}",
-                            color = Color(0xFF8A8A8A),
-                            fontSize = 13.sp
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.Folder, contentDescription = null, tint = Color(0xFF757575), modifier = Modifier.size(44.dp))
+                            Text(
+                                text = if (isTr) "Alt hesap yok" else "No sub-accounts",
+                                color = Color(0xFFBDBDBD),
+                                fontSize = 15.sp
+                            )
+                            Text(
+                                text = if (isTr) "Yeni alt hesap eklemek için + düğmesine dokunun"
+                                else "Tap + to create a sub-account under ${account.name}",
+                                color = Color(0xFF8A8A8A),
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 92.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(displayedChildren, key = { it.id }) { child ->
+                            GnuCashAccountCard(
+                                account = child,
+                                subAccountCount = childCountMap[child.id] ?: 0,
+                                parentPathSubtitle = null,
+                                baseCurrency = baseCurrency,
+                                onClick = { onOpenSubAccount(child.id) },
+                                onToggleFavorite = { onToggleFavorite(child.id, !child.isFavorite) },
+                                onQuickAddTransaction = { onOpenTransactionEditor(child.id, null) },
+                                onEdit = {
+                                    editingAccount = child
+                                    showAccountDialog = true
+                                },
+                                onDelete = { accountToDelete = child },
+                                modifier = Modifier.animateItem(
+                                    placementSpec = AlvetakMotion.itemPlacementSpring()
+                                )
+                            )
+                        }
                     }
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 92.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(displayedChildren, key = { it.id }) { child ->
-                        GnuCashAccountCard(
-                            account = child,
-                            subAccountCount = childCountMap[child.id] ?: 0,
-                            parentPathSubtitle = null,
-                            baseCurrency = baseCurrency,
-                            onClick = { onOpenSubAccount(child.id) },
-                            onToggleFavorite = { onToggleFavorite(child.id, !child.isFavorite) },
-                            onQuickAddTransaction = { onOpenTransactionEditor(child.id, null) },
-                            onEdit = {
-                                editingAccount = child
-                                showAccountDialog = true
-                            },
-                            onDelete = { accountToDelete = child }
-                        )
-                    }
-                }
-            }
-        } else {
-            // TRANSACTIONS TAB (Screenshot 4)
-            if (accountTransactions.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                // TRANSACTIONS TAB (Screenshot 4)
+                if (accountTransactions.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.ReceiptLong, contentDescription = null, tint = Color(0xFF757575), modifier = Modifier.size(44.dp))
-                        Text(
-                            text = if (isTr) "Bu hesapta henüz işlem yok" else "No transactions to display",
-                            color = Color(0xFFBDBDBD),
-                            fontSize = 15.sp
-                        )
-                        Text(
-                            text = if (isTr) "Yeni işlem kaydetmek için + düğmesine dokunun"
-                            else "Tap + to record a transaction in ${account.name}",
-                            color = Color(0xFF8A8A8A),
-                            fontSize = 13.sp
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.ReceiptLong, contentDescription = null, tint = Color(0xFF757575), modifier = Modifier.size(44.dp))
+                            Text(
+                                text = if (isTr) "Bu hesapta henüz işlem yok" else "No transactions to display",
+                                color = Color(0xFFBDBDBD),
+                                fontSize = 15.sp
+                            )
+                            Text(
+                                text = if (isTr) "Yeni işlem kaydetmek için + düğmesine dokunun"
+                                else "Tap + to record a transaction in ${account.name}",
+                                color = Color(0xFF8A8A8A),
+                                fontSize = 13.sp
+                            )
+                        }
                     }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 92.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(accountTransactions, key = { it.id }) { txn ->
-                        GnuCashTransactionCard(
-                            transaction = txn,
-                            contextAccount = account,
-                            fullPathMap = fullPathMap,
-                            language = strings.language,
-                            onClick = { onOpenTransactionEditor(account.id, txn) },
-                            onEdit = { onOpenTransactionEditor(account.id, txn) },
-                            onDuplicate = { onDuplicateTransaction(txn) },
-                            onToggleReconcile = {
-                                txn.splits.firstOrNull { it.accountId == account.id }?.let { onToggleReconciliation(it) }
-                            },
-                            onDelete = { txnToDelete = txn }
-                        )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 92.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(accountTransactions, key = { it.id }) { txn ->
+                            GnuCashTransactionCard(
+                                transaction = txn,
+                                contextAccount = account,
+                                fullPathMap = fullPathMap,
+                                language = strings.language,
+                                onClick = { onOpenTransactionEditor(account.id, txn) },
+                                onEdit = { onOpenTransactionEditor(account.id, txn) },
+                                onDuplicate = { onDuplicateTransaction(txn) },
+                                onToggleReconcile = {
+                                    txn.splits.firstOrNull { it.accountId == account.id }?.let { onToggleReconciliation(it) }
+                                },
+                                onDelete = { txnToDelete = txn },
+                                modifier = Modifier.animateItem(
+                                    placementSpec = AlvetakMotion.itemPlacementSpring()
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -668,7 +713,8 @@ private fun GnuCashTransactionCard(
     onEdit: () -> Unit,
     onDuplicate: () -> Unit,
     onToggleReconcile: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val isTr = language == AppLanguage.TURKISH
     var menuExpanded by remember { mutableStateOf(false) }
@@ -718,8 +764,9 @@ private fun GnuCashTransactionCard(
     val isReconciled = accountSplits.any { it.reconciledState == "y" || it.reconciledState == "c" }
 
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .tactilePress(0.985f)
             .clip(RoundedCornerShape(4.dp))
             .clickable(onClick = onClick)
             .testTag("register_txn_card_${transaction.id}"),

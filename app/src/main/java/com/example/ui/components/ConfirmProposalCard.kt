@@ -1,6 +1,13 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -78,9 +87,11 @@ fun ConfirmProposalWidget(
     onToggleSelect: () -> Unit,
     onUpdateProposal: (PendingAiProposal) -> Unit,
     onAccept: () -> Unit,
-    onDeny: () -> Unit
+    onDeny: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val haptic = LocalHapticFeedback.current
     var isEditing by remember(proposal.id) { mutableStateOf(false) }
 
     val fromAcc = accountMap[proposal.fromAccountId]
@@ -98,15 +109,32 @@ fun ConfirmProposalWidget(
     val confPct = (proposal.confidence * 100).toInt()
     val confColor = if (proposal.confidence >= 0.85f) IncomeGreen else GnuCashOrange
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (proposal.isSelected) {
+    val cardBg by animateColorAsState(
+        targetValue = if (proposal.isSelected) {
             MaterialTheme.colorScheme.surfaceContainerHigh
         } else {
             MaterialTheme.colorScheme.surfaceContainer
         },
-        modifier = Modifier
+        animationSpec = tween(200),
+        label = "proposalCardBg"
+    )
+    val stripAccent by animateColorAsState(
+        targetValue = if (proposal.isSelected) GnuCashOrange else MaterialTheme.colorScheme.outlineVariant,
+        animationSpec = tween(200),
+        label = "proposalStripAccent"
+    )
+    val checkboxBg by animateColorAsState(
+        targetValue = if (proposal.isSelected) GnuCashOrange else MaterialTheme.colorScheme.surfaceContainerHighest,
+        animationSpec = tween(180),
+        label = "proposalCheckboxBg"
+    )
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = cardBg,
+        modifier = modifier
             .fillMaxWidth()
+            .animateContentSize(animationSpec = AlvetakMotion.gentleSizeSpring())
             .testTag("confirm_widget_${proposal.id}")
     ) {
         Row(
@@ -119,10 +147,7 @@ fun ConfirmProposalWidget(
                 modifier = Modifier
                     .width(4.dp)
                     .fillMaxHeight()
-                    .background(
-                        if (proposal.isSelected) GnuCashOrange
-                        else MaterialTheme.colorScheme.outlineVariant
-                    )
+                    .background(stripAccent)
             )
 
             Column(
@@ -139,8 +164,12 @@ fun ConfirmProposalWidget(
                     Box(
                         modifier = Modifier
                             .size(36.dp)
+                            .tactilePress(0.86f)
                             .clip(CircleShape)
-                            .clickable(onClick = onToggleSelect)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleSelect()
+                            }
                             .testTag("proposal_checkbox_${proposal.id}"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -148,13 +177,14 @@ fun ConfirmProposalWidget(
                             modifier = Modifier
                                 .size(22.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    if (proposal.isSelected) GnuCashOrange
-                                    else MaterialTheme.colorScheme.surfaceContainerHighest
-                                ),
+                                .background(checkboxBg),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (proposal.isSelected) {
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = proposal.isSelected,
+                                enter = scaleIn(AlvetakMotion.bouncySpring()) + fadeIn(tween(120)),
+                                exit = scaleOut() + fadeOut(tween(100))
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.Check,
                                     contentDescription = null,
@@ -302,7 +332,11 @@ fun ConfirmProposalWidget(
                 }
 
                 // 3. Inline Edit Expansion
-                AnimatedVisibility(visible = isEditing) {
+                AnimatedVisibility(
+                    visible = isEditing,
+                    enter = AlvetakMotion.panelExpandEnter(),
+                    exit = AlvetakMotion.panelExpandExit()
+                ) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -393,6 +427,7 @@ fun ConfirmProposalWidget(
                         color = ExpenseRed.copy(alpha = 0.14f),
                         modifier = Modifier
                             .size(48.dp)
+                            .tactilePress(0.91f)
                             .testTag("deny_proposal_${proposal.id}")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -407,6 +442,7 @@ fun ConfirmProposalWidget(
 
                     Surface(
                         onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             if (isEditing) {
                                 val parsed = editAmount.replace(',', '.').toDoubleOrNull() ?: 0.0
                                 val updatedCents = (parsed * 100.0).roundToLong().coerceAtLeast(0L)
@@ -428,6 +464,7 @@ fun ConfirmProposalWidget(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
+                            .tactilePress(0.95f)
                             .testTag("edit_proposal_${proposal.id}")
                     ) {
                         Row(
@@ -479,6 +516,7 @@ fun ConfirmProposalWidget(
                         modifier = Modifier
                             .weight(1.1f)
                             .height(48.dp)
+                            .tactilePress(0.95f)
                             .testTag("accept_proposal_${proposal.id}")
                     ) {
                         Icon(

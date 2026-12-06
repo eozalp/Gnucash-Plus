@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
@@ -66,7 +67,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import com.example.ui.components.AlvetakMotion
+import com.example.ui.components.tactilePress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -136,6 +141,7 @@ fun ReportsScreen(
 ) {
     val strings = LocalAppStrings.current
     val locale = strings.language.locale
+    val haptic = LocalHapticFeedback.current
 
     var selectedTab by remember { mutableStateOf(ReportTab.OVERVIEW) }
     var showCustomRangeDialog by remember { mutableStateOf(false) }
@@ -185,6 +191,7 @@ fun ReportsScreen(
                         FilterChip(
                             selected = isSelected,
                             onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 if (isCustom) {
                                     showCustomRangeDialog = true
                                 } else {
@@ -214,12 +221,18 @@ fun ReportsScreen(
                                 selectedLabelColor = Color.White,
                                 selectedLeadingIconColor = Color.White
                             ),
-                            modifier = Modifier.testTag("period_${period.name.lowercase()}")
+                            modifier = Modifier
+                                .tactilePress(0.95f)
+                                .testTag("period_${period.name.lowercase()}")
                         )
                     }
                 }
 
-                AnimatedVisibility(visible = currentPeriod == ReportPeriod.CUSTOM) {
+                AnimatedVisibility(
+                    visible = currentPeriod == ReportPeriod.CUSTOM,
+                    enter = AlvetakMotion.panelExpandEnter(),
+                    exit = AlvetakMotion.panelExpandExit()
+                ) {
                     ActiveCustomRangeBanner(
                         startMs = customRange.first,
                         endMs = customRange.second,
@@ -236,127 +249,127 @@ fun ReportsScreen(
         item {
             ReportLensBar(
                 selectedTab = selectedTab,
-                onSelectTab = { selectedTab = it },
+                onSelectTab = { nextTab ->
+                    if (nextTab != selectedTab) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedTab = nextTab
+                    }
+                },
                 strings = strings,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
         }
 
-        when (selectedTab) {
-            ReportTab.OVERVIEW -> {
-                item {
-                    CashFlowHeroCard(
-                        summary = cashFlow,
-                        baseCurrency = baseCurrency,
-                        locale = locale,
-                        strings = strings,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
-                item {
-                    NetWorthTrendCard(
-                        series = netWorthSeries,
-                        baseCurrency = baseCurrency,
-                        locale = locale,
-                        strings = strings,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
-                item {
-                    MonthlyCashFlowCard(
-                        bars = monthlyFlow,
-                        baseCurrency = baseCurrency,
-                        locale = locale,
-                        strings = strings,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
-            }
+        item(key = "report_lens_body") {
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    AlvetakMotion.tabSlideTransition(forward = targetState.ordinal > initialState.ordinal)
+                },
+                label = "ReportLensContentTransition"
+            ) { activeLens ->
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    when (activeLens) {
+                        ReportTab.OVERVIEW -> {
+                            CashFlowHeroCard(
+                                summary = cashFlow,
+                                baseCurrency = baseCurrency,
+                                locale = locale,
+                                strings = strings,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            NetWorthTrendCard(
+                                series = netWorthSeries,
+                                baseCurrency = baseCurrency,
+                                locale = locale,
+                                strings = strings,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            MonthlyCashFlowCard(
+                                bars = monthlyFlow,
+                                baseCurrency = baseCurrency,
+                                locale = locale,
+                                strings = strings,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
 
-            ReportTab.CATEGORIES -> {
-                item {
-                    CategoryModeSwitch(
-                        mode = categoryMode,
-                        onModeChange = onCategoryModeChange,
-                        strings = strings,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
-                item {
-                    CategoryDonutCard(
-                        items = categoryItems,
-                        selectedCategoryId = selectedCategoryId,
-                        onSelectCategory = onSelectCategory,
-                        onOpenRegister = onOpenAccountRegister,
-                        baseCurrency = baseCurrency,
-                        locale = locale,
-                        strings = strings,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
-                if (topTransactions.isNotEmpty()) {
-                    item {
-                        TopTransactionsCard(
-                            transactions = topTransactions,
-                            selectedCategoryName = categoryItems.firstOrNull { it.accountId == selectedCategoryId }?.accountName,
-                            onClearFilter = { onSelectCategory(null) },
-                            onOpenAccount = onOpenAccountRegister,
-                            baseCurrency = baseCurrency,
-                            locale = locale,
-                            strings = strings,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
+                        ReportTab.CATEGORIES -> {
+                            CategoryModeSwitch(
+                                mode = categoryMode,
+                                onModeChange = onCategoryModeChange,
+                                strings = strings,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            CategoryDonutCard(
+                                items = categoryItems,
+                                selectedCategoryId = selectedCategoryId,
+                                onSelectCategory = onSelectCategory,
+                                onOpenRegister = onOpenAccountRegister,
+                                baseCurrency = baseCurrency,
+                                locale = locale,
+                                strings = strings,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            if (topTransactions.isNotEmpty()) {
+                                TopTransactionsCard(
+                                    transactions = topTransactions,
+                                    selectedCategoryName = categoryItems.firstOrNull { it.accountId == selectedCategoryId }?.accountName,
+                                    onClearFilter = { onSelectCategory(null) },
+                                    onOpenAccount = onOpenAccountRegister,
+                                    baseCurrency = baseCurrency,
+                                    locale = locale,
+                                    strings = strings,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                )
+                            }
+                        }
+
+                        ReportTab.ACCOUNTS -> {
+                            AccountInspectorCard(
+                                inspectableAccounts = inspectableAccounts,
+                                selectedAccountId = inspectedAccountId,
+                                report = accountReport,
+                                baseCurrency = baseCurrency,
+                                locale = locale,
+                                strings = strings,
+                                onSelectAccount = onSelectInspectedAccount,
+                                onOpenRegister = onOpenAccountRegister,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            if (accountMovers.isNotEmpty()) {
+                                AccountMoversCard(
+                                    movers = accountMovers.take(12),
+                                    selectedAccountId = inspectedAccountId,
+                                    baseCurrency = baseCurrency,
+                                    locale = locale,
+                                    strings = strings,
+                                    onInspectAccount = onSelectInspectedAccount,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                )
+                            }
+                        }
+
+                        ReportTab.CURRENCIES -> {
+                            BalanceSheetHealthCard(
+                                report = currencyReport,
+                                baseCurrency = baseCurrency,
+                                locale = locale,
+                                strings = strings,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            CurrencyAllocationCard(
+                                report = currencyReport,
+                                baseCurrency = baseCurrency,
+                                locale = locale,
+                                strings = strings,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
                     }
-                }
-            }
-
-            ReportTab.ACCOUNTS -> {
-                item {
-                    AccountInspectorCard(
-                        inspectableAccounts = inspectableAccounts,
-                        selectedAccountId = inspectedAccountId,
-                        report = accountReport,
-                        baseCurrency = baseCurrency,
-                        locale = locale,
-                        strings = strings,
-                        onSelectAccount = onSelectInspectedAccount,
-                        onOpenRegister = onOpenAccountRegister,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
-                if (accountMovers.isNotEmpty()) {
-                    item {
-                        AccountMoversCard(
-                            movers = accountMovers.take(12),
-                            selectedAccountId = inspectedAccountId,
-                            baseCurrency = baseCurrency,
-                            locale = locale,
-                            strings = strings,
-                            onInspectAccount = onSelectInspectedAccount,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
-                }
-            }
-
-            ReportTab.CURRENCIES -> {
-                item {
-                    BalanceSheetHealthCard(
-                        report = currencyReport,
-                        baseCurrency = baseCurrency,
-                        locale = locale,
-                        strings = strings,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
-                item {
-                    CurrencyAllocationCard(
-                        report = currencyReport,
-                        baseCurrency = baseCurrency,
-                        locale = locale,
-                        strings = strings,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
                 }
             }
         }

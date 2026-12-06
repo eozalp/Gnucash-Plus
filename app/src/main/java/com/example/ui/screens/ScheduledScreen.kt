@@ -51,7 +51,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import com.example.ui.components.AlvetakMotion
+import com.example.ui.components.tactilePress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -81,6 +85,7 @@ fun ScheduledScreen(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val haptic = LocalHapticFeedback.current
     var showCreateDialog by remember { mutableStateOf(false) }
     val accountsMap = remember(flatAccounts) { flatAccounts.associateBy { it.id } }
 
@@ -178,6 +183,7 @@ fun ScheduledScreen(
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .animateItem(placementSpec = AlvetakMotion.itemPlacementSpring())
                             .testTag("schedule_card_${sched.id}"),
                         shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -258,14 +264,19 @@ fun ScheduledScreen(
                             ) {
                                 FilledTonalButton(
                                     onClick = { onExecuteNow(sched.id) },
-                                    modifier = Modifier.testTag("run_now_${sched.id}")
+                                    modifier = Modifier
+                                        .tactilePress(0.95f)
+                                        .testTag("run_now_${sched.id}")
                                 ) {
                                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(strings.executeNow, fontSize = 12.sp)
                                 }
 
-                                IconButton(onClick = { onDeleteSchedule(sched.id) }) {
+                                IconButton(
+                                    onClick = { onDeleteSchedule(sched.id) },
+                                    modifier = Modifier.tactilePress(0.90f)
+                                ) {
                                     Icon(Icons.Default.Delete, contentDescription = strings.delete, tint = MaterialTheme.colorScheme.error)
                                 }
                             }
@@ -280,13 +291,17 @@ fun ScheduledScreen(
         }
 
         FloatingActionButton(
-            onClick = { showCreateDialog = true },
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                showCreateDialog = true
+            },
             containerColor = com.example.ui.theme.GnuCashOrange,
             contentColor = Color.White,
             shape = androidx.compose.foundation.shape.CircleShape,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(20.dp)
+                .tactilePress(0.92f)
                 .testTag("add_schedule_fab")
         ) {
             Icon(Icons.Default.Add, contentDescription = strings.newScheduleTitle)

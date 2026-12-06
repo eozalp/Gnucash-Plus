@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -88,8 +94,13 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.example.ui.components.AlvetakBottomSheet
+import com.example.ui.components.AlvetakMotion
+import com.example.ui.components.BouncyToggleIcon
+import com.example.ui.components.tactilePress
 import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.GnuCashDarkBg
 import com.example.ui.theme.GnuCashDarkCard
@@ -131,6 +142,7 @@ fun AccountsScreen(
 ) {
     val strings = LocalAppStrings.current
     val isTr = strings.language == AppLanguage.TURKISH
+    val haptic = LocalHapticFeedback.current
     val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -222,6 +234,11 @@ fun AccountsScreen(
                     .background(GnuCashGreen)
                     .statusBarsPadding()
             ) {
+                AnimatedContent(
+                    targetState = isSearchActive,
+                    transitionSpec = { AlvetakMotion.toolbarSwapTransition(toSearch = targetState) },
+                    label = "AccountsToolbarSearchSwap"
+                ) { searchMode ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -229,7 +246,7 @@ fun AccountsScreen(
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isSearchActive) {
+                    if (searchMode) {
                         IconButton(
                             onClick = {
                                 isSearchActive = false
@@ -349,8 +366,13 @@ fun AccountsScreen(
                         }
 
                         IconButton(
-                            onClick = { hideZeroOrHidden = !hideZeroOrHidden },
-                            modifier = Modifier.testTag("accounts_visibility_toggle")
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                hideZeroOrHidden = !hideZeroOrHidden
+                            },
+                            modifier = Modifier
+                                .tactilePress(0.90f)
+                                .testTag("accounts_visibility_toggle")
                         ) {
                             Icon(
                                 imageVector = if (hideZeroOrHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
@@ -360,9 +382,14 @@ fun AccountsScreen(
                         }
                     }
                 }
+                }
 
                 // Classic GnuCash 3-tab strip: RECENT | ALL | FAVORITES
-                if (!isSearchActive) {
+                AnimatedVisibility(
+                    visible = !isSearchActive,
+                    enter = AlvetakMotion.panelExpandEnter(),
+                    exit = AlvetakMotion.panelExpandExit()
+                ) {
                     val tabTitles = if (isTr) {
                         listOf("SON", "TÜMÜ", "FAVORİLER")
                     } else {
@@ -387,7 +414,12 @@ fun AccountsScreen(
                             val selected = selectedTabIndex == index
                             Tab(
                                 selected = selected,
-                                onClick = { onSelectTab(index) },
+                                onClick = {
+                                    if (!selected) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectTab(index)
+                                    }
+                                },
                                 modifier = Modifier.testTag("accounts_tab_$index"),
                                 text = {
                                     Text(
@@ -406,93 +438,119 @@ fun AccountsScreen(
             }
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showNewAccountDialog = true },
-                containerColor = GnuCashOrange,
-                contentColor = Color.White,
-                shape = CircleShape,
-                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
-                modifier = Modifier
-                    .navigationBarsPadding()
-                    .testTag("add_account_fab")
+            AnimatedVisibility(
+                visible = !isSearchActive,
+                enter = scaleIn(AlvetakMotion.snappySpring()) + fadeIn(),
+                exit = scaleOut() + fadeOut()
             ) {
-                Icon(
-                    Icons.Default.Add,
-                    contentDescription = strings.addAccount,
-                    modifier = Modifier.size(26.dp)
-                )
+                FloatingActionButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showNewAccountDialog = true
+                    },
+                    containerColor = GnuCashOrange,
+                    contentColor = Color.White,
+                    shape = CircleShape,
+                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .tactilePress(0.92f)
+                        .testTag("add_account_fab")
+                ) {
+                    Icon(
+                        Icons.Default.Add,
+                        contentDescription = strings.addAccount,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
             }
         }
     ) { innerPadding ->
-        if (displayedAccounts.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+        val contentTabKey = if (isSearchActive) -1 else selectedTabIndex
+        AnimatedContent(
+            targetState = contentTabKey,
+            transitionSpec = {
+                if (initialState == -1 || targetState == -1) {
+                    AlvetakMotion.drawerDestinationTransition()
+                } else {
+                    AlvetakMotion.tabSlideTransition(forward = targetState > initialState)
+                }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            label = "AccountsTabContentTransition"
+        ) { activeTab ->
+            if (displayedAccounts.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = when {
-                            isSearchActive -> Icons.Default.Search
-                            selectedTabIndex == 2 -> Icons.Default.FavoriteBorder
-                            else -> Icons.Default.Folder
-                        },
-                        contentDescription = null,
-                        tint = Color(0xFF757575),
-                        modifier = Modifier.size(44.dp)
-                    )
-                    Text(
-                        text = when {
-                            isSearchActive -> strings.noMatchingAccounts
-                            selectedTabIndex == 2 -> if (isTr) "Henüz favori hesap yok" else "No favorite accounts yet"
-                            selectedTabIndex == 0 -> if (isTr) "Son kullanılan hesap yok" else "No recent accounts"
-                            else -> if (isTr) "Hesap bulunamadı" else "No accounts found"
-                        },
-                        color = Color(0xFFBDBDBD),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    if (selectedTabIndex == 2) {
-                        Text(
-                            text = if (isTr) "Favorilere eklemek için herhangi bir hesaptaki kalp simgesine dokunun"
-                            else "Tap the heart icon on any account to pin it here",
-                            color = Color(0xFF8A8A8A),
-                            fontSize = 13.sp
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                activeTab == -1 -> Icons.Default.Search
+                                activeTab == 2 -> Icons.Default.FavoriteBorder
+                                else -> Icons.Default.Folder
+                            },
+                            contentDescription = null,
+                            tint = Color(0xFF757575),
+                            modifier = Modifier.size(44.dp)
                         )
+                        Text(
+                            text = when {
+                                activeTab == -1 -> strings.noMatchingAccounts
+                                activeTab == 2 -> if (isTr) "Henüz favori hesap yok" else "No favorite accounts yet"
+                                activeTab == 0 -> if (isTr) "Son kullanılan hesap yok" else "No recent accounts"
+                                else -> if (isTr) "Hesap bulunamadı" else "No accounts found"
+                            },
+                            color = Color(0xFFBDBDBD),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (activeTab == 2) {
+                            Text(
+                                text = if (isTr) "Favorilere eklemek için herhangi bir hesaptaki kalp simgesine dokunun"
+                                else "Tap the heart icon on any account to pin it here",
+                                color = Color(0xFF8A8A8A),
+                                fontSize = 13.sp
+                            )
+                        }
                     }
                 }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 92.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                items(displayedAccounts, key = { it.id }) { account ->
-                    val subCount = childCountMap[account.id] ?: account.subAccounts.size
-                    val showPathSubtitle = isSearchActive || selectedTabIndex == 0 || selectedTabIndex == 2
-                    val pathParent = if (showPathSubtitle) {
-                        fullPathMap[account.id]?.substringBeforeLast(":", "")?.takeIf { it.isNotBlank() }
-                    } else null
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 92.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(displayedAccounts, key = { it.id }) { account ->
+                        val subCount = childCountMap[account.id] ?: account.subAccounts.size
+                        val showPathSubtitle = activeTab == -1 || activeTab == 0 || activeTab == 2
+                        val pathParent = if (showPathSubtitle) {
+                            fullPathMap[account.id]?.substringBeforeLast(":", "")?.takeIf { it.isNotBlank() }
+                        } else null
 
-                    GnuCashAccountCard(
-                        account = account,
-                        subAccountCount = subCount,
-                        parentPathSubtitle = pathParent,
-                        baseCurrency = baseCurrency,
-                        onClick = { onOpenAccountRegister(account.id) },
-                        onToggleFavorite = { onToggleFavorite(account.id, !account.isFavorite) },
-                        onQuickAddTransaction = { onQuickAddTransaction(account.id) },
-                        onEdit = { accountToEdit = account },
-                        onDelete = { accountToDelete = account }
-                    )
+                        GnuCashAccountCard(
+                            account = account,
+                            subAccountCount = subCount,
+                            parentPathSubtitle = pathParent,
+                            baseCurrency = baseCurrency,
+                            onClick = { onOpenAccountRegister(account.id) },
+                            onToggleFavorite = { onToggleFavorite(account.id, !account.isFavorite) },
+                            onQuickAddTransaction = { onQuickAddTransaction(account.id) },
+                            onEdit = { accountToEdit = account },
+                            onDelete = { accountToDelete = account },
+                            modifier = Modifier.animateItem(
+                                placementSpec = AlvetakMotion.itemPlacementSpring()
+                            )
+                        )
+                    }
                 }
             }
         }
@@ -575,6 +633,7 @@ fun GnuCashAccountCard(
 ) {
     val strings = LocalAppStrings.current
     val isTr = strings.language == AppLanguage.TURKISH
+    val haptic = LocalHapticFeedback.current
     val stripColor = resolveAccountAccentColor(account)
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -598,6 +657,7 @@ fun GnuCashAccountCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .tactilePress(0.985f)
             .clip(RoundedCornerShape(4.dp))
             .clickable(onClick = onClick)
             .testTag("account_item_${account.id}"),
@@ -659,16 +719,22 @@ fun GnuCashAccountCard(
                     }
 
                     IconButton(
-                        onClick = onToggleFavorite,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleFavorite()
+                        },
                         modifier = Modifier
                             .size(40.dp)
                             .testTag("favorite_account_${account.id}")
                     ) {
-                        Icon(
-                            imageVector = if (account.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        BouncyToggleIcon(
+                            active = account.isFavorite,
+                            activeIcon = Icons.Default.Favorite,
+                            inactiveIcon = Icons.Default.FavoriteBorder,
+                            activeTint = Color(0xFFE53935),
+                            inactiveTint = Color(0xFF9E9E9E),
                             contentDescription = if (isTr) "Favori" else "Favorite",
-                            tint = if (account.isFavorite) Color(0xFFE53935) else Color(0xFF9E9E9E),
-                            modifier = Modifier.size(21.dp)
+                            iconSize = 21.dp
                         )
                     }
                 }

@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -65,9 +69,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import com.example.ui.components.AlvetakMotion
+import com.example.ui.components.tactilePress
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -138,6 +146,7 @@ fun TransactionEditorScreen(
     val strings = LocalAppStrings.current
     val isTr = strings.language == AppLanguage.TURKISH
     val focusManager = LocalFocusManager.current
+    val haptic = LocalHapticFeedback.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
     val postableAccounts = remember(flatAccounts) {
@@ -415,7 +424,12 @@ fun TransactionEditorScreen(
         }
     }
 
-    if (isSplitEditorMode) {
+    AnimatedContent(
+        targetState = isSplitEditorMode,
+        transitionSpec = { AlvetakMotion.tabSlideTransition(forward = targetState) },
+        label = "TransactionEditorModeTransition"
+    ) { splitMode ->
+    if (splitMode) {
         // =====================================================================
         // MODE 2: FULL-SCREEN SPLIT EDITOR + 5x4 PILL CALCULATOR (Screenshot 8)
         // =====================================================================
@@ -547,11 +561,24 @@ fun TransactionEditorScreen(
                         val amountColor = if (isCredit) ExpenseRed else IncomeGreen
                         val signedDisplay = if (row.amountText.isBlank()) "" else if (isCredit) "-${row.amountText}" else row.amountText
 
+                        val rowBg by animateColorAsState(
+                            targetValue = if (isActiveRow) Color(0xFF323232) else Color(0xFF2B2B2B),
+                            animationSpec = tween(180),
+                            label = "splitRowBg"
+                        )
+                        val animatedSplitAmountColor by animateColorAsState(
+                            targetValue = amountColor,
+                            animationSpec = tween(180),
+                            label = "splitRowAmtColor"
+                        )
+
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(if (isActiveRow) Color(0xFF323232) else Color(0xFF2B2B2B))
+                                .animateItem(placementSpec = AlvetakMotion.itemPlacementSpring())
+                                .background(rowBg)
                                 .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     focusManager.clearFocus()
                                     keyboardController?.hide()
                                     activeSplitCalcIndex = idx
@@ -690,7 +717,11 @@ fun TransactionEditorScreen(
         // =====================================================================
         val (debitLabel, creditLabel) = splitToggleLabels(primaryAccount?.type, isTr)
         val switchLabel = if (isCreditOnPrimary) creditLabel else debitLabel
-        val amountAccentColor = if (isCreditOnPrimary) ExpenseRed else IncomeGreen
+        val amountAccentColor by animateColorAsState(
+            targetValue = if (isCreditOnPrimary) ExpenseRed else IncomeGreen,
+            animationSpec = tween(200),
+            label = "txnEditorAccentColor"
+        )
 
         val dateFormatter = remember(strings.language) {
             SimpleDateFormat(
@@ -1086,7 +1117,11 @@ fun TransactionEditorScreen(
                 }
 
                 // Built-in GnuCash 5x4 Pill Calculator when Amount row is focused
-                if (showFormCalculator) {
+                AnimatedVisibility(
+                    visible = showFormCalculator,
+                    enter = AlvetakMotion.keyboardEnter(),
+                    exit = AlvetakMotion.keyboardExit()
+                ) {
                     GnuCashCalculatorKeyboard(
                         onKey = { key ->
                             amountExpression = applyCalculatorKey(amountExpression, key)
@@ -1096,6 +1131,7 @@ fun TransactionEditorScreen(
                 }
             }
         }
+    }
     }
 
     // Transfer Account Search Picker
@@ -1322,6 +1358,7 @@ fun GnuCashCalculatorKeyboard(
     onKey: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
     val rows = listOf(
         listOf("AC", "(", ")", "÷"),
         listOf("7", "8", "9", "×"),
@@ -1351,12 +1388,19 @@ fun GnuCashCalculatorKeyboard(
                         else -> GnuCashCalcNumber
                     }
                     Surface(
-                        onClick = { onKey(key) },
+                        onClick = {
+                            haptic.performHapticFeedback(
+                                if (key == "=" || key == "AC") HapticFeedbackType.LongPress
+                                else HapticFeedbackType.TextHandleMove
+                            )
+                            onKey(key)
+                        },
                         shape = RoundedCornerShape(50),
                         color = bgColor,
                         modifier = Modifier
                             .weight(1f)
                             .height(52.dp)
+                            .tactilePress(0.92f)
                             .testTag("calc_key_$key")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
