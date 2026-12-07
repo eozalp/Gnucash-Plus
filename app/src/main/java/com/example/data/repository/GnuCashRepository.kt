@@ -23,6 +23,15 @@ import com.example.model.TransactionWithSplits
 import com.example.model.VoiceMemo
 import com.example.model.VoiceMemoStatus
 import androidx.room.withTransaction
+import com.example.data.git.CommitOrigin
+import com.example.data.git.DiffEntityKind
+import com.example.data.git.DiffOpKind
+import com.example.data.git.LedgerCommit
+import com.example.data.git.LedgerDiffOp
+import com.example.data.git.LedgerGitStore
+import com.example.data.git.LedgerStateSnapshot
+import com.example.data.git.TransactionSnapshot
+import com.example.data.git.semanticallyEquals
 import com.example.data.importexport.GnuCashImportSummary
 import com.example.data.importexport.ImportMode
 import com.example.data.importexport.ImportPhase
@@ -135,8 +144,83 @@ private class CountingOutputStream(out: OutputStream) : FilterOutputStream(out) 
 
 class GnuCashRepository(
     private val dao: GnuCashDao,
-    private val db: AppDatabase? = null
+    private val db: AppDatabase? = null,
+    private val gitStore: LedgerGitStore? = null,
+    private val gitBookId: String? = null
 ) {
+
+    private fun recordDiffCommit(
+        origin: CommitOrigin,
+        message: String,
+        ops: List<LedgerDiffOp>
+    ): LedgerCommit? {
+        val store = gitStore ?: return null
+        val bookId = gitBookId?.takeIf { it.isNotBlank() } ?: return null
+        if (ops.isEmpty()) return null
+        return runCatching {
+            store.appendCommit(bookId = bookId, origin = origin, message = message, ops = ops)
+        }.getOrNull()
+    }
+
+    private fun formatTxnDiffLabel(txn: TransactionEntity, splits: List<SplitEntity>): String {
+        val debitSum = splits.filter { it.type == SplitType.DEBIT }.sumOf { it.valueCents }
+        val amt = debitSum.takeIf { it > 0L } ?: splits.maxOfOrNull { it.amountCents } ?: 0L
+        val formatted = String.format(Locale.US, "%.2f", amt / 100.0)
+        val cleanTitle = txn.title.trim().ifBlank { "Transaction" }
+        return "$cleanTitle · $formatted ${txn.currencyCode}"
+    }
+
+    suspend fun captureStateSnapshot(): LedgerStateSnapshot = withContext(Dispatchers.IO) {
+        LedgerStateSnapshot(
+            accounts = dao.getAllAccounts(),
+            transactions = dao.getAllTransactions(),
+            splits = dao.getAllSplits()
+        )
+    }
+
+    /**
+     * Applies a list of semantic [LedgerDiffOp] patches atomically (used by single-commit Revert).
+     * Ordering guarantees foreign-key integrity: add/update accounts -> add/update txns -> delete txns -> delete accounts.
+     */
+    suspend fun applyDiffOps(
+        ops: List<LedgerDiffOp>,
+        origin: CommitOrigin,
+        message: String
+    ): LedgerCommit? = withContext(Dispatchers.IO) {
+        if (ops.isEmpty()) return@withContext null
+        val applyBlock: suspend () -> Unit = {
+            // 1. Add / Update accounts first
+            ops.filter { it.entityKind == DiffEntityKind.ACCOUNT && it.opKind != DiffOpKind.DELETE }
+                .forEach { op -> op.afterAccount?.let { dao.insertAccount(it) } }
+
+            // 2. Add / Update transactions + splits
+            ops.filter { it.entityKind == DiffEntityKind.TRANSACTION && it.opKind != DiffOpKind.DELETE }
+                .forEach { op ->
+                    op.afterTxn?.let { snap ->
+                        dao.insertTransactionWithSplits(snap.transaction, snap.splits)
+                    }
+                }
+
+            // 3. Delete transactions + splits
+            ops.filter { it.entityKind == DiffEntityKind.TRANSACTION && it.opKind == DiffOpKind.DELETE }
+                .forEach { op ->
+                    dao.deleteSplitsForTransaction(op.entityId)
+                    dao.deleteTransactionById(op.entityId)
+                }
+
+            // 4. Delete accounts last
+            ops.filter { it.entityKind == DiffEntityKind.ACCOUNT && it.opKind == DiffOpKind.DELETE }
+                .forEach { op ->
+                    dao.getAccountById(op.entityId)?.let { dao.deleteAccount(it) }
+                }
+        }
+        if (db != null) {
+            db.withTransaction { applyBlock() }
+        } else {
+            applyBlock()
+        }
+        recordDiffCommit(origin = origin, message = message, ops = ops)
+    }
 
     suspend fun initializeIfNeeded(
         language: AppLanguage = AppLanguage.TURKISH,
@@ -909,6 +993,10 @@ class GnuCashRepository(
     }
 
     suspend fun saveTransaction(txn: TransactionWithSplits) = withContext(Dispatchers.IO) {
+        val beforeTxnEntity = dao.getTransactionById(txn.id)
+        val beforeSplits = if (beforeTxnEntity != null) dao.getSplitsForTransaction(txn.id) else emptyList()
+        val beforeSnap = beforeTxnEntity?.let { TransactionSnapshot(it, beforeSplits) }
+
         val entity = TransactionEntity(
             id = txn.id,
             title = txn.title,
@@ -935,11 +1023,67 @@ class GnuCashRepository(
             )
         }
         dao.insertTransactionWithSplits(entity, splitEntities)
+
+        val afterSnap = TransactionSnapshot(entity, splitEntities)
+        val afterLabel = formatTxnDiffLabel(entity, splitEntities)
+        if (beforeSnap == null) {
+            recordDiffCommit(
+                origin = CommitOrigin.LOCAL_EDIT,
+                message = "+ $afterLabel",
+                ops = listOf(
+                    LedgerDiffOp(
+                        entityKind = DiffEntityKind.TRANSACTION,
+                        entityId = entity.id,
+                        opKind = DiffOpKind.ADD,
+                        summaryLabel = afterLabel,
+                        beforeTxn = null,
+                        afterTxn = afterSnap
+                    )
+                )
+            )
+        } else if (!beforeSnap.semanticallyEquals(afterSnap)) {
+            val beforeLabel = formatTxnDiffLabel(beforeSnap.transaction, beforeSnap.splits)
+            recordDiffCommit(
+                origin = CommitOrigin.LOCAL_EDIT,
+                message = "~ $afterLabel",
+                ops = listOf(
+                    LedgerDiffOp(
+                        entityKind = DiffEntityKind.TRANSACTION,
+                        entityId = entity.id,
+                        opKind = DiffOpKind.UPDATE,
+                        summaryLabel = afterLabel,
+                        detailText = "$beforeLabel → $afterLabel",
+                        beforeTxn = beforeSnap,
+                        afterTxn = afterSnap
+                    )
+                )
+            )
+        }
     }
 
     suspend fun deleteTransaction(transactionId: String) = withContext(Dispatchers.IO) {
+        val beforeTxnEntity = dao.getTransactionById(transactionId)
+        val beforeSplits = if (beforeTxnEntity != null) dao.getSplitsForTransaction(transactionId) else emptyList()
         dao.deleteSplitsForTransaction(transactionId)
         dao.deleteTransactionById(transactionId)
+
+        if (beforeTxnEntity != null) {
+            val beforeLabel = formatTxnDiffLabel(beforeTxnEntity, beforeSplits)
+            recordDiffCommit(
+                origin = CommitOrigin.LOCAL_EDIT,
+                message = "- $beforeLabel",
+                ops = listOf(
+                    LedgerDiffOp(
+                        entityKind = DiffEntityKind.TRANSACTION,
+                        entityId = transactionId,
+                        opKind = DiffOpKind.DELETE,
+                        summaryLabel = beforeLabel,
+                        beforeTxn = TransactionSnapshot(beforeTxnEntity, beforeSplits),
+                        afterTxn = null
+                    )
+                )
+            )
+        }
     }
 
     suspend fun getAllAccountsSnapshot(): List<Account> = withContext(Dispatchers.IO) {
@@ -972,12 +1116,34 @@ class GnuCashRepository(
         .flowOn(Dispatchers.Default)
 
     suspend fun setAccountFavorite(accountId: String, isFavorite: Boolean) = withContext(Dispatchers.IO) {
+        val before = dao.getAccountById(accountId)
         dao.setAccountFavorite(accountId, isFavorite)
+        if (before != null && before.isFavorite != isFavorite) {
+            val after = before.copy(isFavorite = isFavorite)
+            val label = "${after.name} (${after.currency})"
+            recordDiffCommit(
+                origin = CommitOrigin.LOCAL_EDIT,
+                message = "~ $label",
+                ops = listOf(
+                    LedgerDiffOp(
+                        entityKind = DiffEntityKind.ACCOUNT,
+                        entityId = after.id,
+                        opKind = DiffOpKind.UPDATE,
+                        summaryLabel = label,
+                        detailText = if (isFavorite) "★ Favorite" else "☆ Unfavorite",
+                        beforeAccount = before,
+                        afterAccount = after
+                    )
+                )
+            )
+        }
     }
 
     suspend fun saveAccount(account: Account) = withContext(Dispatchers.IO) {
+        val id = if (account.id.isBlank()) UUID.randomUUID().toString() else account.id
+        val before = dao.getAccountById(id)
         val entity = AccountEntity(
-            id = if (account.id.isBlank()) UUID.randomUUID().toString() else account.id,
+            id = id,
             name = account.name,
             type = account.type,
             parentId = account.parentId,
@@ -993,15 +1159,89 @@ class GnuCashRepository(
             isFavorite = account.isFavorite
         )
         dao.insertAccount(entity)
+        val label = "${entity.name} (${entity.currency})"
+        if (before == null) {
+            recordDiffCommit(
+                origin = CommitOrigin.LOCAL_EDIT,
+                message = "+ $label",
+                ops = listOf(
+                    LedgerDiffOp(
+                        entityKind = DiffEntityKind.ACCOUNT,
+                        entityId = entity.id,
+                        opKind = DiffOpKind.ADD,
+                        summaryLabel = label,
+                        beforeAccount = null,
+                        afterAccount = entity
+                    )
+                )
+            )
+        } else if (!before.semanticallyEquals(entity)) {
+            recordDiffCommit(
+                origin = CommitOrigin.LOCAL_EDIT,
+                message = "~ $label",
+                ops = listOf(
+                    LedgerDiffOp(
+                        entityKind = DiffEntityKind.ACCOUNT,
+                        entityId = entity.id,
+                        opKind = DiffOpKind.UPDATE,
+                        summaryLabel = label,
+                        detailText = "${before.name} (${before.currency}) → $label",
+                        beforeAccount = before,
+                        afterAccount = entity
+                    )
+                )
+            )
+        }
     }
 
     suspend fun deleteAccount(accountId: String) = withContext(Dispatchers.IO) {
         val acc = dao.getAccountById(accountId) ?: return@withContext
         dao.deleteAccount(acc)
+        val label = "${acc.name} (${acc.currency})"
+        recordDiffCommit(
+            origin = CommitOrigin.LOCAL_EDIT,
+            message = "- $label",
+            ops = listOf(
+                LedgerDiffOp(
+                    entityKind = DiffEntityKind.ACCOUNT,
+                    entityId = acc.id,
+                    opKind = DiffOpKind.DELETE,
+                    summaryLabel = label,
+                    beforeAccount = acc,
+                    afterAccount = null
+                )
+            )
+        )
     }
 
     suspend fun updateSplitReconciledState(splitId: String, nextState: String) = withContext(Dispatchers.IO) {
+        val targetSplit = dao.getAllSplits().firstOrNull { it.id == splitId }
+        val beforeTxn = targetSplit?.let { dao.getTransactionById(it.transactionId) }
+        val beforeSplits = targetSplit?.let { dao.getSplitsForTransaction(it.transactionId) }.orEmpty()
+
         dao.updateSplitReconciledState(splitId, nextState)
+
+        if (targetSplit != null && beforeTxn != null && targetSplit.reconciledState != nextState) {
+            val afterSplits = beforeSplits.map {
+                if (it.id == splitId) it.copy(reconciledState = nextState) else it
+            }
+            val label = formatTxnDiffLabel(beforeTxn, afterSplits)
+            recordDiffCommit(
+                origin = CommitOrigin.LOCAL_EDIT,
+                message = "~ $label",
+                ops = listOf(
+                    LedgerDiffOp(
+                        entityKind = DiffEntityKind.TRANSACTION,
+                        entityId = beforeTxn.id,
+                        opKind = DiffOpKind.UPDATE,
+                        summaryLabel = label,
+                        detailText = "Reconcile: ${targetSplit.reconciledState} → $nextState",
+                        beforeTxn = TransactionSnapshot(beforeTxn, beforeSplits),
+                        afterTxn = TransactionSnapshot(beforeTxn, afterSplits)
+                    )
+                )
+            )
+        }
     }
 
     suspend fun saveScheduledTransaction(sched: ScheduledTransaction) = withContext(Dispatchers.IO) {

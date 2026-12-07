@@ -2339,6 +2339,294 @@ class ExampleUnitTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun ledgerBook_detectStorageKindIdentifiesLocalDriveNetworkMountsAndCloud() {
+        assertEquals(
+            com.example.data.local.LinkedStorageKind.LOCAL_DEVICE,
+            com.example.data.local.LedgerBook.detectStorageKind(
+                "content://com.android.externalstorage.documents/document/primary%3ADocuments%2Fmybook.gnucash"
+            )
+        )
+        assertEquals(
+            com.example.data.local.LinkedStorageKind.LOCAL_DEVICE,
+            com.example.data.local.LedgerBook.detectStorageKind(
+                "content://com.android.providers.downloads.documents/document/123"
+            )
+        )
+        assertEquals(
+            com.example.data.local.LinkedStorageKind.GOOGLE_DRIVE,
+            com.example.data.local.LedgerBook.detectStorageKind(
+                "content://com.google.android.apps.docs.storage/document/acc%3D1%3Bdoc%3Dencoded"
+            )
+        )
+        assertEquals(
+            com.example.data.local.LinkedStorageKind.NETWORK_MOUNT,
+            com.example.data.local.LedgerBook.detectStorageKind(
+                "content://com.cxinventor.file.explorer.documents/document/smb%3A%2F%2F192.168.1.10%2Fshare%2Fledger.gnucash"
+            )
+        )
+        assertEquals(
+            com.example.data.local.LinkedStorageKind.NETWORK_MOUNT,
+            com.example.data.local.LedgerBook.detectStorageKind(
+                "content://org.roundsync.webdav.documents/document/finances.gnucash"
+            )
+        )
+        assertEquals(
+            com.example.data.local.LinkedStorageKind.CLOUD_PROVIDER,
+            com.example.data.local.LedgerBook.detectStorageKind(
+                "content://org.nextcloud.documents/document/user%2Fledger.gnucash"
+            )
+        )
+        assertEquals(
+            com.example.data.local.LinkedStorageKind.UNKNOWN,
+            com.example.data.local.LedgerBook.detectStorageKind(null)
+        )
+    }
+
+    @Test
+    fun ledgerBook_defaultsToAutoSyncEnabledAndTracksStorageKind() {
+        val book = com.example.data.local.LedgerBook(
+            id = "b_cx",
+            name = "NAS Ledger",
+            dbName = "alvetak_book_b_cx.db",
+            linkedFileUri = "content://com.cxinventor.file.explorer.documents/document/smb%2Fnas%2Fmain.gnucash",
+            linkedFileName = "main.gnucash"
+        )
+        assertTrue(book.isLinkedToFile)
+        assertTrue(book.autoSyncEnabled)
+        assertFalse(book.hasUnsyncedChanges)
+        assertEquals(com.example.data.local.LinkedStorageKind.NETWORK_MOUNT, book.storageKind)
+        assertFalse(book.isGoogleDriveFile)
+
+        val dirty = book.copy(hasUnsyncedChanges = true)
+        assertTrue(dirty.hasUnsyncedChanges)
+        assertTrue(dirty.autoSyncEnabled)
+    }
+
+    @Test
+    fun ledgerThreeWayMerger_mergesDisjointEditsAndPreservesLocalTombstoneDeletes() {
+        val accCash = com.example.data.local.AccountEntity(id = "acc_cash", name = "Nakit", type = AccountType.ASSET, currency = "TRY")
+        val accExp = com.example.data.local.AccountEntity(id = "acc_exp", name = "Market", type = AccountType.EXPENSE, currency = "TRY")
+
+        fun mkTxn(id: String, title: String, amountCents: Long, ts: Long): Pair<com.example.data.local.TransactionEntity, List<com.example.data.local.SplitEntity>> {
+            val txn = com.example.data.local.TransactionEntity(id = id, title = title, timestamp = ts, currencyCode = "TRY")
+            val splits = listOf(
+                com.example.data.local.SplitEntity("s_${id}_d", id, "acc_exp", amountCents, SplitType.DEBIT, "TRY", valueCents = amountCents),
+                com.example.data.local.SplitEntity("s_${id}_c", id, "acc_cash", amountCents, SplitType.CREDIT, "TRY", valueCents = amountCents)
+            )
+            return txn to splits
+        }
+
+        val (tSharedBase, sSharedBase) = mkTxn("t_shared", "Migros", 10_000L, 1_000L)
+        val (tSharedRemote, sSharedRemote) = mkTxn("t_shared", "Migros (Desktop Edit)", 12_500L, 1_000L)
+        val (tDelLocal, sDelLocal) = mkTxn("t_del_local", "Wrong Entry", 5_000L, 2_000L)
+        val (tDelRemote, sDelRemote) = mkTxn("t_del_remote", "Cancelled Desktop", 7_000L, 3_000L)
+        val (tLocalNew, sLocalNew) = mkTxn("t_local_new", "Kahve", 15_000L, 4_000L)
+        val (tRemoteNew, sRemoteNew) = mkTxn("t_remote_new", "Elektrik", 80_000L, 5_000L)
+
+        val base = com.example.data.git.LedgerStateSnapshot(
+            accounts = listOf(accCash, accExp),
+            transactions = listOf(tSharedBase, tDelLocal, tDelRemote),
+            splits = sSharedBase + sDelLocal + sDelRemote
+        )
+        // Local deleted t_del_local and added t_local_new; left t_shared and t_del_remote untouched
+        val local = com.example.data.git.LedgerStateSnapshot(
+            accounts = listOf(accCash, accExp),
+            transactions = listOf(tSharedBase, tDelRemote, tLocalNew),
+            splits = sSharedBase + sDelRemote + sLocalNew
+        )
+        // Remote edited t_shared, deleted t_del_remote, added t_remote_new, still has t_del_local
+        val remote = com.example.data.git.LedgerStateSnapshot(
+            accounts = listOf(accCash, accExp),
+            transactions = listOf(tSharedRemote, tDelLocal, tRemoteNew),
+            splits = sSharedRemote + sDelLocal + sRemoteNew
+        )
+
+        val deleteCommit = com.example.data.git.LedgerCommit(
+            hash = "abc1234",
+            parentHash = "",
+            timestampMs = 4_500L,
+            origin = com.example.data.git.CommitOrigin.LOCAL_EDIT,
+            message = "Delete Wrong Entry",
+            ops = listOf(
+                com.example.data.git.LedgerDiffOp(
+                    entityKind = com.example.data.git.DiffEntityKind.TRANSACTION,
+                    entityId = "t_del_local",
+                    opKind = com.example.data.git.DiffOpKind.DELETE,
+                    summaryLabel = "Wrong Entry",
+                    beforeTxn = com.example.data.git.TransactionSnapshot(tDelLocal, sDelLocal)
+                )
+            )
+        )
+
+        val result = com.example.data.git.LedgerThreeWayMerger.merge(
+            base = base,
+            local = local,
+            remote = remote,
+            localUnpushedCommits = listOf(deleteCommit),
+            conflictStrategy = com.example.data.git.MergeConflictStrategy.KEEP_LOCAL
+        )
+
+        assertFalse("Disjoint edits + tombstones should produce zero conflicts", result.hasConflicts)
+        val mergedIds = result.mergedTransactions.map { it.id }.toSet()
+        assertTrue(mergedIds.contains("t_local_new"))
+        assertTrue(mergedIds.contains("t_remote_new"))
+        assertTrue(mergedIds.contains("t_shared"))
+        assertFalse("Locally deleted transaction must NOT resurrect", mergedIds.contains("t_del_local"))
+        assertFalse("Remotely deleted transaction must be removed", mergedIds.contains("t_del_remote"))
+
+        val mergedShared = result.mergedTransactions.first { it.id == "t_shared" }
+        assertEquals("Migros (Desktop Edit)", mergedShared.title)
+        assertEquals(1, result.remoteAddedCount)
+        assertEquals(1, result.remoteUpdatedCount)
+        assertEquals(1, result.remoteDeletedCount)
+        assertEquals(1, result.localKeptCount)
+        assertEquals(1, result.localDeletesPreservedCount)
+    }
+
+    @Test
+    fun ledgerThreeWayMerger_detectsSameGuidConflictAndAppliesStrategy() {
+        val accCash = com.example.data.local.AccountEntity(id = "acc_cash", name = "Nakit", type = AccountType.ASSET, currency = "TRY")
+        val accExp = com.example.data.local.AccountEntity(id = "acc_exp", name = "Yemek", type = AccountType.EXPENSE, currency = "TRY")
+
+        fun mkSnap(title: String, amount: Long): com.example.data.git.LedgerStateSnapshot {
+            val txn = com.example.data.local.TransactionEntity(id = "t_collide", title = title, timestamp = 1_000L, currencyCode = "TRY")
+            val splits = listOf(
+                com.example.data.local.SplitEntity("sd", "t_collide", "acc_exp", amount, SplitType.DEBIT, "TRY", valueCents = amount),
+                com.example.data.local.SplitEntity("sc", "t_collide", "acc_cash", amount, SplitType.CREDIT, "TRY", valueCents = amount)
+            )
+            return com.example.data.git.LedgerStateSnapshot(listOf(accCash, accExp), listOf(txn), splits)
+        }
+
+        val base = mkSnap("Öğle Yemeği", 10_000L)
+        val local = mkSnap("Öğle Yemeği (Tel)", 12_000L)
+        val remote = mkSnap("Öğle Yemeği (PC)", 15_000L)
+
+        val keepLocal = com.example.data.git.LedgerThreeWayMerger.merge(
+            base = base,
+            local = local,
+            remote = remote,
+            conflictStrategy = com.example.data.git.MergeConflictStrategy.KEEP_LOCAL
+        )
+        assertTrue(keepLocal.hasConflicts)
+        assertEquals(1, keepLocal.conflicts.size)
+        assertEquals(com.example.data.git.ConflictKind.BOTH_MODIFIED, keepLocal.conflicts.first().conflictKind)
+        assertEquals("Öğle Yemeği (Tel)", keepLocal.mergedTransactions.first().title)
+        assertEquals(12_000L, keepLocal.mergedSplits.first { it.type == SplitType.DEBIT }.amountCents)
+
+        val keepRemote = com.example.data.git.LedgerThreeWayMerger.merge(
+            base = base,
+            local = local,
+            remote = remote,
+            conflictStrategy = com.example.data.git.MergeConflictStrategy.KEEP_REMOTE
+        )
+        assertTrue(keepRemote.hasConflicts)
+        assertEquals("Öğle Yemeği (PC)", keepRemote.mergedTransactions.first().title)
+        assertEquals(15_000L, keepRemote.mergedSplits.first { it.type == SplitType.DEBIT }.amountCents)
+    }
+
+    @Test
+    fun ledgerGitStore_appendsHashChainedCommitsTracksSyncAndBuildsRevertOps() {
+        val tempDir = java.nio.file.Files.createTempDirectory("alvetak_git_test").toFile()
+        try {
+            val store = com.example.data.git.LedgerGitStore(tempDir)
+            val bookId = "book_git_1"
+            val accCash = com.example.data.local.AccountEntity(id = "a1", name = "Cüzdan", type = AccountType.ASSET, currency = "TRY")
+            val accCashEdited = accCash.copy(name = "Ana Cüzdan")
+            val txn = com.example.data.local.TransactionEntity(id = "t1", title = "Kahve", timestamp = 1_000L, currencyCode = "TRY")
+            val splits = listOf(
+                com.example.data.local.SplitEntity("s1", "t1", "a1", 8_500L, SplitType.CREDIT, "TRY", valueCents = 8_500L)
+            )
+            val txnSnap = com.example.data.git.TransactionSnapshot(txn, splits)
+
+            val c1 = store.appendCommit(
+                bookId = bookId,
+                origin = com.example.data.git.CommitOrigin.LOCAL_EDIT,
+                message = "Yeni hesap: Cüzdan",
+                ops = listOf(
+                    com.example.data.git.LedgerDiffOp(
+                        entityKind = com.example.data.git.DiffEntityKind.ACCOUNT,
+                        entityId = "a1",
+                        opKind = com.example.data.git.DiffOpKind.ADD,
+                        summaryLabel = "Cüzdan",
+                        afterAccount = accCash
+                    )
+                ),
+                timestampMs = 1_000L
+            )
+
+            // Sync base at c1
+            store.recordSyncBase(
+                bookId = bookId,
+                state = com.example.data.git.LedgerStateSnapshot(listOf(accCash), emptyList(), emptyList()),
+                fileSha256 = "sha_v1"
+            )
+            assertEquals(0, store.loadUnpushedCommits(bookId).size)
+            assertEquals(1, store.loadBaseState(bookId)?.accounts?.size)
+
+            // Make two more local commits after sync
+            val c2 = store.appendCommit(
+                bookId = bookId,
+                origin = com.example.data.git.CommitOrigin.LOCAL_EDIT,
+                message = "Hesap güncellendi: Ana Cüzdan",
+                ops = listOf(
+                    com.example.data.git.LedgerDiffOp(
+                        entityKind = com.example.data.git.DiffEntityKind.ACCOUNT,
+                        entityId = "a1",
+                        opKind = com.example.data.git.DiffOpKind.UPDATE,
+                        summaryLabel = "Ana Cüzdan",
+                        beforeAccount = accCash,
+                        afterAccount = accCashEdited
+                    )
+                ),
+                timestampMs = 2_000L
+            )
+            val c3 = store.appendCommit(
+                bookId = bookId,
+                origin = com.example.data.git.CommitOrigin.LOCAL_EDIT,
+                message = "Yeni işlem: Kahve",
+                ops = listOf(
+                    com.example.data.git.LedgerDiffOp(
+                        entityKind = com.example.data.git.DiffEntityKind.TRANSACTION,
+                        entityId = "t1",
+                        opKind = com.example.data.git.DiffOpKind.ADD,
+                        summaryLabel = "Kahve",
+                        afterTxn = txnSnap
+                    )
+                ),
+                timestampMs = 3_000L
+            )
+
+            assertEquals(c1.hash, c2.parentHash)
+            assertEquals(c2.hash, c3.parentHash)
+            assertTrue("Hash chain must validate cleanly", store.verifyChain(bookId))
+
+            val stats = store.getStats(bookId)
+            assertEquals(3, stats.commitCount)
+            assertEquals(2, stats.aheadCommitCount)
+            assertEquals(c3.shortHash, stats.headHashShort)
+            assertTrue(stats.chainValid)
+            assertTrue(stats.journalSizeBytes > 0L)
+
+            val unpushed = store.loadUnpushedCommits(bookId)
+            assertEquals(listOf(c2.hash, c3.hash), unpushed.map { it.hash })
+
+            // Verify revert ops invert ADD -> DELETE and UPDATE -> swapped before/after
+            val revertAdd = store.buildRevertOps(c3)
+            assertEquals(1, revertAdd.size)
+            assertEquals(com.example.data.git.DiffOpKind.DELETE, revertAdd.first().opKind)
+            assertEquals("t1", revertAdd.first().entityId)
+
+            val revertUpdate = store.buildRevertOps(c2)
+            assertEquals(1, revertUpdate.size)
+            assertEquals(com.example.data.git.DiffOpKind.UPDATE, revertUpdate.first().opKind)
+            assertEquals("Cüzdan", revertUpdate.first().afterAccount?.name)
+            assertEquals("Ana Cüzdan", revertUpdate.first().beforeAccount?.name)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }
 
 

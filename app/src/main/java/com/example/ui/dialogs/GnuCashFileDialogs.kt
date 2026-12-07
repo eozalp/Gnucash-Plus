@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -113,7 +114,7 @@ fun OpenGnuCashFileDialog(
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Text(
-                    text = if (isTr) "Bağlı Defter Olarak Aç (Önerilen)" else "Open as Linked Book (Recommended)",
+                    text = if (isTr) "Bağlı Defter Olarak Aç (Önerilen)" else "Mount as Linked Book (Recommended)",
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     fontSize = 14.sp
@@ -121,9 +122,9 @@ fun OpenGnuCashFileDialog(
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = if (isTr) {
-                        "Ayrı bir defter olarak açar ve Google Drive dosyasına bağlı kalır. Değişiklikleri tek dokunuşla geri kaydedebilirsiniz."
+                        "Ayrı bir defter olarak bağlar (Cihaz, Drive, Nextcloud veya CX File Explorer SMB/WebDAV). Değişiklikler otomatik olarak dosyaya kaydedilir."
                     } else {
-                        "Opens as its own book linked to this Drive/device file so you can save changes directly back."
+                        "Mounts as its own book (Device, Drive, Nextcloud, or CX File Explorer SMB/WebDAV) with transparent auto-save back to the file."
                     },
                     fontSize = 12.sp,
                     color = Color(0xFFC8E6C9)
@@ -220,6 +221,7 @@ fun ExportGnuCashDialog(
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = GnuCashGreen, contentColor = Color.White),
                 shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
@@ -229,11 +231,12 @@ fun ExportGnuCashDialog(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = if (isTr) {
-                        "Bağlı Dosyaya Kaydet (${activeBook.linkedFileName ?: "Drive"})"
+                        "Bağlı Dosyaya Kaydet (${activeBook.linkedFileName ?: "Dosya"})"
                     } else {
-                        "Save to ${activeBook.linkedFileName ?: "Linked File"}"
+                        "Save to ${activeBook.linkedFileName ?: "Mounted File"}"
                     },
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                     fontWeight = FontWeight.Bold
                 )
@@ -287,6 +290,7 @@ fun ExportGnuCashDialog(
             },
             border = BorderStroke(1.dp, GnuCashOrange.copy(alpha = 0.7f)),
             shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(50.dp)
@@ -295,9 +299,12 @@ fun ExportGnuCashDialog(
             Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp), tint = GnuCashOrange)
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = if (isTr) "Google Drive / Cihaza Kaydet..." else "Save to Google Drive / Device...",
+                text = if (isTr) "Cihaz / Ağ / Bulut'a Kaydet..." else "Save to Device / Network / Cloud...",
                 color = Color.White,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -533,9 +540,16 @@ fun LedgerTransferProgressDialogs(
                     ) {
                         TextButton(
                             onClick = onClearExportState,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text(strings.close, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = strings.close,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         if (exp.needsSaveAs) {
                             Button(
@@ -545,11 +559,15 @@ fun LedgerTransferProgressDialogs(
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = GnuCashGreen, contentColor = Color.White),
                                 shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1.4f)
                             ) {
                                 Text(
-                                    text = if (isTr) "Drive'a Kopya Kaydet" else "Save Copy to Drive",
-                                    fontWeight = FontWeight.Bold
+                                    text = if (isTr) "Kopya Kaydet" else "Save Copy",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }

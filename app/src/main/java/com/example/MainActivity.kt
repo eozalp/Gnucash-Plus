@@ -57,8 +57,11 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -66,6 +69,7 @@ import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -89,6 +93,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -110,8 +115,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.git.MergeConflictStrategy
 import com.example.data.importexport.ImportMode
 import com.example.data.local.LedgerBook
+import com.example.data.local.LinkedStorageKind
 import com.example.data.repository.ExportFormat
 import com.example.model.CurrencyInfo
 import com.example.ui.components.AlvetakMotion
@@ -119,9 +126,11 @@ import com.example.ui.components.AlvetakSnackbarHost
 import com.example.ui.components.tactilePress
 import com.example.ui.dialogs.DriveConflictDialog
 import com.example.ui.dialogs.ExportGnuCashDialog
+import com.example.ui.dialogs.GitHistorySheet
 import com.example.ui.dialogs.LedgerTransferProgressDialogs
 import com.example.ui.dialogs.LocalBackupsSheet
 import com.example.ui.dialogs.OpenGnuCashFileDialog
+import com.example.ui.dialogs.ReloadGuardSheet
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.stringsFor
@@ -242,7 +251,13 @@ class MainActivity : ComponentActivity() {
                         val localBackups by viewModel.localBackups.collectAsStateWithLifecycle()
                         val integrityReport by viewModel.integrityReport.collectAsStateWithLifecycle()
                         val driveSaveConflict by viewModel.driveSaveConflict.collectAsStateWithLifecycle()
+                        val reloadGuardPrompt by viewModel.reloadGuardPrompt.collectAsStateWithLifecycle()
+                        val isAutoSyncing by viewModel.isAutoSyncing.collectAsStateWithLifecycle()
+                        val autoSyncError by viewModel.autoSyncError.collectAsStateWithLifecycle()
+                        val fileSyncNotice by viewModel.fileSyncNotice.collectAsStateWithLifecycle()
                         val isBackupBusy by viewModel.isBackupBusy.collectAsStateWithLifecycle()
+                        val gitCommits by viewModel.gitCommits.collectAsStateWithLifecycle()
+                        val gitStats by viewModel.gitStats.collectAsStateWithLifecycle()
                         val debugLogCount by viewModel.debugLogCount.collectAsStateWithLifecycle()
 
                         val accountSearchQuery by viewModel.accountSearchQuery.collectAsStateWithLifecycle()
@@ -274,9 +289,20 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
+                        LaunchedEffect(fileSyncNotice) {
+                            val notice = fileSyncNotice ?: return@LaunchedEffect
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar(
+                                message = notice,
+                                duration = SnackbarDuration.Short
+                            )
+                            viewModel.clearFileSyncNotice()
+                        }
+
                         var showManageBooksDialog by remember { mutableStateOf(false) }
                         var showExportDialog by remember { mutableStateOf(false) }
                         var showLocalBackupsSheet by remember { mutableStateOf(false) }
+                        var showGitHistorySheet by remember { mutableStateOf(false) }
                         var pendingExportFormat by remember { mutableStateOf(ExportFormat.GNUCASH_GZIP) }
                         var pendingExportIncremental by remember { mutableStateOf(false) }
                         var pendingLinkAfterExport by remember { mutableStateOf(false) }
@@ -355,6 +381,7 @@ class MainActivity : ComponentActivity() {
                                         activeBook = activeBook,
                                         currentScreen = currentScreen,
                                         pendingProposalCount = pendingProposals.size,
+                                        isAutoSyncing = isAutoSyncing,
                                         onSwitchBook = { bookId ->
                                             val chosenName = books.firstOrNull { it.id == bookId }?.name.orEmpty()
                                             viewModel.switchBook(bookId)
@@ -375,7 +402,7 @@ class MainActivity : ComponentActivity() {
                                         onReloadFromLinkedDrive = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             scope.launch { drawerState.close() }
-                                            viewModel.reloadFromLinkedDriveFile()
+                                            viewModel.requestReloadFromLinkedFile()
                                         },
                                         onOpenFile = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -858,8 +885,11 @@ class MainActivity : ComponentActivity() {
                                                                 onOpenFilePicker = { openFileLauncher.launch(arrayOf("*/*")) },
                                                                 onOpenExportDialog = { showExportDialog = true },
                                                                 onSaveToLinkedDrive = { viewModel.saveToLinkedDriveFile() },
-                                                                onReloadFromLinkedDrive = { viewModel.reloadFromLinkedDriveFile() },
+                                                                onReloadFromLinkedDrive = { viewModel.requestReloadFromLinkedFile() },
                                                                 onUnlinkDriveFile = { viewModel.unlinkDriveFile() },
+                                                                isAutoSyncing = isAutoSyncing,
+                                                                autoSyncError = autoSyncError,
+                                                                onToggleAutoSync = { viewModel.setActiveBookAutoSync(it) },
                                                                 localBackups = localBackups,
                                                                 integrityReport = integrityReport,
                                                                 isBackupBusy = isBackupBusy,
@@ -870,6 +900,11 @@ class MainActivity : ComponentActivity() {
                                                                 onOpenLocalBackups = {
                                                                     viewModel.refreshBackupsAndIntegrity(createDailyIfDue = false)
                                                                     showLocalBackupsSheet = true
+                                                                },
+                                                                gitStats = gitStats,
+                                                                onOpenGitHistory = {
+                                                                    viewModel.refreshGitHistory()
+                                                                    showGitHistorySheet = true
                                                                 },
                                                                 hasPin = !currentPin.isNullOrBlank(),
                                                                 onSetPin = { pin -> viewModel.setPin(pin) },
@@ -975,9 +1010,45 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        if (showGitHistorySheet) {
+                            GitHistorySheet(
+                                bookName = activeBook.name,
+                                commits = gitCommits,
+                                stats = gitStats,
+                                isLinkedToFile = activeBook.isLinkedToFile,
+                                onRevertCommit = { hash ->
+                                    viewModel.revertCommit(hash)
+                                },
+                                onDismiss = { showGitHistorySheet = false }
+                            )
+                        }
+
+                        reloadGuardPrompt?.let { prompt ->
+                            ReloadGuardSheet(
+                                prompt = prompt,
+                                onSaveLocalFirst = {
+                                    viewModel.dismissReloadGuard()
+                                    viewModel.saveToLinkedDriveFile()
+                                },
+                                onMergeWithFile = {
+                                    viewModel.mergeFromLinkedFile(MergeConflictStrategy.KEEP_LOCAL)
+                                },
+                                onDiscardAndReload = {
+                                    viewModel.forceReloadFromLinkedFile()
+                                },
+                                onDismiss = { viewModel.dismissReloadGuard() }
+                            )
+                        }
+
                         driveSaveConflict?.let { conflict ->
                             DriveConflictDialog(
                                 conflict = conflict,
+                                onMergeWithFile = {
+                                    viewModel.mergeFromLinkedFile(MergeConflictStrategy.KEEP_LOCAL)
+                                },
+                                onMergeKeepRemote = {
+                                    viewModel.mergeFromLinkedFile(MergeConflictStrategy.KEEP_REMOTE)
+                                },
                                 onSaveAsNewCopy = {
                                     viewModel.dismissDriveSaveConflict()
                                     val linkedLower = (activeBook.linkedFileName ?: "").lowercase()
@@ -989,7 +1060,7 @@ class MainActivity : ComponentActivity() {
                                     launchExportSaveAs(fmt, incremental = false, linkOnSave = true)
                                 },
                                 onReloadFromDrive = {
-                                    viewModel.reloadFromLinkedDriveFile()
+                                    viewModel.forceReloadFromLinkedFile()
                                 },
                                 onOverwriteAnyway = {
                                     viewModel.saveToLinkedDriveFile(forceOverwrite = true)
@@ -1044,6 +1115,7 @@ private fun GnuCashDrawerSheet(
     activeBook: LedgerBook,
     currentScreen: AppScreen,
     pendingProposalCount: Int,
+    isAutoSyncing: Boolean = false,
     onSwitchBook: (String) -> Unit,
     onOpenManageBooks: () -> Unit,
     onSaveToLinkedDrive: () -> Unit,
@@ -1188,7 +1260,7 @@ private fun GnuCashDrawerSheet(
                     }
                 }
 
-                // Compact Linked Google Drive / File Sync Strip (only visible when book is linked to a file)
+                // Compact Mounted File Sync Strip (Local / Drive / Nextcloud / CX File Explorer SMB-WebDAV)
                 if (activeBook.isLinkedToFile) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Surface(
@@ -1202,15 +1274,23 @@ private fun GnuCashDrawerSheet(
                                 .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(if (activeBook.hasUnsyncedChanges) GnuCashOrange else Color(0xFF81C784))
-                            )
+                            if (isAutoSyncing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.8.dp,
+                                    color = Color.White
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (activeBook.hasUnsyncedChanges) GnuCashOrange else Color(0xFF81C784))
+                                )
+                            }
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = activeBook.linkedFileName ?: "Google Drive",
+                                text = activeBook.linkedFileName ?: if (isTr) "Bağlı Dosya" else "Mounted File",
                                 color = Color.White.copy(alpha = 0.92f),
                                 fontSize = 12.sp,
                                 maxLines = 1,
@@ -1224,8 +1304,8 @@ private fun GnuCashDrawerSheet(
                                     .testTag("drawer_save_to_drive")
                             ) {
                                 Icon(
-                                    Icons.Default.CloudUpload,
-                                    contentDescription = if (isTr) "Drive'a Kaydet" else "Save to Drive",
+                                    Icons.Default.Save,
+                                    contentDescription = if (isTr) "Kaydet" else "Save",
                                     tint = if (activeBook.hasUnsyncedChanges) GnuCashOrange else Color.White,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -1250,7 +1330,7 @@ private fun GnuCashDrawerSheet(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Primary actions: Smart Input + Google Drive File Open + Direct Export
+            // Primary actions: Smart Input + Mounted File Open + Direct Export
             DrawerNavRow(
                 icon = Icons.Default.Bolt,
                 label = if (isTr) "Akıllı Giriş" else "Smart Input",
@@ -1262,7 +1342,7 @@ private fun GnuCashDrawerSheet(
             )
             DrawerNavRow(
                 icon = Icons.Default.FolderOpen,
-                label = if (isTr) "Dosya Aç (Drive)..." else "Open File (Drive)...",
+                label = if (isTr) "Dosya Aç / Bağla..." else "Open / Mount File...",
                 selected = false,
                 testTag = "drawer_nav_open",
                 onClick = onOpenFile

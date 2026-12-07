@@ -6,6 +6,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+enum class LinkedStorageKind {
+    LOCAL_DEVICE,
+    GOOGLE_DRIVE,
+    NETWORK_MOUNT,
+    CLOUD_PROVIDER,
+    UNKNOWN
+}
+
 data class LedgerBook(
     val id: String,
     val name: String,
@@ -18,13 +26,50 @@ data class LedgerBook(
     val lastSyncedAt: Long = 0L,
     val hasUnsyncedChanges: Boolean = false,
     val linkedFileSha256: String? = null,
-    val linkedFileSize: Long = -1L
+    val linkedFileSize: Long = -1L,
+    val autoSyncEnabled: Boolean = true
 ) {
     val isLinkedToFile: Boolean
         get() = !linkedFileUri.isNullOrBlank()
 
+    val storageKind: LinkedStorageKind
+        get() = detectStorageKind(linkedFileUri)
+
     val isGoogleDriveFile: Boolean
-        get() = linkedFileUri?.contains("google.android.apps.docs", ignoreCase = true) == true
+        get() = storageKind == LinkedStorageKind.GOOGLE_DRIVE
+
+    companion object {
+        fun detectStorageKind(uriString: String?): LinkedStorageKind {
+            val lower = uriString?.lowercase().orEmpty()
+            if (lower.isBlank()) return LinkedStorageKind.UNKNOWN
+            return when {
+                lower.contains("google.android.apps.docs") -> LinkedStorageKind.GOOGLE_DRIVE
+                lower.contains("externalstorage.documents") ||
+                    lower.contains("downloads.documents") ||
+                    lower.startsWith("file://") -> LinkedStorageKind.LOCAL_DEVICE
+                lower.contains("cxinventor") ||
+                    lower.contains("fileexplorer") ||
+                    lower.contains("materialfiles") ||
+                    lower.contains("smb") ||
+                    lower.contains("cifs") ||
+                    lower.contains("samba") ||
+                    lower.contains("webdav") ||
+                    lower.contains("sftp") ||
+                    lower.contains("ftp") ||
+                    lower.contains("rcx") ||
+                    lower.contains("roundsync") ||
+                    lower.contains("rclone") -> LinkedStorageKind.NETWORK_MOUNT
+                lower.contains("nextcloud") ||
+                    lower.contains("owncloud") ||
+                    lower.contains("onedrive") ||
+                    lower.contains("skydrive") ||
+                    lower.contains("dropbox") ||
+                    lower.contains("box.android") ||
+                    lower.contains("pcloud") -> LinkedStorageKind.CLOUD_PROVIDER
+                else -> LinkedStorageKind.NETWORK_MOUNT
+            }
+        }
+    }
 }
 
 /**
@@ -61,6 +106,7 @@ class BookManager(private val prefs: SharedPreferences) {
                     val hasUnsynced = obj.optBoolean("hasUnsyncedChanges", false)
                     val linkedSha256 = obj.optString("linkedFileSha256", "").takeIf { it.isNotBlank() }
                     val linkedSize = obj.optLong("linkedFileSize", -1L)
+                    val autoSync = obj.optBoolean("autoSyncEnabled", true)
                     if (id.isNotBlank() && name.isNotBlank() && dbName.isNotBlank()) {
                         list.add(
                             LedgerBook(
@@ -75,7 +121,8 @@ class BookManager(private val prefs: SharedPreferences) {
                                 lastSyncedAt = lastSyncedAt,
                                 hasUnsyncedChanges = hasUnsynced,
                                 linkedFileSha256 = linkedSha256,
-                                linkedFileSize = linkedSize
+                                linkedFileSize = linkedSize,
+                                autoSyncEnabled = autoSync
                             )
                         )
                     }
@@ -240,6 +287,14 @@ class BookManager(private val prefs: SharedPreferences) {
         return updated
     }
 
+    fun setBookAutoSync(bookId: String, enabled: Boolean): List<LedgerBook> {
+        val updated = getBooks().map {
+            if (it.id == bookId) it.copy(autoSyncEnabled = enabled) else it
+        }
+        saveBooks(updated)
+        return updated
+    }
+
     fun deleteBook(bookId: String): Pair<List<LedgerBook>, LedgerBook?> {
         val books = getBooks()
         if (books.size <= 1) return books to null
@@ -269,6 +324,7 @@ class BookManager(private val prefs: SharedPreferences) {
                     put("hasUnsyncedChanges", b.hasUnsyncedChanges)
                     if (!b.linkedFileSha256.isNullOrBlank()) put("linkedFileSha256", b.linkedFileSha256)
                     if (b.linkedFileSize >= 0L) put("linkedFileSize", b.linkedFileSize)
+                    put("autoSyncEnabled", b.autoSyncEnabled)
                 }
             )
         }

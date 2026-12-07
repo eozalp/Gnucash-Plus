@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Backup
@@ -27,11 +29,14 @@ import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -77,7 +82,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.backup.BackupSnapshot
 import com.example.data.backup.LedgerIntegrityReport
+import com.example.data.git.GitRepoStats
 import com.example.data.local.LedgerBook
+import com.example.data.local.LinkedStorageKind
 import com.example.model.CurrencyInfo
 import com.example.model.ExchangeRate
 import com.example.model.SupportedCurrencies
@@ -124,11 +131,16 @@ fun SettingsScreen(
     onSaveToLinkedDrive: () -> Unit,
     onReloadFromLinkedDrive: () -> Unit,
     onUnlinkDriveFile: () -> Unit,
+    isAutoSyncing: Boolean = false,
+    autoSyncError: String? = null,
+    onToggleAutoSync: (Boolean) -> Unit = {},
     localBackups: List<BackupSnapshot> = emptyList(),
     integrityReport: LedgerIntegrityReport? = null,
     isBackupBusy: Boolean = false,
     onCreateManualBackup: () -> Unit = {},
     onOpenLocalBackups: () -> Unit = {},
+    gitStats: GitRepoStats = GitRepoStats(),
+    onOpenGitHistory: () -> Unit = {},
     hasPin: Boolean,
     onSetPin: (String?) -> Unit,
     onResetData: () -> Unit,
@@ -149,11 +161,11 @@ fun SettingsScreen(
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Google Drive & GnuCash File Sync Card (Single unified entry point)
+        // 1. Network-Transparent Mounted Ledger File Card (Local / Drive / Nextcloud / CX File Explorer SMB-WebDAV)
         item {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = if (isTr) "GOOGLE DRIVE VE GNUCASH DOSYASI" else "GOOGLE DRIVE & GNUCASH FILE",
+                text = if (isTr) "BAĞLI DEFTER DOSYASI (YEREL / AĞ / BULUT)" else "MOUNTED LEDGER FILE (LOCAL / NETWORK / CLOUD)",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -168,6 +180,7 @@ fun SettingsScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                val compactButtonPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (activeBook.isLinkedToFile) {
                         val syncStamp = remember(activeBook.lastSyncedAt, currentLanguage) {
@@ -176,6 +189,20 @@ fun SettingsScreen(
                                     .format(Date(activeBook.lastSyncedAt))
                             } else ""
                         }
+                        val (storageIcon, storageBadge) = when (activeBook.storageKind) {
+                            LinkedStorageKind.LOCAL_DEVICE -> Icons.Default.PhoneAndroid to (if (isTr) "Cihaz" else "Device")
+                            LinkedStorageKind.GOOGLE_DRIVE -> Icons.Default.CloudDone to "Google Drive"
+                            LinkedStorageKind.NETWORK_MOUNT -> Icons.Default.Lan to (if (isTr) "Ağ / Mount" else "Network Mount")
+                            LinkedStorageKind.CLOUD_PROVIDER -> Icons.Default.CloudDone to (if (isTr) "Bulut" else "Cloud")
+                            LinkedStorageKind.UNKNOWN -> Icons.Default.FolderOpen to (if (isTr) "Dosya" else "File")
+                        }
+                        val statusColor = when {
+                            !autoSyncError.isNullOrBlank() -> ExpenseRed
+                            isAutoSyncing -> Color(0xFF42A5F5)
+                            activeBook.hasUnsyncedChanges -> GnuCashOrange
+                            else -> IncomeGreen
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -185,31 +212,64 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.CloudDone,
-                                    contentDescription = null,
-                                    tint = if (activeBook.hasUnsyncedChanges) GnuCashOrange else IncomeGreen,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = activeBook.linkedFileName ?: "GnuCash File",
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                if (isAutoSyncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color(0xFF42A5F5)
                                     )
+                                } else {
+                                    Icon(
+                                        imageVector = storageIcon,
+                                        contentDescription = null,
+                                        tint = statusColor,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = activeBook.linkedFileName ?: "ledger.gnucash",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Surface(
+                                            color = statusColor.copy(alpha = 0.14f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                text = storageBadge,
+                                                color = statusColor,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = when {
+                                            isAutoSyncing ->
+                                                if (isTr) "Dosyaya otomatik kaydediliyor…" else "Auto-saving to mounted file…"
                                             activeBook.hasUnsyncedChanges ->
-                                                if (isTr) "Kaydedilmemiş değişiklikler var" else "Unsaved local changes"
+                                                if (isTr) "Kaydedilmemiş yerel değişiklikler var" else "Unsaved local changes"
                                             syncStamp.isNotBlank() ->
-                                                if (isTr) "Senkronize · $syncStamp" else "Synced · $syncStamp"
+                                                if (isTr) "Güncel · $syncStamp" else "Synced · $syncStamp"
                                             else ->
-                                                if (isTr) "Bağlı GnuCash dosyası" else "Linked GnuCash file"
+                                                if (isTr) "Bağlı GnuCash dosyası" else "Mounted GnuCash file"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (activeBook.hasUnsyncedChanges) GnuCashOrange else IncomeGreen
+                                        color = statusColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -219,9 +279,66 @@ fun SettingsScreen(
                             ) {
                                 Icon(
                                     Icons.Default.LinkOff,
-                                    contentDescription = if (isTr) "Bağlantıyı Kaldır" else "Unlink",
+                                    contentDescription = if (isTr) "Bağlantıyı Kaldır" else "Unmount",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        if (!autoSyncError.isNullOrBlank()) {
+                            Surface(
+                                color = ExpenseRed.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, ExpenseRed.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = autoSyncError,
+                                    fontSize = 11.sp,
+                                    color = Color(0xFFFFCDD2),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+
+                        // Transparent Auto-Save Switch (Local / Drive / CX File Explorer SMB-WebDAV-SFTP)
+                        Surface(
+                            color = GnuCashDarkCardElevated,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, GnuCashDarkDivider),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isTr) "Otomatik Kaydet (Şeffaf Senkron)" else "Auto-Save to Mounted File",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (isTr) {
+                                            "Değişiklikleri bağlı dosyaya arka planda güvenle yazar"
+                                        } else {
+                                            "Silently writes edits back with conflict protection"
+                                        },
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Switch(
+                                    checked = activeBook.autoSyncEnabled,
+                                    onCheckedChange = onToggleAutoSync,
+                                    modifier = Modifier.testTag("settings_auto_sync_switch")
                                 )
                             }
                         }
@@ -234,26 +351,51 @@ fun SettingsScreen(
                                 onClick = onSaveToLinkedDrive,
                                 colors = ButtonDefaults.buttonColors(containerColor = GnuCashGreen),
                                 shape = RoundedCornerShape(10.dp),
+                                contentPadding = compactButtonPadding,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("settings_save_to_drive")
                             ) {
-                                Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isTr) "Drive'a Kaydet" else "Save to Drive", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = if (isTr) "Kaydet" else "Save",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             OutlinedButton(
                                 onClick = onReloadFromLinkedDrive,
                                 shape = RoundedCornerShape(10.dp),
+                                contentPadding = compactButtonPadding,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("settings_reload_from_drive")
                             ) {
                                 Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isTr) "Yenile" else "Reload", fontSize = 13.sp)
+                                Text(
+                                    text = if (isTr) "Yenile" else "Reload",
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
+                    } else {
+                        Text(
+                            text = if (isTr) {
+                                "Cihaz, Google Drive, Nextcloud veya CX File Explorer (SMB/WebDAV/SFTP) üzerindeki herhangi bir .gnucash dosyasını şeffaf olarak bağlayıp doğrudan düzenleyin."
+                            } else {
+                                "Mount any .gnucash file from Device, Google Drive, Nextcloud, or CX File Explorer (SMB/WebDAV/SFTP) and edit it transparently."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
 
                     Row(
@@ -263,24 +405,38 @@ fun SettingsScreen(
                         FilledTonalButton(
                             onClick = onOpenFilePicker,
                             shape = RoundedCornerShape(10.dp),
+                            contentPadding = compactButtonPadding,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("import_gnucash_button")
                         ) {
                             Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isTr) "Drive / Dosya Aç" else "Open File", fontSize = 13.sp)
+                            Text(
+                                text = if (isTr) "Dosya Bağla" else "Mount File",
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         FilledTonalButton(
                             onClick = onOpenExportDialog,
                             shape = RoundedCornerShape(10.dp),
+                            contentPadding = compactButtonPadding,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("export_button")
                         ) {
                             Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(strings.exportButton, fontSize = 13.sp)
+                            Text(
+                                text = if (isTr) "Dışa Aktar" else "Export",
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -349,8 +505,8 @@ fun SettingsScreen(
                                 if (isTr) "${localBackups.size} doğrulanmış yerel yedek · Son: $latestBackupStamp"
                                 else "${localBackups.size} verified local snapshots · Latest: $latestBackupStamp"
                             } else {
-                                if (isTr) "Drive kaydı, içe aktarma ve günlük otomatik yedekleme açık"
-                                else "Auto-snapshots before Drive save, import & daily"
+                                if (isTr) "Dosya kaydı, içe aktarma ve günlük otomatik yedekleme açık"
+                                else "Auto-snapshots before file save, import & daily"
                             }
                             Text(
                                 text = subtitleLine,
@@ -368,6 +524,7 @@ fun SettingsScreen(
                             onClick = onCreateManualBackup,
                             enabled = !isBackupBusy,
                             shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("settings_backup_now")
@@ -381,11 +538,18 @@ fun SettingsScreen(
                                 Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isTr) "Şimdi Yedekle" else "Backup Now", fontSize = 13.sp)
+                            Text(
+                                text = if (isTr) "Yedekle" else "Backup",
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         OutlinedButton(
                             onClick = onOpenLocalBackups,
                             shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("settings_open_backups")
@@ -394,7 +558,93 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (isTr) "Yedekler (${localBackups.size})" else "Restore (${localBackups.size})",
-                                fontSize = 13.sp
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // Git-style Semantic Diff Trail row (lightweight commit log + 1-tap revert)
+                    val journalKb = if (gitStats.journalSizeBytes < 1024L) {
+                        "${gitStats.journalSizeBytes} B"
+                    } else {
+                        String.format(java.util.Locale.US, "%.1f KB", gitStats.journalSizeBytes / 1024.0)
+                    }
+                    Surface(
+                        color = GnuCashDarkCardElevated,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, GnuCashDarkDivider),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onOpenGitHistory() }
+                            .testTag("settings_open_git_history")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AccountTree,
+                                contentDescription = null,
+                                tint = if (gitStats.chainValid) IncomeGreen else GnuCashOrange,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (isTr) "Değişiklik Günlüğü (Diff Trail)" else "Diff Trail (Git Log)",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (activeBook.isLinkedToFile && gitStats.aheadCommitCount > 0) {
+                                        Surface(
+                                            color = GnuCashOrange.copy(alpha = 0.16f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "+${gitStats.aheadCommitCount}",
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = GnuCashOrange,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = buildString {
+                                        if (gitStats.headHashShort.isNotBlank()) {
+                                            append("#${gitStats.headHashShort} · ")
+                                        }
+                                        append(
+                                            if (isTr) "${gitStats.commitCount} kayıt · $journalKb"
+                                            else "${gitStats.commitCount} commits · $journalKb"
+                                        )
+                                    },
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -725,16 +975,18 @@ fun SettingsScreen(
                         FilledTonalButton(
                             onClick = { showCreateCurrencyDialog = true },
                             shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("add_custom_currency_button")
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = if (isTr) "Para Birimi Ekle" else "New Currency",
-                                fontSize = 12.sp,
+                                text = if (isTr) "Birim Ekle" else "New Currency",
+                                fontSize = 13.sp,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -742,6 +994,7 @@ fun SettingsScreen(
                             onClick = onFetchLiveRates,
                             enabled = !isFetchingLiveRates,
                             shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("fetch_live_rates_button")
@@ -752,15 +1005,22 @@ fun SettingsScreen(
                                     strokeWidth = 2.dp,
                                     color = MaterialTheme.colorScheme.onPrimary
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(strings.updatingLiveRatesLabel, fontSize = 12.sp, maxLines = 1)
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = if (isTr) "Güncelleniyor" else "Updating",
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             } else {
                                 Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
-                                    text = if (isTr) "Canlı Kurlar" else "Live Rates",
-                                    fontSize = 12.sp,
+                                    text = if (isTr) "Canlı Kur" else "Live Rates",
+                                    fontSize = 13.sp,
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }

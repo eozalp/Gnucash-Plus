@@ -3,6 +3,7 @@ package com.example.ui.dialogs
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,11 +13,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MergeType
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WarningAmber
@@ -61,6 +64,7 @@ import com.example.ui.theme.GnuCashOrange
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.viewmodel.DriveSaveConflict
+import com.example.ui.viewmodel.ReloadGuardPrompt
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -99,9 +103,15 @@ fun LocalBackupsSheet(
                 OutlinedButton(
                     onClick = onDismiss,
                     shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(if (isTr) "Kapat" else "Close")
+                    Text(
+                        text = if (isTr) "Kapat" else "Close",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 Button(
                     onClick = onCreateBackupNow,
@@ -111,6 +121,7 @@ fun LocalBackupsSheet(
                         contentColor = Color.White
                     ),
                     shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1.5f)
                         .testTag("create_backup_now_button")
@@ -121,14 +132,17 @@ fun LocalBackupsSheet(
                             strokeWidth = 2.dp,
                             color = Color.White
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                     } else {
-                        Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                     }
                     Text(
                         text = if (isTr) "Şimdi Yedekle" else "Backup Now",
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -208,9 +222,9 @@ fun LocalBackupsSheet(
 
         Text(
             text = if (isTr) {
-                "Drive kaydı, içe aktarma, sıfırlama öncesi ve günde bir kez doğrulanmış GZIP .gnucash yedekleri otomatik alınır (son 20 kopya saklanır)."
+                "Bağlı dosya kaydı, içe aktarma, sıfırlama öncesi ve günde bir kez doğrulanmış GZIP .gnucash yedekleri otomatik alınır (son 20 kopya saklanır)."
             } else {
-                "Verified GZIP .gnucash snapshots are captured automatically before Drive saves, imports, resets, and daily (up to 20 snapshots kept per book)."
+                "Verified GZIP .gnucash snapshots are captured automatically before mounted file saves, imports, resets, and daily (up to 20 snapshots kept per book)."
             },
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -423,8 +437,170 @@ fun LocalBackupsSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+fun ReloadGuardSheet(
+    prompt: ReloadGuardPrompt,
+    onSaveLocalFirst: () -> Unit,
+    onMergeWithFile: () -> Unit,
+    onDiscardAndReload: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val isTr = strings.language == AppLanguage.TURKISH
+
+    AlvetakBottomSheet(
+        onDismissRequest = onDismiss,
+        title = if (isTr) "Kaydedilmemiş Yerel Değişiklikler" else "Unsaved Local Changes",
+        titleIcon = Icons.Default.WarningAmber,
+        titleIconTint = GnuCashOrange,
+        scrollable = true
+    ) {
+        Text(
+            text = if (isTr) {
+                "Doğrudan yenilemek cihazda yaptığınız son değişikliklerin üzerine yazar. Veri kaybetmeden devam etmek için bir yöntem seçin:"
+            } else {
+                "Reloading directly will overwrite your unsaved local edits. Choose how to proceed without losing data:"
+            },
+            fontSize = 13.sp,
+            color = Color(0xFFE0E0E0)
+        )
+
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = GnuCashDarkBg,
+            border = BorderStroke(1.dp, GnuCashDarkDivider),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = prompt.fileName,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = GnuCashOrange,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+            )
+        }
+
+        // Option 1: Save Local Changes to Mounted File First (Recommended)
+        Card(
+            onClick = onSaveLocalFirst,
+            colors = CardDefaults.cardColors(containerColor = GnuCashGreen.copy(alpha = 0.22f)),
+            border = BorderStroke(1.dp, GnuCashGreen),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("reload_guard_save_first")
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(Icons.Default.Save, contentDescription = null, tint = IncomeGreen, modifier = Modifier.size(22.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isTr) "Önce Değişiklikleri Kaydet (Önerilen)" else "Save Local Changes First (Recommended)",
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        fontSize = 14.sp
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (isTr) {
+                            "Yerel kayıtlarınızı bağlı dosyaya yazar. Dosya dışarıdan değiştiyse çakışma koruması devreye girer."
+                        } else {
+                            "Writes your local edits to the mounted file first. Conflict protection guards external changes."
+                        },
+                        fontSize = 12.sp,
+                        color = Color(0xFFC8E6C9)
+                    )
+                }
+            }
+        }
+
+        // Option 2: Merge with Mounted File (Zero Data Loss)
+        Card(
+            onClick = onMergeWithFile,
+            colors = CardDefaults.cardColors(containerColor = GnuCashDarkCard),
+            border = BorderStroke(1.dp, Color(0xFF42A5F5).copy(alpha = 0.55f)),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("reload_guard_merge")
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(Icons.AutoMirrored.Filled.MergeType, contentDescription = null, tint = Color(0xFF42A5F5), modifier = Modifier.size(22.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isTr) "Dosyayla Birleştir (Veri Kaybı Yok)" else "Merge with File (No Data Loss)",
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        fontSize = 13.sp
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (isTr) {
+                            "Yerel işlemlerinizi koruyarak bağlı dosyadaki yeni hesap ve işlemleri ekler."
+                        } else {
+                            "Keeps all your local entries and adds new accounts & transactions from the mounted file."
+                        },
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Option 3: Discard Local & Reload (Explicit destructive action, still creates local snapshot first)
+        Card(
+            onClick = onDiscardAndReload,
+            colors = CardDefaults.cardColors(containerColor = ExpenseRed.copy(alpha = 0.12f)),
+            border = BorderStroke(1.dp, ExpenseRed.copy(alpha = 0.55f)),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("reload_guard_discard")
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(Icons.Default.Sync, contentDescription = null, tint = ExpenseRed, modifier = Modifier.size(22.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isTr) "Yerel Değişiklikleri At ve Yenile" else "Discard Local & Reload",
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFFFCDD2),
+                        fontSize = 13.sp
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (isTr) {
+                            "Önce yerel güvenlik yedeği alır, ardından bağlı dosyanın içeriğini yeniden yükler."
+                        } else {
+                            "Takes an automatic local backup first, then reloads the mounted file from scratch."
+                        },
+                        fontSize = 11.sp,
+                        color = Color(0xFFEF9A9A)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun DriveConflictDialog(
     conflict: DriveSaveConflict,
+    onMergeWithFile: () -> Unit,
+    onMergeKeepRemote: () -> Unit = onMergeWithFile,
     onSaveAsNewCopy: () -> Unit,
     onReloadFromDrive: () -> Unit,
     onOverwriteAnyway: () -> Unit,
@@ -435,16 +611,24 @@ fun DriveConflictDialog(
 
     AlvetakBottomSheet(
         onDismissRequest = onDismiss,
-        title = if (isTr) "Google Drive Dosyası Değişmiş" else "Drive File Changed Externally",
+        title = if (isTr) "Bağlı Dosya Çakışması" else "Mounted File Conflict",
         titleIcon = Icons.Default.WarningAmber,
         titleIconTint = GnuCashOrange,
         scrollable = true
     ) {
         Text(
-            text = if (isTr) {
-                "Bağlı dosya son senkronizasyondan sonra başka bir cihazda (ör. GnuCash Masaüstü) güncellenmiş. Veri kaybını önlemek için üzerine yazma durduruldu."
+            text = if (conflict.threeWayConflicts.isNotEmpty()) {
+                if (isTr) {
+                    "3-yönlü birleştirmede aynı kayıtların (${conflict.threeWayConflicts.size}) her iki cihazda farklı düzenlendiği tespit edildi:"
+                } else {
+                    "3-way merge found ${conflict.threeWayConflicts.size} record(s) edited differently on both sides:"
+                }
             } else {
-                "This linked file was modified outside this app (e.g., GnuCash Desktop) since your last sync. Saving was paused to prevent overwriting newer edits."
+                if (isTr) {
+                    "Bağlı dosya son senkronizasyondan sonra başka bir cihazda güncellenmiş. Veri kaybını önlemek için nasıl birleştireceğinizi seçin."
+                } else {
+                    "This mounted file was modified externally since your last sync. Choose how to merge without losing data."
+                }
             },
             fontSize = 13.sp,
             color = Color(0xFFE0E0E0)
@@ -473,22 +657,116 @@ fun DriveConflictDialog(
                 val remoteSize = if (conflict.remoteSizeBytes > 0L) " (${formatSnapshotBytes(conflict.remoteSizeBytes)})" else ""
                 Text(
                     text = if (isTr) {
-                        "Beklenen: #${conflict.expectedSha256Short}$expectedSize  →  Drive: #${conflict.remoteSha256Short}$remoteSize"
+                        "Beklenen: #${conflict.expectedSha256Short}$expectedSize  →  Dosya: #${conflict.remoteSha256Short}$remoteSize"
                     } else {
-                        "Expected: #${conflict.expectedSha256Short}$expectedSize  →  Drive: #${conflict.remoteSha256Short}$remoteSize"
+                        "Expected: #${conflict.expectedSha256Short}$expectedSize  →  File: #${conflict.remoteSha256Short}$remoteSize"
                     },
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                if (conflict.threeWayConflicts.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    conflict.threeWayConflicts.take(5).forEach { item ->
+                        Text(
+                            text = "• ${item.label}: ${item.localSummary}  ↔  ${item.remoteSummary}",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
+                            color = Color(0xFFFFE0B2),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (conflict.threeWayConflicts.size > 5) {
+                        Text(
+                            text = if (isTr) "+${conflict.threeWayConflicts.size - 5} diğer çakışma" else "+${conflict.threeWayConflicts.size - 5} more",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
 
-        // Option 1: Save as New Copy (Recommended)
+        // Option 1: 3-Way Merge (Keep Local on collisions - Recommended)
         Card(
-            onClick = onSaveAsNewCopy,
+            onClick = onMergeWithFile,
             colors = CardDefaults.cardColors(containerColor = GnuCashGreen.copy(alpha = 0.22f)),
             border = BorderStroke(1.dp, GnuCashGreen),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("conflict_merge_both")
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(Icons.AutoMirrored.Filled.MergeType, contentDescription = null, tint = IncomeGreen, modifier = Modifier.size(22.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (conflict.threeWayConflicts.isNotEmpty()) {
+                            if (isTr) "3-Yönlü Birleştir · Yerel Öncelikli (Önerilen)" else "3-Way Merge · Keep Local (Recommended)"
+                        } else {
+                            if (isTr) "3-Yönlü Birleştir (Önerilen)" else "3-Way Merge Both (Recommended)"
+                        },
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        fontSize = 14.sp
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (isTr) "Tüm benzersiz kayıtları ve yerel silmeleri korur; çakışan satırlarda telefonunuzdaki halini seçer."
+                        else "Combines all edits & preserves local deletions; keeps your phone's version on colliding items.",
+                        fontSize = 12.sp,
+                        color = Color(0xFFC8E6C9)
+                    )
+                }
+            }
+        }
+
+        if (conflict.threeWayConflicts.isNotEmpty()) {
+            Card(
+                onClick = onMergeKeepRemote,
+                colors = CardDefaults.cardColors(containerColor = GnuCashDarkCard),
+                border = BorderStroke(1.dp, Color(0xFF42A5F5).copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("conflict_merge_keep_remote")
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.MergeType, contentDescription = null, tint = Color(0xFF42A5F5), modifier = Modifier.size(22.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isTr) "3-Yönlü Birleştir · Dosya Öncelikli" else "3-Way Merge · Keep File Version",
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            fontSize = 13.sp
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = if (isTr) "Her iki taraftaki yeni kayıtları birleştirir; çakışan satırlarda bağlı dosyadaki halini seçer."
+                            else "Combines both sides' entries; keeps the mounted file's version on colliding items.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        // Option 2: Save as New Copy
+        Card(
+            onClick = onSaveAsNewCopy,
+            colors = CardDefaults.cardColors(containerColor = GnuCashDarkCard),
+            border = BorderStroke(1.dp, GnuCashDarkDivider),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -502,23 +780,23 @@ fun DriveConflictDialog(
                 Icon(Icons.Default.CloudUpload, contentDescription = null, tint = IncomeGreen, modifier = Modifier.size(22.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isTr) "Yeni Kopya Olarak Kaydet (Önerilen)" else "Save as New Copy (Recommended)",
-                        fontWeight = FontWeight.Bold,
+                        text = if (isTr) "Yeni Kopya Olarak Kaydet" else "Save as New Copy",
+                        fontWeight = FontWeight.SemiBold,
                         color = Color.White,
-                        fontSize = 14.sp
+                        fontSize = 13.sp
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (isTr) "Drive'daki güncel dosyaya dokunmaz; telefonunuzdaki kayıtları ayrı bir dosya olarak Drive'a kaydeder."
-                        else "Leaves the newer Drive file untouched and saves your mobile changes as a separate file.",
-                        fontSize = 12.sp,
-                        color = Color(0xFFC8E6C9)
+                        text = if (isTr) "Güncel dosyaya dokunmaz; telefonunuzdaki kayıtları ayrı bir dosya olarak kaydeder."
+                        else "Leaves the newer file untouched and saves your mobile changes as a separate file.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
         }
 
-        // Option 2: Reload Newer Drive File
+        // Option 3: Reload Newer File
         Card(
             onClick = onReloadFromDrive,
             colors = CardDefaults.cardColors(containerColor = GnuCashDarkCard),
@@ -536,15 +814,15 @@ fun DriveConflictDialog(
                 Icon(Icons.Default.Sync, contentDescription = null, tint = Color(0xFF42A5F5), modifier = Modifier.size(22.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isTr) "Drive'daki Güncel Dosyayı Yükle" else "Reload Newer Drive File",
+                        text = if (isTr) "Dışarıdaki Güncel Dosyayı Yükle" else "Reload Newer File",
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White,
                         fontSize = 13.sp
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (isTr) "Önce telefonunuzdaki defterin yedeğini yerel olarak alır, sonra Drive'daki güncel dosyayı açar."
-                        else "Auto-saves a local backup of your phone's changes first, then loads the newer Drive file.",
+                        text = if (isTr) "Önce telefonunuzdaki defterin yerel yedeğini alır, sonra dışarıdaki güncel dosyayı açar."
+                        else "Auto-saves a local backup of your phone's changes first, then loads the newer file.",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -552,7 +830,7 @@ fun DriveConflictDialog(
             }
         }
 
-        // Option 3: Overwrite Drive File Anyway
+        // Option 4: Overwrite Mounted File Anyway
         Card(
             onClick = onOverwriteAnyway,
             colors = CardDefaults.cardColors(containerColor = ExpenseRed.copy(alpha = 0.12f)),
@@ -570,15 +848,15 @@ fun DriveConflictDialog(
                 Icon(Icons.Default.WarningAmber, contentDescription = null, tint = ExpenseRed, modifier = Modifier.size(22.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isTr) "Yine de Drive Üzerine Yaz" else "Overwrite Drive File Anyway",
+                        text = if (isTr) "Yine de Dosyanın Üzerine Yaz" else "Overwrite File Anyway",
                         fontWeight = FontWeight.SemiBold,
                         color = Color(0xFFFFCDD2),
                         fontSize = 13.sp
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (isTr) "Üzerine yazmadan önce hem Drive'daki eski sürümün hem de telefonunuzun yerel güvenlik kopyasını saklar."
-                        else "Saves local safety copies of BOTH the current Drive file and your local book before overwriting.",
+                        text = if (isTr) "Üzerine yazmadan önce hem dışarıdaki eski sürümün hem de telefonunuzun yerel güvenlik kopyasını saklar."
+                        else "Saves local safety copies of BOTH the current remote file and your local book before overwriting.",
                         fontSize = 11.sp,
                         color = Color(0xFFEF9A9A)
                     )
@@ -592,11 +870,11 @@ private fun triggerLabel(trigger: BackupTrigger, isTr: Boolean): String {
     return when (trigger) {
         BackupTrigger.MANUAL -> if (isTr) "Manuel" else "Manual"
         BackupTrigger.DAILY_AUTO -> if (isTr) "Günlük Oto" else "Auto Daily"
-        BackupTrigger.PRE_DRIVE_SAVE -> if (isTr) "Drive Öncesi" else "Pre-Drive"
+        BackupTrigger.PRE_DRIVE_SAVE -> if (isTr) "Kayıt Öncesi" else "Pre-Save"
         BackupTrigger.PRE_IMPORT -> if (isTr) "İçe Aktarma Öncesi" else "Pre-Import"
         BackupTrigger.PRE_RESET -> if (isTr) "Sıfırlama Öncesi" else "Pre-Reset"
         BackupTrigger.PRE_DELETE_BOOK -> if (isTr) "Silme Öncesi" else "Pre-Delete"
-        BackupTrigger.EXTERNAL_DRIVE_COPY -> if (isTr) "Drive Kopyası" else "Drive Copy"
+        BackupTrigger.EXTERNAL_DRIVE_COPY -> if (isTr) "Dış Kopya" else "External Copy"
     }
 }
 
