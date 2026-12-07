@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -84,6 +86,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ai.InlineMathEvaluator
 import com.example.model.Account
 import com.example.model.AccountType
+import com.example.model.CurrencyInfo
 import com.example.model.RecurrenceFrequency
 import com.example.model.ScheduledTransaction
 import com.example.model.Split
@@ -137,6 +140,9 @@ fun TransactionEditorScreen(
     openSplitEditorInitially: Boolean,
     flatAccounts: List<Account>,
     baseCurrency: String,
+    inputCurrency: String = baseCurrency,
+    ledgerCurrency: String = baseCurrency,
+    allCurrencies: List<CurrencyInfo> = SupportedCurrencies.ALL,
     ratesMap: Map<String, Double>,
     onBack: () -> Unit,
     onSaveSimple: (title: String, timestamp: Long, note: String, fromAccountId: String, toAccountId: String, amountCents: Long, currencyCode: String, transactionNumber: String) -> Unit,
@@ -164,12 +170,17 @@ fun TransactionEditorScreen(
     }
 
     val headerColor = resolveAccountHeaderBarColor(primaryAccount)
-    val txnCurrency = remember(editingTransaction, primaryAccount, baseCurrency) {
+    val txnCurrency = remember(editingTransaction, primaryAccount, ledgerCurrency) {
         editingTransaction?.primaryCurrencyCode?.ifBlank { null }
             ?: primaryAccount?.currency?.ifBlank { null }
-            ?: baseCurrency
+            ?: ledgerCurrency
     }
+    var activeInputCurrency by remember(inputCurrency, editingTransaction) {
+        mutableStateOf(inputCurrency)
+    }
+    var showInputCurrencyMenu by remember { mutableStateOf(false) }
     val currencySymbol = SupportedCurrencies.symbolFor(txnCurrency)
+    val activeInputSymbol = SupportedCurrencies.symbolFor(activeInputCurrency).trim()
 
     // Determine initial transfer account & direction from editingTransaction or smart default
     val defaultTransferAccountId = remember(editingTransaction, primaryAccount, postableAccounts) {
@@ -194,13 +205,19 @@ fun TransactionEditorScreen(
     var description by remember(editingTransaction) { mutableStateOf(editingTransaction?.title ?: "") }
     var descriptionFocused by remember { mutableStateOf(false) }
 
-    val initialAmountText = remember(editingTransaction, primaryAccount) {
+    val initialAmountText = remember(editingTransaction, primaryAccount, inputCurrency) {
         if (editingTransaction != null) {
             val primarySplit = primaryAccount?.let { pa ->
                 editingTransaction.splits.firstOrNull { it.accountId == pa.id }
             } ?: editingTransaction.splits.firstOrNull()
-            val cents = primarySplit?.amountCents ?: editingTransaction.totalAmountCents
-            if (cents > 0L) InlineMathEvaluator.formatNumberClean(cents / 100.0) else ""
+            val storedCents = primarySplit?.amountCents ?: editingTransaction.totalAmountCents
+            val storedCurr = primarySplit?.currencyCode ?: txnCurrency
+            val displayCents = if (storedCurr.equals(inputCurrency, ignoreCase = true)) {
+                storedCents
+            } else {
+                CurrencyUtils.convertCents(storedCents, storedCurr, inputCurrency, ratesMap)
+            }
+            if (displayCents > 0L) InlineMathEvaluator.formatNumberClean(displayCents / 100.0) else ""
         } else ""
     }
     var amountExpression by remember(editingTransaction) { mutableStateOf(initialAmountText) }
@@ -270,7 +287,11 @@ fun TransactionEditorScreen(
 
     fun syncSimpleToSplitRows() {
         if (hasCustomMultiSplits && splitRows.size >= 2) return
-        val amtText = amountExpression.ifBlank { "" }
+        val enteredCents = evaluateAmountCents(amountExpression)
+        val nativeCents = if (enteredCents > 0L) {
+            CurrencyUtils.convertCents(enteredCents, activeInputCurrency, txnCurrency, ratesMap)
+        } else 0L
+        val amtText = if (nativeCents > 0L) InlineMathEvaluator.formatNumberClean(nativeCents / 100.0) else ""
         val pId = primaryAccount?.id ?: postableAccounts.firstOrNull()?.id.orEmpty()
         val tId = transferAccountId.ifBlank { postableAccounts.firstOrNull { it.id != pId }?.id.orEmpty() }
         val pType = if (isCreditOnPrimary) SplitType.CREDIT else SplitType.DEBIT
@@ -329,10 +350,14 @@ fun TransactionEditorScreen(
             return
         }
 
-        val amountCents = evaluateAmountCents(amountExpression)
+        val enteredCents = evaluateAmountCents(amountExpression)
         val pId = primaryAccount?.id ?: return
         val tId = transferAccountId.ifBlank { return }
-        if (amountCents <= 0L || pId == tId) return
+        if (enteredCents <= 0L || pId == tId) return
+
+        // Auto-convert from user's activeInputCurrency into the native ledger/account currency on save
+        val amountCents = CurrencyUtils.convertCents(enteredCents, activeInputCurrency, txnCurrency, ratesMap)
+            .coerceAtLeast(1L)
 
         // From = CREDIT account, To = DEBIT account
         val fromId = if (isCreditOnPrimary) pId else tId
@@ -843,7 +868,7 @@ fun TransactionEditorScreen(
 
                     HorizontalDivider(color = GnuCashDarkDivider)
 
-                    // 2. Amount + Expense/Income Switch + Split Editor Icon (Exact Screenshot 7)
+                    // 2. Amount + Input Currency Switcher + Expense/Income Switch + Split Editor Icon
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -856,13 +881,66 @@ fun TransactionEditorScreen(
                             .testTag("txn_amount_row"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = currencySymbol,
-                            color = amountAccentColor,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.width(36.dp)
-                        )
+                        Box {
+                            Surface(
+                                onClick = { showInputCurrencyMenu = true },
+                                color = if (!activeInputCurrency.equals(txnCurrency, ignoreCase = true)) {
+                                    GnuCashOrange.copy(alpha = 0.16f)
+                                } else {
+                                    Color(0xFF383838)
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .padding(end = 10.dp)
+                                    .testTag("txn_input_currency_selector")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = activeInputSymbol,
+                                        color = if (!activeInputCurrency.equals(txnCurrency, ignoreCase = true)) GnuCashOrange else amountAccentColor,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDropDown,
+                                        contentDescription = if (isTr) "Giriş Para Birimi" else "Input Currency",
+                                        tint = Color(0xFFBDBDBD),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = showInputCurrencyMenu,
+                                onDismissRequest = { showInputCurrencyMenu = false },
+                                containerColor = Color(0xFF2B2B2B)
+                            ) {
+                                allCurrencies.forEach { curr ->
+                                    val isSelected = curr.code.equals(activeInputCurrency, ignoreCase = true)
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "${curr.code} (${curr.symbol.trim()}) · ${if (isTr) curr.nameTr else curr.nameEn}",
+                                                color = if (isSelected) GnuCashOrange else Color.White,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                fontSize = 13.sp
+                                            )
+                                        },
+                                        onClick = {
+                                            val oldEntered = evaluateAmountCents(amountExpression)
+                                            if (oldEntered > 0L && !curr.code.equals(activeInputCurrency, ignoreCase = true)) {
+                                                val converted = CurrencyUtils.convertCents(oldEntered, activeInputCurrency, curr.code, ratesMap)
+                                                amountExpression = InlineMathEvaluator.formatNumberClean(converted / 100.0)
+                                            }
+                                            activeInputCurrency = curr.code
+                                            showInputCurrencyMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
 
                         Row(
                             modifier = Modifier.weight(1f),
@@ -925,6 +1003,36 @@ fun TransactionEditorScreen(
                                 modifier = Modifier.size(24.dp)
                             )
                         }
+                    }
+
+                    // Live auto-conversion preview strip when typing in a different Input Currency
+                    if (!activeInputCurrency.equals(txnCurrency, ignoreCase = true)) {
+                        val previewEnteredCents = evaluateAmountCents(amountExpression)
+                        val previewSavedCents = if (previewEnteredCents > 0L) {
+                            CurrencyUtils.convertCents(previewEnteredCents, activeInputCurrency, txnCurrency, ratesMap)
+                        } else 0L
+                        val relRate = CurrencyUtils.rateRelativeTo(activeInputCurrency, txnCurrency, ratesMap)
+                        val rateText = "1 $activeInputCurrency = ${CurrencyUtils.formatRate(relRate, txnCurrency, strings.language.locale)}"
+                        val savedText = if (previewSavedCents > 0L) {
+                            val formatted = CurrencyUtils.formatCents(previewSavedCents, txnCurrency, strings.language.locale)
+                            if (isTr) "⇄ Kayıt: $formatted ($txnCurrency) · $rateText"
+                            else "⇄ Saves as $formatted ($txnCurrency) · $rateText"
+                        } else {
+                            if (isTr) "⇄ Otomatik çeviri → $txnCurrency · $rateText"
+                            else "⇄ Auto-converts → $txnCurrency · $rateText"
+                        }
+                        Text(
+                            text = savedText,
+                            color = GnuCashOrange,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                                .testTag("txn_input_conversion_preview")
+                        )
                     }
 
                     HorizontalDivider(color = GnuCashDarkDivider, modifier = Modifier.padding(start = 52.dp))

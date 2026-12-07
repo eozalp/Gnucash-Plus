@@ -59,6 +59,54 @@ object CurrencyUtils {
         return (inTry / toRate).roundToLong()
     }
 
+    /**
+     * Returns how many units of [anchorCurrency] equal 1 unit of [currencyCode].
+     * Example: if 1 USD = 35 TRY and 1 EUR = 38.5 TRY, rateRelativeTo("EUR", "USD") = 1.10.
+     */
+    fun rateRelativeTo(
+        currencyCode: String,
+        anchorCurrency: String,
+        ratesToTry: Map<String, Double>
+    ): Double {
+        if (currencyCode.equals(anchorCurrency, ignoreCase = true)) return 1.0
+        val currRate = ratesToTry[currencyCode.uppercase()]
+            ?: SupportedCurrencies.byCode(currencyCode).defaultRateToTry
+        val anchorRate = ratesToTry[anchorCurrency.uppercase()]
+            ?: SupportedCurrencies.byCode(anchorCurrency).defaultRateToTry
+        if (anchorRate <= 0.0) return currRate
+        return currRate / anchorRate
+    }
+
+    /**
+     * Converts a user-entered rate "1 [currencyCode] = [rateInAnchor] [anchorCurrency]"
+     * into the internal TRY-anchored rate table value.
+     */
+    fun convertRelativeRateToTry(
+        rateInAnchor: Double,
+        anchorCurrency: String,
+        ratesToTry: Map<String, Double>
+    ): Double {
+        if (!rateInAnchor.isFinite() || rateInAnchor <= 0.0) return 1.0
+        if (anchorCurrency.equals("TRY", ignoreCase = true)) return rateInAnchor
+        val anchorRateToTry = ratesToTry[anchorCurrency.uppercase()]
+            ?: SupportedCurrencies.byCode(anchorCurrency).defaultRateToTry
+        return rateInAnchor * anchorRateToTry
+    }
+
+    fun formatRate(
+        rate: Double,
+        anchorCurrency: String,
+        locale: Locale = Locale.forLanguageTag("tr-TR")
+    ): String {
+        val sym = SupportedCurrencies.symbolFor(anchorCurrency)
+        val pattern = when {
+            rate < 0.01 -> "%.6f"
+            rate < 1.0 -> "%.4f"
+            else -> "%.2f"
+        }
+        return "$sym${String.format(locale, pattern, rate)}"
+    }
+
     fun formatDate(timestamp: Long, locale: Locale = Locale.getDefault()): String {
         val sdf = SimpleDateFormat("dd MMM yyyy", locale)
         return sdf.format(Date(timestamp))

@@ -12,6 +12,10 @@ import com.example.ai.SmartAutocompleteEngine
 import com.example.ai.SmartAutocompleteResult
 import com.example.ai.SmartLedgerParser
 import com.example.ai.SmartParseResult
+import com.example.data.backup.BackupSnapshot
+import com.example.data.backup.BackupTrigger
+import com.example.data.backup.LedgerBackupManager
+import com.example.data.backup.LedgerIntegrityReport
 import com.example.data.fx.ExchangeRateService
 import com.example.data.importexport.GnuCashImportSummary
 import com.example.data.importexport.GnuCashImporter
@@ -24,6 +28,7 @@ import com.example.data.repository.ExportPhase
 import com.example.data.repository.ExportPreviewResult
 import com.example.data.repository.GnuCashExportSummary
 import com.example.data.repository.GnuCashRepository
+import java.io.FileInputStream
 import com.example.ui.reports.ReportAnalytics
 import com.example.ui.reports.ReportsDashboardState
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +36,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import com.example.model.Account
 import com.example.model.AccountType
+import com.example.model.CurrencyInfo
 import com.example.model.ExchangeRate
 import com.example.model.PendingAiProposal
 import com.example.model.ScheduledTransaction
@@ -57,6 +63,7 @@ import java.util.UUID
 import kotlin.math.abs
 
 import com.example.data.local.BookManager
+import com.example.data.local.CurrencyPreferencesManager
 import com.example.data.local.LedgerBook
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flatMapLatest
@@ -141,17 +148,39 @@ sealed class LedgerExportState {
     data class Error(val message: String, val needsSaveAs: Boolean = false) : LedgerExportState()
 }
 
+data class DriveSaveConflict(
+    val bookId: String,
+    val fileName: String,
+    val expectedSha256Short: String,
+    val remoteSha256Short: String,
+    val remoteSizeBytes: Long,
+    val localSizeBytes: Long
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class GnuCashViewModel(application: Application) : AndroidViewModel(application) {
 
     private val sharedPrefs = application.getSharedPreferences("gnucash_prefs", Context.MODE_PRIVATE)
+    private val currencyPrefs = CurrencyPreferencesManager(sharedPrefs)
     private val bookManager = BookManager(sharedPrefs)
+
+    private val _customCurrencies = MutableStateFlow(currencyPrefs.loadCustomCurrencies())
+    val customCurrencies: StateFlow<List<CurrencyInfo>> = _customCurrencies.asStateFlow()
+
+    val allCurrencies: StateFlow<List<CurrencyInfo>> = _customCurrencies
+        .map { SupportedCurrencies.BUILT_IN + it }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SupportedCurrencies.ALL)
 
     private val _books = MutableStateFlow(bookManager.getBooks())
     val books: StateFlow<List<LedgerBook>> = _books.asStateFlow()
 
     private val _activeBook = MutableStateFlow(bookManager.getActiveBook())
     val activeBook: StateFlow<LedgerBook> = _activeBook.asStateFlow()
+
+    // Immutable per-book default ledger currency (set once when the book is created or imported)
+    val ledgerCurrency: StateFlow<String> = _activeBook
+        .map { it.ledgerCurrency }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, _activeBook.value.ledgerCurrency)
 
     private fun openRepoForBook(book: LedgerBook): GnuCashRepository {
         val db = AppDatabase.getInstance(getApplication(), book.dbName)
@@ -174,17 +203,36 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     private val _ledgerExportState = MutableStateFlow<LedgerExportState>(LedgerExportState.Idle)
     val ledgerExportState: StateFlow<LedgerExportState> = _ledgerExportState.asStateFlow()
 
+    private val _localBackups = MutableStateFlow<List<BackupSnapshot>>(emptyList())
+    val localBackups: StateFlow<List<BackupSnapshot>> = _localBackups.asStateFlow()
+
+    private val _integrityReport = MutableStateFlow<LedgerIntegrityReport?>(null)
+    val integrityReport: StateFlow<LedgerIntegrityReport?> = _integrityReport.asStateFlow()
+
+    private val _driveSaveConflict = MutableStateFlow<DriveSaveConflict?>(null)
+    val driveSaveConflict: StateFlow<DriveSaveConflict?> = _driveSaveConflict.asStateFlow()
+
+    private val _isBackupBusy = MutableStateFlow(false)
+    val isBackupBusy: StateFlow<Boolean> = _isBackupBusy.asStateFlow()
+
     // Language (Main = Turkish / Türkiye)
     private val _language = MutableStateFlow(
         AppLanguage.fromCode(sharedPrefs.getString("app_language", AppLanguage.TURKISH.code))
     )
     val language: StateFlow<AppLanguage> = _language.asStateFlow()
 
-    // Base Reporting Currency (Main = TRY)
+    // Independent View Currency (converts & displays balances, registers, reports on read)
     private val _baseCurrency = MutableStateFlow(
-        SupportedCurrencies.normalizeCode(sharedPrefs.getString("base_currency", SupportedCurrencies.DEFAULT_CODE))
+        currencyPrefs.getViewCurrency(_activeBook.value.ledgerCurrency)
     )
     val baseCurrency: StateFlow<String> = _baseCurrency.asStateFlow()
+    val viewCurrency: StateFlow<String> = _baseCurrency.asStateFlow()
+
+    // Independent Input Currency (auto-converts user entered amounts into account native currency on save)
+    private val _inputCurrency = MutableStateFlow(
+        currencyPrefs.getInputCurrency(_activeBook.value.ledgerCurrency)
+    )
+    val inputCurrency: StateFlow<String> = _inputCurrency.asStateFlow()
 
     // Navigation (Defaults to GnuCash Accounts hierarchy screen)
     private val _currentScreen = MutableStateFlow(AppScreen.ACCOUNTS)
@@ -277,16 +325,20 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         .flatMapLatest { it.exchangeRatesFlow }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val ratesMap: StateFlow<Map<String, Double>> = exchangeRates
-        .map { list ->
-            if (list.isEmpty()) SupportedCurrencies.ALL.associate { it.code to it.defaultRateToTry }
-            else list.associate { it.currencyCode to it.rateToTry }
+    val ratesMap: StateFlow<Map<String, Double>> = combine(exchangeRates, allCurrencies) { list, currencies ->
+        val defaults = currencies.associate { it.code to it.defaultRateToTry }.toMutableMap()
+        for (rate in list) {
+            if (rate.rateToTry > 0.0) {
+                defaults[rate.currencyCode.uppercase()] = rate.rateToTry
+            }
         }
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(5000),
-            SupportedCurrencies.ALL.associate { it.code to it.defaultRateToTry }
-        )
+        defaults["TRY"] = 1.0
+        defaults.toMap()
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        SupportedCurrencies.ALL.associate { it.code to it.defaultRateToTry }
+    )
 
     // Repository Flows (Reactive across Book switches)
     val accountsTree: StateFlow<List<Account>> = _activeRepository
@@ -601,8 +653,9 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         }
 
         viewModelScope.launch {
-            repository.initializeIfNeeded(_language.value)
+            repository.initializeIfNeeded(_language.value, _activeBook.value.ledgerCurrency)
             refreshParserGroundingCache()
+            refreshBackupsAndIntegrity(createDailyIfDue = true)
         }
     }
 
@@ -611,6 +664,156 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             cachedUsageCounts = repository.getAccountUsageCounts()
             cachedGrounding = repository.getLedgerGroundingBundle(exampleLimit = 600)
         }
+    }
+
+    fun refreshBackupsAndIntegrity(createDailyIfDue: Boolean = false) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val bookId = _activeBook.value.id
+            val repo = repository
+            val (report, snaps) = withContext(Dispatchers.IO) {
+                val integrity = runCatching { repo.computeIntegrityReport() }.getOrNull()
+                if (createDailyIfDue && (integrity?.accountCount ?: 0) > 0 &&
+                    LedgerBackupManager.shouldCreateDailySnapshot(app.filesDir, bookId)
+                ) {
+                    runCatching {
+                        LedgerBackupManager.createSnapshot(
+                            repository = repo,
+                            filesDir = app.filesDir,
+                            cacheDir = app.cacheDir,
+                            bookId = bookId,
+                            trigger = BackupTrigger.DAILY_AUTO
+                        )
+                    }.onSuccess { snap ->
+                        if (snap != null) {
+                            AppDebugLog.i("Backup", "Created daily automatic snapshot: ${snap.fileName}")
+                        }
+                    }
+                }
+                val list = LedgerBackupManager.listSnapshots(app.filesDir, bookId)
+                integrity to list
+            }
+            if (report != null) _integrityReport.value = report
+            _localBackups.value = snaps
+        }
+    }
+
+    fun createManualBackup() {
+        if (_isBackupBusy.value) return
+        viewModelScope.launch {
+            _isBackupBusy.value = true
+            try {
+                val app = getApplication<Application>()
+                val bookId = _activeBook.value.id
+                val snap = withContext(Dispatchers.IO) {
+                    LedgerBackupManager.createSnapshot(
+                        repository = repository,
+                        filesDir = app.filesDir,
+                        cacheDir = app.cacheDir,
+                        bookId = bookId,
+                        trigger = BackupTrigger.MANUAL
+                    )
+                }
+                if (snap != null) {
+                    AppDebugLog.i("Backup", "Created manual snapshot: ${snap.fileName} (${snap.sizeBytes} bytes)")
+                }
+                refreshBackupsAndIntegrity(createDailyIfDue = false)
+            } catch (e: Exception) {
+                AppDebugLog.e("Backup", "Manual snapshot failed: ${e.message}", e)
+            } finally {
+                _isBackupBusy.value = false
+            }
+        }
+    }
+
+    fun restoreFromBackup(snapshot: BackupSnapshot) {
+        viewModelScope.launch {
+            val startedAt = System.currentTimeMillis()
+            _ledgerImportState.value = LedgerImportState.Importing(
+                phase = ImportPhase.READING,
+                progress = 0.05f,
+                elapsedMs = 0L
+            )
+            try {
+                val app = getApplication<Application>()
+                val active = _activeBook.value
+                // Save a safety snapshot of current state before restoring
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        LedgerBackupManager.createSnapshot(
+                            repository = repository,
+                            filesDir = app.filesDir,
+                            cacheDir = app.cacheDir,
+                            bookId = active.id,
+                            trigger = BackupTrigger.PRE_IMPORT
+                        )
+                    }
+                }
+                val parsedBook = withContext(Dispatchers.IO) {
+                    FileInputStream(snapshot.file).use { stream ->
+                        GnuCashImporter.parseStream(
+                            inputStream = stream,
+                            fileName = snapshot.fileName,
+                            defaultCurrency = _baseCurrency.value,
+                            totalBytesHint = snapshot.sizeBytes,
+                            cacheDir = app.cacheDir,
+                            onProgress = { update ->
+                                _ledgerImportState.value = LedgerImportState.Importing(
+                                    phase = update.phase,
+                                    progress = update.progress,
+                                    accountsCount = update.accountsCount,
+                                    transactionsCount = update.transactionsCount,
+                                    splitsCount = update.splitsCount,
+                                    elapsedMs = System.currentTimeMillis() - startedAt
+                                )
+                            }
+                        )
+                    }
+                }
+                val summary = repository.importParsedBook(
+                    book = parsedBook,
+                    mode = ImportMode.REPLACE_LEDGER,
+                    startedAtMs = startedAt,
+                    onProgress = { update ->
+                        _ledgerImportState.value = LedgerImportState.Importing(
+                            phase = update.phase,
+                            progress = update.progress,
+                            accountsCount = update.accountsCount,
+                            transactionsCount = update.transactionsCount,
+                            splitsCount = update.splitsCount,
+                            elapsedMs = System.currentTimeMillis() - startedAt
+                        )
+                    }
+                )
+                markActiveBookDirty()
+                refreshParserGroundingCache()
+                refreshBackupsAndIntegrity(createDailyIfDue = false)
+                _currentScreen.value = AppScreen.ACCOUNTS
+                _ledgerImportState.value = LedgerImportState.Success(summary)
+                AppDebugLog.i("Backup", "Restored snapshot ${snapshot.fileName} (${summary.accountsImported} acc, ${summary.transactionsImported} txn)")
+            } catch (e: Exception) {
+                AppDebugLog.e("Backup", "Restore from snapshot failed: ${e.message}", e)
+                _ledgerImportState.value = LedgerImportState.Error(
+                    e.localizedMessage ?: "Failed to restore local backup."
+                )
+            }
+        }
+    }
+
+    fun deleteLocalBackup(snapshot: BackupSnapshot) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val bookId = _activeBook.value.id
+            val updated = withContext(Dispatchers.IO) {
+                LedgerBackupManager.deleteSnapshot(snapshot)
+                LedgerBackupManager.listSnapshots(app.filesDir, bookId)
+            }
+            _localBackups.value = updated
+        }
+    }
+
+    fun dismissDriveSaveConflict() {
+        _driveSaveConflict.value = null
     }
 
     // --- Multi-Book Management ---
@@ -622,15 +825,20 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         _activeRepository.value = openRepoForBook(target)
         _selectedAccountId.value = null
         _accountBackStack.value = emptyList()
+        _driveSaveConflict.value = null
         _currentScreen.value = AppScreen.ACCOUNTS
         viewModelScope.launch {
-            repository.initializeIfNeeded(_language.value)
+            repository.initializeIfNeeded(_language.value, target.ledgerCurrency)
             refreshParserGroundingCache()
+            refreshBackupsAndIntegrity(createDailyIfDue = true)
         }
     }
 
-    fun createNewBook(name: String) {
-        val created = bookManager.createBook(name)
+    fun createNewBook(name: String, ledgerCurrency: String = _activeBook.value.ledgerCurrency) {
+        val created = bookManager.createBook(
+            name = name,
+            ledgerCurrency = SupportedCurrencies.normalizeCode(ledgerCurrency)
+        )
         _books.value = bookManager.getBooks()
         switchBook(created.id)
     }
@@ -644,19 +852,37 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteBook(bookId: String) {
-        val (remaining, removed) = bookManager.deleteBook(bookId)
-        if (removed == null) return
-        _books.value = remaining
-        AppDatabase.closeAndRemove(getApplication(), removed.dbName)
-        if (_activeBook.value.id == removed.id) {
-            val next = remaining.first()
-            _activeBook.value = next
-            _activeRepository.value = openRepoForBook(next)
-            _selectedAccountId.value = null
-            _accountBackStack.value = emptyList()
-            viewModelScope.launch {
-                repository.initializeIfNeeded(_language.value)
+        val allBooks = _books.value
+        if (allBooks.size <= 1) return
+        val toRemove = allBooks.firstOrNull { it.id == bookId } ?: return
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            // Preserve a verified local .gnucash safety snapshot before removing the book DB
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val bookRepo = if (_activeBook.value.id == toRemove.id) repository else openRepoForBook(toRemove)
+                    LedgerBackupManager.createSnapshot(
+                        repository = bookRepo,
+                        filesDir = app.filesDir,
+                        cacheDir = app.cacheDir,
+                        bookId = toRemove.id,
+                        trigger = BackupTrigger.PRE_DELETE_BOOK
+                    )
+                }
+            }
+            val (remaining, removed) = bookManager.deleteBook(bookId)
+            if (removed == null) return@launch
+            _books.value = remaining
+            AppDatabase.closeAndRemove(app, removed.dbName)
+            if (_activeBook.value.id == removed.id) {
+                val next = remaining.first()
+                _activeBook.value = next
+                _activeRepository.value = openRepoForBook(next)
+                _selectedAccountId.value = null
+                _accountBackStack.value = emptyList()
+                repository.initializeIfNeeded(_language.value, next.ledgerCurrency)
                 refreshParserGroundingCache()
+                refreshBackupsAndIntegrity(createDailyIfDue = true)
             }
         }
     }
@@ -776,15 +1002,112 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
     }
 
+    fun setViewCurrency(code: String) {
+        val clean = currencyPrefs.setViewCurrency(code)
+        _baseCurrency.value = clean
+    }
+
     fun setBaseCurrency(code: String) {
-        val normalized = SupportedCurrencies.normalizeCode(code)
-        _baseCurrency.value = normalized
-        sharedPrefs.edit().putString("base_currency", normalized).apply()
+        setViewCurrency(code)
+    }
+
+    fun setInputCurrency(code: String) {
+        val clean = currencyPrefs.setInputCurrency(code)
+        _inputCurrency.value = clean
+    }
+
+    fun createCustomCurrency(
+        code: String,
+        symbol: String,
+        name: String,
+        rateToLedgerCurrency: Double
+    ): Result<CurrencyInfo> {
+        return runCatching {
+            val rateToTry = CurrencyUtils.convertRelativeRateToTry(
+                rateInAnchor = rateToLedgerCurrency,
+                anchorCurrency = ledgerCurrency.value,
+                ratesToTry = ratesMap.value
+            )
+            val (created, updatedList) = currencyPrefs.addOrUpdateCustomCurrency(
+                code = code,
+                symbol = symbol,
+                name = name,
+                rateToTry = rateToTry
+            )
+            _customCurrencies.value = updatedList
+            viewModelScope.launch {
+                repository.updateExchangeRates(mapOf(created.code to rateToTry), source = "MANUAL")
+            }
+            created
+        }
+    }
+
+    fun deleteCustomCurrency(code: String) {
+        val clean = SupportedCurrencies.sanitizeCode(code)
+        val updated = currencyPrefs.deleteCustomCurrency(clean)
+        _customCurrencies.value = updated
+        val fallback = ledgerCurrency.value
+        if (_baseCurrency.value.equals(clean, ignoreCase = true)) {
+            setViewCurrency(fallback)
+        }
+        if (_inputCurrency.value.equals(clean, ignoreCase = true)) {
+            setInputCurrency(fallback)
+        }
     }
 
     fun updateExchangeRates(rates: Map<String, Double>) {
         viewModelScope.launch {
             repository.updateExchangeRates(rates, source = "MANUAL")
+        }
+    }
+
+    /**
+     * Saves user-entered manual exchange rates expressed relative to the active book's
+     * locked [ledgerCurrency] ("1 <CODE> = value <ledgerCurrency>"), converting them cleanly
+     * into the internal TRY-anchored rate table so all FX math & GnuCash pricedb exports stay consistent.
+     */
+    fun updateManualRatesRelativeToLedger(ratesToLedger: Map<String, Double>) {
+        val ledgerCurr = ledgerCurrency.value.uppercase()
+        val currentRates = ratesMap.value
+        val convertedToTry = mutableMapOf<String, Double>()
+
+        if (ledgerCurr == "TRY") {
+            convertedToTry["TRY"] = 1.0
+            for ((code, rate) in ratesToLedger) {
+                val upper = code.uppercase()
+                if (upper != "TRY" && rate.isFinite() && rate > 0.0) {
+                    convertedToTry[upper] = rate
+                }
+            }
+        } else {
+            val editedTryInLedger = ratesToLedger["TRY"]?.takeIf { it.isFinite() && it > 0.0 }
+            val ledgerRateToTry = if (editedTryInLedger != null) {
+                1.0 / editedTryInLedger
+            } else {
+                currentRates[ledgerCurr]?.takeIf { it > 0.0 }
+                    ?: SupportedCurrencies.byCode(ledgerCurr).defaultRateToTry
+            }
+            convertedToTry["TRY"] = 1.0
+            convertedToTry[ledgerCurr] = ledgerRateToTry
+            for ((code, rateInLedger) in ratesToLedger) {
+                val upper = code.uppercase()
+                if (upper != "TRY" && upper != ledgerCurr && rateInLedger.isFinite() && rateInLedger > 0.0) {
+                    convertedToTry[upper] = rateInLedger * ledgerRateToTry
+                }
+            }
+        }
+
+        // Keep custom currency fallback defaults in sync too
+        val updatedCustoms = _customCurrencies.value.map { custom ->
+            val newRate = convertedToTry[custom.code]
+            if (newRate != null && newRate > 0.0) custom.copy(defaultRateToTry = newRate) else custom
+        }
+        if (updatedCustoms != _customCurrencies.value) {
+            _customCurrencies.value = currencyPrefs.saveCustomCurrencies(updatedCustoms)
+        }
+
+        viewModelScope.launch {
+            repository.updateExchangeRates(convertedToTry, source = "MANUAL")
         }
     }
 
@@ -957,6 +1280,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     ) {
         viewModelScope.launch {
             val startedAt = System.currentTimeMillis()
+            _driveSaveConflict.value = null
             _ledgerImportState.value = LedgerImportState.Importing(
                 phase = ImportPhase.READING,
                 progress = 0.02f,
@@ -971,13 +1295,21 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     "Opening external file: name=${fileName ?: uri.lastPathSegment}, bytes=$fileSize, newBook=$openAsNewBook, mode=$mode"
                 )
 
+                val (sourceSha256, measuredSize) = withContext(Dispatchers.IO) {
+                    runCatching {
+                        app.contentResolver.openInputStream(uri)?.use { stream ->
+                            LedgerBackupManager.computeStreamSha256(stream)
+                        }
+                    }.getOrNull() ?: (null to fileSize)
+                }
+
                 val parsedBook = withContext(Dispatchers.IO) {
                     app.contentResolver.openInputStream(uri)?.use { stream ->
                         GnuCashImporter.parseStream(
                             inputStream = stream,
                             fileName = fileName,
                             defaultCurrency = _baseCurrency.value,
-                            totalBytesHint = fileSize,
+                            totalBytesHint = if (measuredSize > 0L) measuredSize else fileSize,
                             cacheDir = app.cacheDir,
                             onProgress = { update ->
                                 _ledgerImportState.value = LedgerImportState.Importing(
@@ -993,15 +1325,23 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     } ?: throw IllegalStateException("Cannot open selected file.")
                 }
 
+                val detectedBookCurrency = parsedBook.accounts
+                    .firstOrNull { !it.isPlaceholder && it.currency.isNotBlank() }?.currency
+                    ?: parsedBook.detectedCurrencies.firstOrNull()
+                    ?: _activeBook.value.ledgerCurrency
+
                 val targetBook = if (openAsNewBook) {
                     val existingLinked = bookManager.findBookByLinkedUri(uri.toString())
                     val chosen = existingLinked ?: bookManager.createBook(
                         name = deriveBookTitleFromFileName(fileName),
+                        ledgerCurrency = detectedBookCurrency,
                         linkedFileUri = uri.toString(),
                         linkedFileName = fileName ?: getDisplayNameForUri(uri),
                         linkedFileIsGzip = parsedBook.wasGzip ||
                             (fileName?.lowercase(Locale.US)?.let { it.endsWith(".gnucash") || it.endsWith(".gnca") } == true),
-                        lastSyncedAt = System.currentTimeMillis()
+                        lastSyncedAt = System.currentTimeMillis(),
+                        linkedFileSha256 = sourceSha256,
+                        linkedFileSize = if (measuredSize > 0L) measuredSize else fileSize
                     )
                     bookManager.setActiveBookId(chosen.id)
                     _books.value = bookManager.getBooks()
@@ -1015,6 +1355,21 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 }
 
                 val effectiveMode = if (openAsNewBook) ImportMode.REPLACE_LEDGER else mode
+                // Save a local safety snapshot before overwriting an existing book's ledger
+                if (!openAsNewBook && effectiveMode == ImportMode.REPLACE_LEDGER) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            LedgerBackupManager.createSnapshot(
+                                repository = repository,
+                                filesDir = app.filesDir,
+                                cacheDir = app.cacheDir,
+                                bookId = targetBook.id,
+                                trigger = BackupTrigger.PRE_IMPORT
+                            )
+                        }
+                    }
+                }
+
                 val summary = repository.importParsedBook(
                     book = parsedBook,
                     mode = effectiveMode,
@@ -1031,6 +1386,12 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     }
                 )
 
+                if (effectiveMode == ImportMode.REPLACE_LEDGER && detectedBookCurrency.isNotBlank()) {
+                    val synced = bookManager.syncBookLedgerCurrencyFromImport(targetBook.id, detectedBookCurrency)
+                    _books.value = synced
+                    _activeBook.value = synced.firstOrNull { it.id == targetBook.id } ?: targetBook
+                }
+
                 val lowerName = (fileName ?: "").lowercase(Locale.US)
                 val isGnuCashFile = parsedBook.formatLabel.startsWith("GnuCash") ||
                     lowerName.endsWith(".gnucash") || lowerName.endsWith(".gnca") || lowerName.endsWith(".xml")
@@ -1041,7 +1402,9 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         uriString = uri.toString(),
                         fileName = fileName ?: getDisplayNameForUri(uri),
                         isGzip = isGzipFormat,
-                        syncedAt = System.currentTimeMillis()
+                        syncedAt = System.currentTimeMillis(),
+                        sha256 = sourceSha256,
+                        fileSize = if (measuredSize > 0L) measuredSize else fileSize
                     )
                     _books.value = updated
                     _activeBook.value = updated.firstOrNull { it.id == targetBook.id } ?: targetBook
@@ -1052,6 +1415,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     "Import done in ${summary.durationMs}ms: ${summary.accountsImported} acc, ${summary.transactionsImported} txn, ${summary.splitsImported} splits"
                 )
                 refreshParserGroundingCache()
+                refreshBackupsAndIntegrity(createDailyIfDue = false)
                 _currentScreen.value = AppScreen.ACCOUNTS
                 _ledgerImportState.value = LedgerImportState.Success(summary)
             } catch (e: Exception) {
@@ -1070,6 +1434,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     fun reloadFromLinkedDriveFile() {
         val book = _activeBook.value
         val uriStr = book.linkedFileUri ?: return
+        _driveSaveConflict.value = null
         openAndLinkExternalFile(
             uri = Uri.parse(uriStr),
             openAsNewBook = false,
@@ -1077,7 +1442,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    fun saveToLinkedDriveFile() {
+    fun saveToLinkedDriveFile(forceOverwrite: Boolean = false) {
         val book = _activeBook.value
         val uriStr = book.linkedFileUri ?: return
         val uri = Uri.parse(uriStr)
@@ -1090,6 +1455,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
         viewModelScope.launch {
             val startedAt = System.currentTimeMillis()
+            _driveSaveConflict.value = null
             _ledgerExportState.value = LedgerExportState.Exporting(
                 format = format,
                 phase = ExportPhase.LOADING,
@@ -1098,39 +1464,106 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             )
             try {
                 val app = getApplication<Application>()
-                AppDebugLog.i("DriveSync", "Saving directly to linked file: uri=$uriStr, format=$format")
-                val summary = withContext(Dispatchers.IO) {
-                    val outStream = runCatching {
-                        app.contentResolver.openOutputStream(uri, "wt")
-                    }.getOrNull() ?: app.contentResolver.openOutputStream(uri, "w")
-                        ?: throw SecurityException("Write permission not available for this file.")
 
-                    outStream.use { out ->
-                        repository.exportToStream(
-                            format = format,
-                            outputStream = out,
-                            sinceTimestampMs = null,
-                            bookId = book.id,
-                            onProgress = { update ->
-                                _ledgerExportState.value = LedgerExportState.Exporting(
-                                    format = format,
-                                    phase = update.phase,
-                                    progress = update.progress,
-                                    itemsWritten = update.itemsWritten,
-                                    totalItems = update.totalItems,
-                                    elapsedMs = System.currentTimeMillis() - startedAt
-                                )
+                // 1. Conflict Detection: check whether Drive file was edited externally since last sync
+                if (!forceOverwrite && !book.linkedFileSha256.isNullOrBlank()) {
+                    val remoteFingerprint = withContext(Dispatchers.IO) {
+                        runCatching {
+                            app.contentResolver.openInputStream(uri)?.use { stream ->
+                                LedgerBackupManager.computeStreamSha256(stream)
                             }
+                        }.getOrNull()
+                    }
+                    if (remoteFingerprint != null && remoteFingerprint.first != book.linkedFileSha256) {
+                        AppDebugLog.w(
+                            "DriveSync",
+                            "External modification detected! expected=${book.linkedFileSha256.take(8)} remote=${remoteFingerprint.first.take(8)}"
                         )
+                        _ledgerExportState.value = LedgerExportState.Idle
+                        _driveSaveConflict.value = DriveSaveConflict(
+                            bookId = book.id,
+                            fileName = book.linkedFileName ?: "ledger.gnucash",
+                            expectedSha256Short = book.linkedFileSha256.take(8),
+                            remoteSha256Short = remoteFingerprint.first.take(8),
+                            remoteSizeBytes = remoteFingerprint.second,
+                            localSizeBytes = book.linkedFileSize
+                        )
+                        return@launch
+                    }
+                }
+
+                AppDebugLog.i("DriveSync", "Atomic verified save to linked file: uri=$uriStr, format=$format, force=$forceOverwrite")
+
+                val (summary, verified) = withContext(Dispatchers.IO) {
+                    // 2. If user chose Overwrite Anyway on conflict, preserve a safety copy of Drive's current bytes
+                    if (forceOverwrite) {
+                        runCatching {
+                            app.contentResolver.openInputStream(uri)?.use { remoteIn ->
+                                LedgerBackupManager.saveExternalSafetyCopy(app.filesDir, book.id, remoteIn)
+                            }
+                        }
+                    }
+
+                    // 3. Always create a rolling local snapshot before overwriting Google Drive
+                    runCatching {
+                        LedgerBackupManager.createSnapshot(
+                            repository = repository,
+                            filesDir = app.filesDir,
+                            cacheDir = app.cacheDir,
+                            bookId = book.id,
+                            trigger = BackupTrigger.PRE_DRIVE_SAVE
+                        )
+                    }
+
+                    // 4. Atomic Write-Then-Verify: stage to temp file, verify GZIP + XML + non-empty accounts
+                    val staged = LedgerBackupManager.stageAndVerifyExport(
+                        repository = repository,
+                        cacheDir = app.cacheDir,
+                        format = format,
+                        sinceTimestampMs = null,
+                        bookId = book.id,
+                        requireNonEmptyAccounts = true,
+                        onProgress = { update ->
+                            _ledgerExportState.value = LedgerExportState.Exporting(
+                                format = format,
+                                phase = update.phase,
+                                progress = update.progress,
+                                itemsWritten = update.itemsWritten,
+                                totalItems = update.totalItems,
+                                elapsedMs = System.currentTimeMillis() - startedAt
+                            )
+                        }
+                    )
+                    try {
+                        val outStream = runCatching {
+                            app.contentResolver.openOutputStream(uri, "wt")
+                        }.getOrNull() ?: app.contentResolver.openOutputStream(uri, "w")
+                            ?: throw SecurityException("Write permission not available for this file.")
+
+                        outStream.use { out ->
+                            LedgerBackupManager.copyFileToStream(staged.stagedFile, out)
+                        }
+                        staged.summary to staged.verification
+                    } finally {
+                        runCatching { staged.stagedFile.delete() }
                     }
                 }
                 val finishedAt = System.currentTimeMillis()
                 _lastExportTimestampMs.value = finishedAt
                 sharedPrefs.edit().putLong("last_export_ts", finishedAt).apply()
-                val updated = bookManager.markBookSynced(book.id, finishedAt)
+                val updated = bookManager.markBookSynced(
+                    bookId = book.id,
+                    syncedAt = finishedAt,
+                    sha256 = verified.sha256,
+                    fileSize = verified.sizeBytes
+                )
                 _books.value = updated
                 _activeBook.value = updated.firstOrNull { it.id == book.id } ?: book
-                AppDebugLog.i("DriveSync", "Saved ${summary.bytesWritten} bytes to linked Drive file in ${summary.durationMs}ms")
+                refreshBackupsAndIntegrity(createDailyIfDue = false)
+                AppDebugLog.i(
+                    "DriveSync",
+                    "Verified & saved ${summary.bytesWritten} bytes (sha=${verified.sha256.take(8)}) to linked Drive file in ${summary.durationMs}ms"
+                )
                 _ledgerExportState.value = LedgerExportState.Success(summary)
             } catch (e: SecurityException) {
                 AppDebugLog.w("DriveSync", "Linked file is read-only or permission expired: ${e.message}")
@@ -1155,6 +1588,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         val updated = bookManager.clearBookLink(current.id)
         _books.value = updated
         _activeBook.value = updated.firstOrNull { it.id == current.id } ?: current
+        _driveSaveConflict.value = null
     }
 
     fun clearLedgerImportState() {
@@ -1170,6 +1604,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     ) {
         viewModelScope.launch {
             val startedAt = System.currentTimeMillis()
+            _driveSaveConflict.value = null
             val sinceTs = if (incrementalOnly && _lastExportTimestampMs.value > 0L) {
                 _lastExportTimestampMs.value
             } else {
@@ -1184,37 +1619,45 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val app = getApplication<Application>()
                 val active = _activeBook.value
-                AppDebugLog.i("Export", "Starting streaming export: format=$format, incremental=$incrementalOnly, sinceTs=$sinceTs, uri=$uri")
-                val summary = withContext(Dispatchers.IO) {
-                    val outStream = runCatching {
-                        app.contentResolver.openOutputStream(uri, "wt")
-                    }.getOrNull() ?: app.contentResolver.openOutputStream(uri)
-                        ?: throw IllegalStateException("Cannot open destination file for writing.")
+                val isFullGnuCash = !incrementalOnly && format.isGnuCashXml
+                AppDebugLog.i("Export", "Starting atomic verified export: format=$format, incremental=$incrementalOnly, sinceTs=$sinceTs, uri=$uri")
+                val (summary, verified) = withContext(Dispatchers.IO) {
+                    val staged = LedgerBackupManager.stageAndVerifyExport(
+                        repository = repository,
+                        cacheDir = app.cacheDir,
+                        format = format,
+                        sinceTimestampMs = sinceTs,
+                        bookId = active.id,
+                        requireNonEmptyAccounts = isFullGnuCash,
+                        onProgress = { update ->
+                            _ledgerExportState.value = LedgerExportState.Exporting(
+                                format = format,
+                                phase = update.phase,
+                                progress = update.progress,
+                                itemsWritten = update.itemsWritten,
+                                totalItems = update.totalItems,
+                                elapsedMs = System.currentTimeMillis() - startedAt
+                            )
+                        }
+                    )
+                    try {
+                        val outStream = runCatching {
+                            app.contentResolver.openOutputStream(uri, "wt")
+                        }.getOrNull() ?: app.contentResolver.openOutputStream(uri)
+                            ?: throw IllegalStateException("Cannot open destination file for writing.")
 
-                    outStream.use { out ->
-                        repository.exportToStream(
-                            format = format,
-                            outputStream = out,
-                            sinceTimestampMs = sinceTs,
-                            bookId = active.id,
-                            onProgress = { update ->
-                                _ledgerExportState.value = LedgerExportState.Exporting(
-                                    format = format,
-                                    phase = update.phase,
-                                    progress = update.progress,
-                                    itemsWritten = update.itemsWritten,
-                                    totalItems = update.totalItems,
-                                    elapsedMs = System.currentTimeMillis() - startedAt
-                                )
-                            }
-                        )
+                        outStream.use { out ->
+                            LedgerBackupManager.copyFileToStream(staged.stagedFile, out)
+                        }
+                        staged.summary to staged.verification
+                    } finally {
+                        runCatching { staged.stagedFile.delete() }
                     }
                 }
                 val finishedAt = System.currentTimeMillis()
                 _lastExportTimestampMs.value = finishedAt
                 sharedPrefs.edit().putLong("last_export_ts", finishedAt).apply()
 
-                val isFullGnuCash = !incrementalOnly && format.isGnuCashXml
                 if (isFullGnuCash && (linkAfterExport || !active.isLinkedToFile)) {
                     takePersistableFilePermission(uri)
                     val displayName = getDisplayNameForUri(uri)
@@ -1223,15 +1666,18 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         uriString = uri.toString(),
                         fileName = displayName,
                         isGzip = format.isGzip,
-                        syncedAt = finishedAt
+                        syncedAt = finishedAt,
+                        sha256 = verified.sha256,
+                        fileSize = verified.sizeBytes
                     )
                     _books.value = updated
                     _activeBook.value = updated.firstOrNull { it.id == active.id } ?: active
                 }
 
+                refreshBackupsAndIntegrity(createDailyIfDue = false)
                 AppDebugLog.i(
                     "Export",
-                    "Export done in ${summary.durationMs}ms: ${summary.bytesWritten} bytes, ${summary.transactionsExported} txns"
+                    "Verified export done in ${summary.durationMs}ms: ${summary.bytesWritten} bytes (sha=${verified.sha256.take(8)}), ${summary.transactionsExported} txns"
                 )
                 _ledgerExportState.value = LedgerExportState.Success(summary)
             } catch (e: Exception) {
@@ -1284,7 +1730,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 memoId = "preview",
                 text = trimmed,
                 accounts = accounts,
-                defaultCurrency = _baseCurrency.value,
+                defaultCurrency = _inputCurrency.value,
                 language = _language.value,
                 merchantRules = merchantRulesState.value,
                 accountUsageCounts = cachedUsageCounts,
@@ -1343,7 +1789,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 memoId = memo.id,
                 text = memo.text,
                 accounts = accountsSnapshot,
-                defaultCurrency = _baseCurrency.value,
+                defaultCurrency = _inputCurrency.value,
                 language = lang,
                 merchantRules = merchantRules,
                 accountUsageCounts = usageCounts,
@@ -1536,7 +1982,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         fromAccountId: String,
         toAccountId: String,
         amountCents: Long,
-        currencyCode: String = _baseCurrency.value,
+        currencyCode: String = _inputCurrency.value,
         transactionNumber: String = ""
     ) {
         viewModelScope.launch {
@@ -1602,8 +2048,24 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     fun resetToDefaultLedger() {
         viewModelScope.launch {
-            repository.resetToDefaultData(_language.value)
+            val app = getApplication<Application>()
+            val activeId = _activeBook.value.id
+            // Preserve a verified local safety snapshot before resetting the book
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    LedgerBackupManager.createSnapshot(
+                        repository = repository,
+                        filesDir = app.filesDir,
+                        cacheDir = app.cacheDir,
+                        bookId = activeId,
+                        trigger = BackupTrigger.PRE_RESET
+                    )
+                }
+            }
+            repository.resetToDefaultData(_language.value, _activeBook.value.ledgerCurrency)
             unlinkDriveFile()
+            refreshParserGroundingCache()
+            refreshBackupsAndIntegrity(createDailyIfDue = false)
         }
     }
 

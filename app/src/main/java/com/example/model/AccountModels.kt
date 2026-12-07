@@ -37,11 +37,13 @@ data class CurrencyInfo(
     val symbol: String,
     val nameTr: String,
     val nameEn: String,
-    val defaultRateToTry: Double
+    val defaultRateToTry: Double,
+    val isCustom: Boolean = false,
+    val commoditySpace: String = "CURRENCY"
 )
 
 object SupportedCurrencies {
-    val ALL: List<CurrencyInfo> = listOf(
+    val BUILT_IN: List<CurrencyInfo> = listOf(
         CurrencyInfo("TRY", "₺", "Türk Lirası", "Turkish Lira", 1.0),
         CurrencyInfo("USD", "$", "ABD Doları", "US Dollar", 34.50),
         CurrencyInfo("EUR", "€", "Euro", "Euro", 37.20),
@@ -50,20 +52,83 @@ object SupportedCurrencies {
         CurrencyInfo("XAU", "gr ", "Gram Altın", "Gold (Gram)", 3050.00)
     )
 
+    private val ISO_4217_CODES: Set<String> = setOf(
+        "TRY", "USD", "EUR", "GBP", "CHF", "JPY", "CAD", "AUD", "NZD", "CNY", "HKD", "SGD",
+        "SEK", "NOK", "DKK", "PLN", "CZK", "HUF", "RON", "BGN", "RUB", "UAH", "SAR", "AED",
+        "QAR", "KWD", "BHD", "OMR", "ILS", "EGP", "INR", "KRW", "MXN", "BRL", "ARS", "CLP",
+        "COP", "ZAR", "AZN", "GEL", "KZT", "THB", "MYR", "IDR", "PHP", "VND", "TWD", "PKR",
+        "XAU", "XAG", "XPT", "XPD"
+    )
+
+    @Volatile
+    private var customCurrencies: List<CurrencyInfo> = emptyList()
+
+    val ALL: List<CurrencyInfo>
+        get() = BUILT_IN + customCurrencies
+
     val DEFAULT_CODE = "TRY"
 
-    fun byCode(code: String?): CurrencyInfo =
-        ALL.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: ALL.first()
+    fun setCustomCurrencies(list: List<CurrencyInfo>) {
+        val builtInCodes = BUILT_IN.map { it.code }.toHashSet()
+        customCurrencies = list
+            .map {
+                val cleanCode = sanitizeCode(it.code)
+                it.copy(
+                    code = cleanCode,
+                    isCustom = true,
+                    commoditySpace = if (isIso4217(cleanCode)) "CURRENCY" else "USER"
+                )
+            }
+            .filter { it.code.isNotBlank() && it.code !in builtInCodes }
+            .distinctBy { it.code }
+    }
+
+    fun getCustomCurrencies(): List<CurrencyInfo> = customCurrencies
+
+    fun isIso4217(code: String?): Boolean =
+        !code.isNullOrBlank() && code.trim().uppercase() in ISO_4217_CODES
+
+    fun commoditySpaceFor(code: String?): String {
+        val clean = code?.trim()?.uppercase().orEmpty()
+        return if (isIso4217(clean)) "CURRENCY" else "USER"
+    }
+
+    fun sanitizeCode(raw: String?): String {
+        return (raw ?: "")
+            .trim()
+            .uppercase()
+            .replace(Regex("""[^A-Z0-9_-]"""), "")
+            .take(10)
+    }
+
+    fun byCode(code: String?): CurrencyInfo {
+        val clean = code?.trim()
+        if (clean.isNullOrEmpty()) return BUILT_IN.first()
+        return ALL.firstOrNull { it.code.equals(clean, ignoreCase = true) }
+            ?: CurrencyInfo(
+                code = clean.uppercase(),
+                symbol = "${clean.uppercase()} ",
+                nameTr = clean.uppercase(),
+                nameEn = clean.uppercase(),
+                defaultRateToTry = 1.0,
+                isCustom = true,
+                commoditySpace = commoditySpaceFor(clean)
+            )
+    }
 
     fun symbolFor(code: String?): String {
         val cleaned = code?.trim()
-        if (cleaned.isNullOrEmpty()) return ALL.first().symbol
+        if (cleaned.isNullOrEmpty()) return BUILT_IN.first().symbol
         val known = ALL.firstOrNull { it.code.equals(cleaned, ignoreCase = true) }
         return known?.symbol ?: "${cleaned.uppercase()} "
     }
 
     fun normalizeCode(raw: String?): String {
         val cleaned = raw?.trim()?.uppercase() ?: return DEFAULT_CODE
+        if (cleaned.isEmpty()) return DEFAULT_CODE
+        // Check exact match against built-in + user-created custom currencies first
+        ALL.firstOrNull { it.code.equals(cleaned, ignoreCase = true) }?.let { return it.code }
+        ALL.firstOrNull { it.symbol.trim().equals(cleaned, ignoreCase = true) }?.let { return it.code }
         return when (cleaned) {
             "TL", "₺", "TRY", "TURKISH LIRA", "TÜRK LİRASI", "LİRA", "LIRA" -> "TRY"
             "$", "USD", "DOLLAR", "DOLAR", "US DOLLAR" -> "USD"
@@ -71,7 +136,7 @@ object SupportedCurrencies {
             "£", "GBP", "POUND", "STERLIN", "STERLİN" -> "GBP"
             "CHF", "FRANC", "FRANK" -> "CHF"
             "XAU", "GOLD", "ALTIN", "GR", "GRAM" -> "XAU"
-            else -> ALL.firstOrNull { it.code == cleaned }?.code ?: DEFAULT_CODE
+            else -> DEFAULT_CODE
         }
     }
 }

@@ -33,6 +33,42 @@ abstract class AppDatabase : RoomDatabase() {
 
         private val instances = ConcurrentHashMap<String, AppDatabase>()
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `voice_memos` (
+                        `id` TEXT NOT NULL,
+                        `text` TEXT NOT NULL,
+                        `timestamp` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pending_ai_proposals` (
+                        `id` TEXT NOT NULL,
+                        `sourceMemoId` TEXT NOT NULL,
+                        `sourceText` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `fromAccountId` TEXT NOT NULL,
+                        `toAccountId` TEXT NOT NULL,
+                        `amountCents` INTEGER NOT NULL,
+                        `currencyCode` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `confidence` REAL NOT NULL,
+                        `reasoning` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `isSelected` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -98,8 +134,8 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     safeName
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
-                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { instances[safeName] = it }
             }

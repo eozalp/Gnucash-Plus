@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,6 +70,8 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -110,11 +113,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.importexport.ImportMode
 import com.example.data.local.LedgerBook
 import com.example.data.repository.ExportFormat
+import com.example.model.CurrencyInfo
 import com.example.ui.components.AlvetakMotion
 import com.example.ui.components.AlvetakSnackbarHost
 import com.example.ui.components.tactilePress
+import com.example.ui.dialogs.DriveConflictDialog
 import com.example.ui.dialogs.ExportGnuCashDialog
 import com.example.ui.dialogs.LedgerTransferProgressDialogs
+import com.example.ui.dialogs.LocalBackupsSheet
 import com.example.ui.dialogs.OpenGnuCashFileDialog
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
@@ -215,6 +221,9 @@ class MainActivity : ComponentActivity() {
                         val filteredTransactions by viewModel.filteredTransactions.collectAsStateWithLifecycle()
                         val scheduledTransactions by viewModel.scheduledTransactions.collectAsStateWithLifecycle()
                         val baseCurrency by viewModel.baseCurrency.collectAsStateWithLifecycle()
+                        val ledgerCurrency by viewModel.ledgerCurrency.collectAsStateWithLifecycle()
+                        val inputCurrency by viewModel.inputCurrency.collectAsStateWithLifecycle()
+                        val allCurrencies by viewModel.allCurrencies.collectAsStateWithLifecycle()
                         val exchangeRates by viewModel.exchangeRates.collectAsStateWithLifecycle()
                         val ratesMap by viewModel.ratesMap.collectAsStateWithLifecycle()
 
@@ -230,6 +239,10 @@ class MainActivity : ComponentActivity() {
                         val pendingProposals by viewModel.pendingProposals.collectAsStateWithLifecycle()
                         val ledgerImportState by viewModel.ledgerImportState.collectAsStateWithLifecycle()
                         val ledgerExportState by viewModel.ledgerExportState.collectAsStateWithLifecycle()
+                        val localBackups by viewModel.localBackups.collectAsStateWithLifecycle()
+                        val integrityReport by viewModel.integrityReport.collectAsStateWithLifecycle()
+                        val driveSaveConflict by viewModel.driveSaveConflict.collectAsStateWithLifecycle()
+                        val isBackupBusy by viewModel.isBackupBusy.collectAsStateWithLifecycle()
                         val debugLogCount by viewModel.debugLogCount.collectAsStateWithLifecycle()
 
                         val accountSearchQuery by viewModel.accountSearchQuery.collectAsStateWithLifecycle()
@@ -263,6 +276,7 @@ class MainActivity : ComponentActivity() {
 
                         var showManageBooksDialog by remember { mutableStateOf(false) }
                         var showExportDialog by remember { mutableStateOf(false) }
+                        var showLocalBackupsSheet by remember { mutableStateOf(false) }
                         var pendingExportFormat by remember { mutableStateOf(ExportFormat.GNUCASH_GZIP) }
                         var pendingExportIncremental by remember { mutableStateOf(false) }
                         var pendingLinkAfterExport by remember { mutableStateOf(false) }
@@ -417,6 +431,9 @@ class MainActivity : ComponentActivity() {
                                                     openSplitEditorInitially = req.openSplitEditorInitially,
                                                     flatAccounts = flatAccounts,
                                                     baseCurrency = baseCurrency,
+                                                    inputCurrency = inputCurrency,
+                                                    ledgerCurrency = ledgerCurrency,
+                                                    allCurrencies = allCurrencies,
                                                     ratesMap = ratesMap,
                                                     onBack = { viewModel.closeTransactionEditor() },
                                                     onSaveSimple = { title, time, note, fromAcc, toAcc, amt, curr, num ->
@@ -470,6 +487,7 @@ class MainActivity : ComponentActivity() {
                                                 flatAccounts = flatAccounts,
                                                 accountLastUsedMap = accountLastUsedMap,
                                                 baseCurrency = baseCurrency,
+                                                ledgerCurrency = ledgerCurrency,
                                                 selectedTabIndex = accountsTabIndex,
                                                 onSelectTab = { viewModel.setAccountsTabIndex(it) },
                                                 searchQuery = accountSearchQuery,
@@ -733,6 +751,7 @@ class MainActivity : ComponentActivity() {
                                                                 transactions = filteredTransactions,
                                                                 flatAccounts = flatAccounts,
                                                                 baseCurrency = baseCurrency,
+                                                                inputCurrency = inputCurrency,
                                                                 ratesMap = ratesMap,
                                                                 searchQuery = txnSearchQuery,
                                                                 onSearchQueryChange = { viewModel.setTxnSearchQuery(it) },
@@ -808,10 +827,29 @@ class MainActivity : ComponentActivity() {
                                                                 activeBook = activeBook,
                                                                 currentLanguage = currentLanguage,
                                                                 onLanguageChange = { viewModel.setLanguage(it) },
-                                                                baseCurrency = baseCurrency,
-                                                                onBaseCurrencyChange = { viewModel.setBaseCurrency(it) },
+                                                                ledgerCurrency = ledgerCurrency,
+                                                                viewCurrency = baseCurrency,
+                                                                onViewCurrencyChange = { viewModel.setViewCurrency(it) },
+                                                                inputCurrency = inputCurrency,
+                                                                onInputCurrencyChange = { viewModel.setInputCurrency(it) },
+                                                                allCurrencies = allCurrencies,
+                                                                ratesMap = ratesMap,
                                                                 exchangeRates = exchangeRates,
-                                                                onUpdateExchangeRates = { viewModel.updateExchangeRates(it) },
+                                                                onUpdateManualRatesRelativeToLedger = {
+                                                                    viewModel.updateManualRatesRelativeToLedger(it)
+                                                                    showFeedback("Kurlar güncellendi", "Exchange rates updated")
+                                                                },
+                                                                onCreateCustomCurrency = { code, sym, name, rate ->
+                                                                    val res = viewModel.createCustomCurrency(code, sym, name, rate)
+                                                                    if (res.isSuccess) {
+                                                                        showFeedback("Para birimi oluşturuldu", "Currency created")
+                                                                    }
+                                                                    res
+                                                                },
+                                                                onDeleteCustomCurrency = { code ->
+                                                                    viewModel.deleteCustomCurrency(code)
+                                                                    showFeedback("Özel para birimi silindi", "Custom currency deleted")
+                                                                },
                                                                 isFetchingLiveRates = isFetchingLiveRates,
                                                                 lastFxSyncInfo = lastFxSyncInfo,
                                                                 fxSyncError = fxSyncError,
@@ -822,6 +860,17 @@ class MainActivity : ComponentActivity() {
                                                                 onSaveToLinkedDrive = { viewModel.saveToLinkedDriveFile() },
                                                                 onReloadFromLinkedDrive = { viewModel.reloadFromLinkedDriveFile() },
                                                                 onUnlinkDriveFile = { viewModel.unlinkDriveFile() },
+                                                                localBackups = localBackups,
+                                                                integrityReport = integrityReport,
+                                                                isBackupBusy = isBackupBusy,
+                                                                onCreateManualBackup = {
+                                                                    viewModel.createManualBackup()
+                                                                    showFeedback("Yerel yedek oluşturuluyor", "Creating verified local backup")
+                                                                },
+                                                                onOpenLocalBackups = {
+                                                                    viewModel.refreshBackupsAndIntegrity(createDailyIfDue = false)
+                                                                    showLocalBackupsSheet = true
+                                                                },
                                                                 hasPin = !currentPin.isNullOrBlank(),
                                                                 onSetPin = { pin -> viewModel.setPin(pin) },
                                                                 onResetData = { viewModel.resetToDefaultLedger() }
@@ -847,8 +896,10 @@ class MainActivity : ComponentActivity() {
                             ManageBooksDialog(
                                 books = books,
                                 activeBookId = activeBook.id,
+                                allCurrencies = allCurrencies,
+                                defaultNewBookCurrency = ledgerCurrency,
                                 onSwitchBook = { viewModel.switchBook(it) },
-                                onCreateBook = { viewModel.createNewBook(it) },
+                                onCreateBook = { name, curr -> viewModel.createNewBook(name, curr) },
                                 onRenameBook = { id, name -> viewModel.renameBook(id, name) },
                                 onDeleteBook = { viewModel.deleteBook(it) },
                                 onDismiss = { showManageBooksDialog = false }
@@ -902,6 +953,50 @@ class MainActivity : ComponentActivity() {
                                 launchExportSaveAs(fmt, incremental = false, linkOnSave = true)
                             }
                         )
+
+                        if (showLocalBackupsSheet) {
+                            LocalBackupsSheet(
+                                bookName = activeBook.name,
+                                snapshots = localBackups,
+                                integrityReport = integrityReport,
+                                isBackupBusy = isBackupBusy,
+                                onCreateBackupNow = {
+                                    viewModel.createManualBackup()
+                                    showFeedback("Doğrulanmış yedek kaydediliyor", "Saving verified snapshot")
+                                },
+                                onRestoreSnapshot = { snap ->
+                                    viewModel.restoreFromBackup(snap)
+                                },
+                                onDeleteSnapshot = { snap ->
+                                    viewModel.deleteLocalBackup(snap)
+                                    showFeedback("Yedek silindi", "Snapshot deleted")
+                                },
+                                onDismiss = { showLocalBackupsSheet = false }
+                            )
+                        }
+
+                        driveSaveConflict?.let { conflict ->
+                            DriveConflictDialog(
+                                conflict = conflict,
+                                onSaveAsNewCopy = {
+                                    viewModel.dismissDriveSaveConflict()
+                                    val linkedLower = (activeBook.linkedFileName ?: "").lowercase()
+                                    val fmt = when {
+                                        activeBook.linkedFileIsGzip && linkedLower.endsWith(".gnca") -> ExportFormat.GNUCASH_GNCA
+                                        activeBook.linkedFileIsGzip -> ExportFormat.GNUCASH_GZIP
+                                        else -> ExportFormat.GNUCASH_XML
+                                    }
+                                    launchExportSaveAs(fmt, incremental = false, linkOnSave = true)
+                                },
+                                onReloadFromDrive = {
+                                    viewModel.reloadFromLinkedDriveFile()
+                                },
+                                onOverwriteAnyway = {
+                                    viewModel.saveToLinkedDriveFile(forceOverwrite = true)
+                                },
+                                onDismiss = { viewModel.dismissDriveSaveConflict() }
+                            )
+                        }
                     }
                     }
                 }
@@ -1300,8 +1395,10 @@ private fun DrawerNavRow(
 private fun ManageBooksDialog(
     books: List<LedgerBook>,
     activeBookId: String,
+    allCurrencies: List<CurrencyInfo>,
+    defaultNewBookCurrency: String,
     onSwitchBook: (String) -> Unit,
-    onCreateBook: (String) -> Unit,
+    onCreateBook: (String, String) -> Unit,
     onRenameBook: (String, String) -> Unit,
     onDeleteBook: (String) -> Unit,
     onDismiss: () -> Unit
@@ -1309,6 +1406,7 @@ private fun ManageBooksDialog(
     val strings = LocalAppStrings.current
     val isTr = strings.language == AppLanguage.TURKISH
     var newBookName by remember { mutableStateOf("") }
+    var newBookCurrency by remember(defaultNewBookCurrency) { mutableStateOf(defaultNewBookCurrency) }
     var renamingBook by remember { mutableStateOf<LedgerBook?>(null) }
     var renameText by remember { mutableStateOf("") }
 
@@ -1334,14 +1432,32 @@ private fun ManageBooksDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = book.name,
-                        color = if (isActive) GnuCashOrange else Color.White,
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = book.name,
+                            color = if (isActive) GnuCashOrange else Color.White,
+                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Surface(
+                            color = GnuCashOrange.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = book.ledgerCurrency,
+                                color = GnuCashOrange,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     val sub = when {
                         book.isLinkedToFile -> book.linkedFileName ?: "Google Drive"
                         isActive -> if (isTr) "Aktif Defter" else "Active Book"
@@ -1379,6 +1495,38 @@ private fun ManageBooksDialog(
 
         HorizontalDivider(color = GnuCashDarkDivider)
 
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = if (isTr) {
+                    "Varsayılan defter para birimi (oluşturulunca kilitlenir):"
+                } else {
+                    "Default ledger currency (locked once created):"
+                },
+                color = Color(0xFFBDBDBD),
+                fontSize = 12.sp
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                allCurrencies.forEach { curr ->
+                    FilterChip(
+                        selected = newBookCurrency.equals(curr.code, ignoreCase = true),
+                        onClick = { newBookCurrency = curr.code },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = GnuCashDarkCard,
+                            labelColor = Color(0xFFE0E0E0),
+                            selectedContainerColor = GnuCashGreen.copy(alpha = 0.28f),
+                            selectedLabelColor = Color.White
+                        ),
+                        label = { Text("${curr.code} (${curr.symbol.trim()})", fontSize = 12.sp) }
+                    )
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1395,7 +1543,7 @@ private fun ManageBooksDialog(
             Surface(
                 onClick = {
                     if (newBookName.isNotBlank()) {
-                        onCreateBook(newBookName.trim())
+                        onCreateBook(newBookName.trim(), newBookCurrency)
                         newBookName = ""
                         onDismiss()
                     }

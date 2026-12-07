@@ -575,6 +575,8 @@ fun AccountRegisterScreen(
                                 transaction = txn,
                                 contextAccount = account,
                                 fullPathMap = fullPathMap,
+                                viewCurrency = baseCurrency,
+                                ratesMap = ratesMap,
                                 language = strings.language,
                                 onClick = { onOpenTransactionEditor(account.id, txn) },
                                 onEdit = { onOpenTransactionEditor(account.id, txn) },
@@ -708,6 +710,8 @@ private fun GnuCashTransactionCard(
     transaction: TransactionWithSplits,
     contextAccount: Account,
     fullPathMap: Map<String, String>,
+    viewCurrency: String,
+    ratesMap: Map<String, Double>,
     language: AppLanguage,
     onClick: () -> Unit,
     onEdit: () -> Unit,
@@ -738,9 +742,18 @@ private fun GnuCashTransactionCard(
         AccountType.EQUITY -> if (contextAccount.type.normalBalance == BalanceSide.DEBIT) netDebitMinusCredit else -netDebitMinusCredit
     }
     val splitCurrency = accountSplits.firstOrNull()?.currencyCode ?: contextAccount.currency
+    val convertedViewCents = remember(signedDisplayCents, splitCurrency, viewCurrency, ratesMap) {
+        if (splitCurrency.equals(viewCurrency, ignoreCase = true)) {
+            signedDisplayCents
+        } else {
+            val mag = CurrencyUtils.convertCents(abs(signedDisplayCents), splitCurrency, viewCurrency, ratesMap)
+            if (signedDisplayCents < 0L) -mag else mag
+        }
+    }
+    val showNativeSubtitle = !splitCurrency.equals(viewCurrency, ignoreCase = true) && signedDisplayCents != 0L
     val amountColor = when {
-        signedDisplayCents < 0L -> ExpenseRed
-        signedDisplayCents > 0L -> IncomeGreen
+        convertedViewCents < 0L -> ExpenseRed
+        convertedViewCents > 0L -> IncomeGreen
         else -> Color(0xFFBDBDBD)
     }
 
@@ -756,9 +769,16 @@ private fun GnuCashTransactionCard(
         formatGnuCashRelativeDateTime(transaction.timestamp, language)
     }
 
-    val formattedAmount = remember(signedDisplayCents, splitCurrency, language) {
-        val absFormatted = CurrencyUtils.formatCents(abs(signedDisplayCents), splitCurrency, language.locale)
-        if (signedDisplayCents < 0L) "-$absFormatted" else absFormatted
+    val formattedAmount = remember(convertedViewCents, viewCurrency, language) {
+        val absFormatted = CurrencyUtils.formatCents(abs(convertedViewCents), viewCurrency, language.locale)
+        if (convertedViewCents < 0L) "-$absFormatted" else absFormatted
+    }
+    val formattedNativeAmount = remember(signedDisplayCents, splitCurrency, language, showNativeSubtitle) {
+        if (!showNativeSubtitle) ""
+        else {
+            val absFormatted = CurrencyUtils.formatCents(abs(signedDisplayCents), splitCurrency, language.locale)
+            if (signedDisplayCents < 0L) "-$absFormatted" else absFormatted
+        }
     }
 
     val isReconciled = accountSplits.any { it.reconciledState == "y" || it.reconciledState == "c" }
@@ -834,13 +854,23 @@ private fun GnuCashTransactionCard(
                     modifier = Modifier.weight(1f)
                 )
 
-                Text(
-                    text = formattedAmount,
-                    color = amountColor,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Normal,
-                    maxLines = 1
-                )
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = formattedAmount,
+                        color = amountColor,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Normal,
+                        maxLines = 1
+                    )
+                    if (showNativeSubtitle) {
+                        Text(
+                            text = formattedNativeAmount,
+                            color = Color(0xFF8E8E8E),
+                            fontSize = 11.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.width(4.dp))
 

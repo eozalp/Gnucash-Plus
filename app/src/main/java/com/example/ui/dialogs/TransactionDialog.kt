@@ -193,11 +193,18 @@ fun TransactionDialog(
                         } else {
                             if (title.isNotBlank() && isMultiSplitBalanced) {
                                 val txnId = UUID.randomUUID().toString()
-                                val finalSplits = customSplits.map {
-                                    it.copy(
+                                val firstNativeCurr = customSplits.firstOrNull()?.let { accountMap[it.accountId]?.currency }
+                                    ?: selectedCurrency
+                                val finalSplits = customSplits.map { split ->
+                                    val accCurr = accountMap[split.accountId]?.currency ?: firstNativeCurr
+                                    val nativeQty = CurrencyUtils.convertCents(split.amountCents, selectedCurrency, accCurr, ratesMap)
+                                    val txnVal = CurrencyUtils.convertCents(split.amountCents, selectedCurrency, firstNativeCurr, ratesMap)
+                                    split.copy(
                                         id = UUID.randomUUID().toString(),
                                         transactionId = txnId,
-                                        currencyCode = selectedCurrency
+                                        amountCents = nativeQty,
+                                        valueCents = txnVal,
+                                        currencyCode = accCurr
                                     )
                                 }
                                 onSaveSplits(
@@ -207,7 +214,7 @@ fun TransactionDialog(
                                         timestamp = selectedTimestamp,
                                         note = note,
                                         transactionNumber = transactionNumber,
-                                        currencyCode = selectedCurrency,
+                                        currencyCode = firstNativeCurr,
                                         splits = finalSplits
                                     )
                                 )

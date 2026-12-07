@@ -57,8 +57,37 @@ object InitialData {
         }
     }
 
-    fun getDefaultAccounts(language: AppLanguage = AppLanguage.TURKISH): List<AccountEntity> {
+    fun getDefaultAccounts(
+        language: AppLanguage = AppLanguage.TURKISH,
+        ledgerCurrency: String = SupportedCurrencies.DEFAULT_CODE
+    ): List<AccountEntity> {
         val isTr = language == AppLanguage.TURKISH
+        val curr = ledgerCurrency.trim().uppercase().ifBlank { SupportedCurrencies.DEFAULT_CODE }
+        val space = SupportedCurrencies.commoditySpaceFor(curr)
+        if (curr != "TRY") {
+            return listOf(
+                AccountEntity(ID_ASSETS, if (isTr) "Varlıklar" else "Assets", AccountType.ASSET, null, curr, "#2E7D32", isPlaceholder = true, commoditySpace = space),
+                AccountEntity(ID_CURR_ASSETS, if (isTr) "Dönen Varlıklar" else "Current Assets", AccountType.ASSET, ID_ASSETS, curr, "#388E3C", isPlaceholder = true, commoditySpace = space),
+                AccountEntity(ID_CASH_TRY, if (isTr) "Nakit ($curr)" else "Cash ($curr)", AccountType.ASSET, ID_CURR_ASSETS, curr, "#4CAF50", commoditySpace = space),
+                AccountEntity(ID_CHECKING_TRY, if (isTr) "Banka Hesabı ($curr)" else "Checking Account ($curr)", AccountType.ASSET, ID_CURR_ASSETS, curr, "#00897B", commoditySpace = space),
+                AccountEntity(ID_LIABILITIES, if (isTr) "Borçlar" else "Liabilities", AccountType.LIABILITY, null, curr, "#D84315", isPlaceholder = true, commoditySpace = space),
+                AccountEntity(ID_CREDIT_CARDS, if (isTr) "Kredi Kartları" else "Credit Cards", AccountType.LIABILITY, ID_LIABILITIES, curr, "#E64A19", isPlaceholder = true, commoditySpace = space),
+                AccountEntity(ID_VISA_TRY, if (isTr) "Kredi Kartı ($curr)" else "Credit Card ($curr)", AccountType.LIABILITY, ID_CREDIT_CARDS, curr, "#F4511E", commoditySpace = space),
+                AccountEntity(ID_INCOME, if (isTr) "Gelirler" else "Income", AccountType.INCOME, null, curr, "#1B5E20", isPlaceholder = true, commoditySpace = space),
+                AccountEntity(ID_SALARY, if (isTr) "Maaş Geliri" else "Salary Income", AccountType.INCOME, ID_INCOME, curr, "#2E7D32", commoditySpace = space),
+                AccountEntity(ID_EXPENSES, if (isTr) "Giderler" else "Expenses", AccountType.EXPENSE, null, curr, "#C62828", isPlaceholder = true, commoditySpace = space),
+                AccountEntity(ID_HOUSING, if (isTr) "Ev ve Konut" else "Housing", AccountType.EXPENSE, ID_EXPENSES, curr, "#D32F2F", isPlaceholder = true, commoditySpace = space),
+                AccountEntity(ID_RENT, if (isTr) "Kira ve Aidat" else "Rent & HOA", AccountType.EXPENSE, ID_HOUSING, curr, "#E53935", commoditySpace = space),
+                AccountEntity(ID_UTILITIES, if (isTr) "Faturalar" else "Utilities & Internet", AccountType.EXPENSE, ID_HOUSING, curr, "#EF5350", commoditySpace = space),
+                AccountEntity(ID_FOOD, if (isTr) "Yeme ve İçme" else "Food & Dining", AccountType.EXPENSE, ID_EXPENSES, curr, "#AD1457", isPlaceholder = true, commoditySpace = space),
+                AccountEntity(ID_GROCERIES, if (isTr) "Market Alışverişi" else "Groceries", AccountType.EXPENSE, ID_FOOD, curr, "#C2185B", commoditySpace = space),
+                AccountEntity(ID_DINING, if (isTr) "Restoran ve Kahve" else "Restaurants & Coffee", AccountType.EXPENSE, ID_FOOD, curr, "#D81B60", commoditySpace = space),
+                AccountEntity(ID_TRANSPORT, if (isTr) "Ulaşım" else "Transportation", AccountType.EXPENSE, ID_EXPENSES, curr, "#E65100", isPlaceholder = true, commoditySpace = space),
+                AccountEntity(ID_GAS, if (isTr) "Akaryakıt ve Ulaşım" else "Fuel & Transit", AccountType.EXPENSE, ID_TRANSPORT, curr, "#F57C00", commoditySpace = space),
+                AccountEntity(ID_EQUITY, if (isTr) "Özkaynak" else "Equity", AccountType.EQUITY, null, curr, "#4527A0", isPlaceholder = true, commoditySpace = space),
+                AccountEntity(ID_OPENING_BALANCES, if (isTr) "Açılış Bakiyeleri" else "Opening Balances", AccountType.EQUITY, ID_EQUITY, curr, "#5E35B1", commoditySpace = space)
+            )
+        }
         return listOf(
             // Assets Hierarchy
             AccountEntity(
@@ -311,7 +340,14 @@ object InitialData {
         )
     }
 
-    fun getDefaultTransactions(language: AppLanguage = AppLanguage.TURKISH): List<Pair<TransactionEntity, List<SplitEntity>>> {
+    fun getDefaultTransactions(
+        language: AppLanguage = AppLanguage.TURKISH,
+        ledgerCurrency: String = SupportedCurrencies.DEFAULT_CODE
+    ): List<Pair<TransactionEntity, List<SplitEntity>>> {
+        val curr = ledgerCurrency.trim().uppercase().ifBlank { SupportedCurrencies.DEFAULT_CODE }
+        if (curr != "TRY") {
+            return emptyList()
+        }
         val isTr = language == AppLanguage.TURKISH
         val now = System.currentTimeMillis()
         val dayMs = 86400000L
@@ -441,7 +477,12 @@ object InitialData {
         return list
     }
 
-    fun getDefaultScheduled(language: AppLanguage = AppLanguage.TURKISH): List<ScheduledTransactionEntity> {
+    fun getDefaultScheduled(
+        language: AppLanguage = AppLanguage.TURKISH,
+        ledgerCurrency: String = SupportedCurrencies.DEFAULT_CODE
+    ): List<ScheduledTransactionEntity> {
+        val curr = ledgerCurrency.trim().uppercase().ifBlank { SupportedCurrencies.DEFAULT_CODE }
+        if (curr != "TRY") return emptyList()
         val isTr = language == AppLanguage.TURKISH
         val now = System.currentTimeMillis()
         val dayMs = 86400000L

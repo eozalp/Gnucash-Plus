@@ -138,16 +138,22 @@ class GnuCashRepository(
     private val db: AppDatabase? = null
 ) {
 
-    suspend fun initializeIfNeeded(language: AppLanguage = AppLanguage.TURKISH) = withContext(Dispatchers.IO) {
+    suspend fun initializeIfNeeded(
+        language: AppLanguage = AppLanguage.TURKISH,
+        ledgerCurrency: String = SupportedCurrencies.DEFAULT_CODE
+    ) = withContext(Dispatchers.IO) {
         if (dao.getAllExchangeRates().isEmpty()) {
             dao.insertExchangeRates(InitialData.getDefaultExchangeRates())
         }
         if (dao.getAccountCount() == 0) {
-            resetToDefaultData(language)
+            resetToDefaultData(language, ledgerCurrency)
         }
     }
 
-    suspend fun resetToDefaultData(language: AppLanguage = AppLanguage.TURKISH) = withContext(Dispatchers.IO) {
+    suspend fun resetToDefaultData(
+        language: AppLanguage = AppLanguage.TURKISH,
+        ledgerCurrency: String = SupportedCurrencies.DEFAULT_CODE
+    ) = withContext(Dispatchers.IO) {
         dao.deleteAllSplits()
         dao.deleteAllTransactions()
         dao.deleteAllAccounts()
@@ -156,13 +162,13 @@ class GnuCashRepository(
         dao.deleteAllVoiceMemos()
 
         dao.insertExchangeRates(InitialData.getDefaultExchangeRates())
-        dao.insertAccounts(InitialData.getDefaultAccounts(language))
+        dao.insertAccounts(InitialData.getDefaultAccounts(language, ledgerCurrency))
 
-        for ((txn, splits) in InitialData.getDefaultTransactions(language)) {
+        for ((txn, splits) in InitialData.getDefaultTransactions(language, ledgerCurrency)) {
             dao.insertTransactionWithSplits(txn, splits)
         }
 
-        for (sched in InitialData.getDefaultScheduled(language)) {
+        for (sched in InitialData.getDefaultScheduled(language, ledgerCurrency)) {
             dao.insertScheduledTransaction(sched)
         }
     }
@@ -840,11 +846,22 @@ class GnuCashRepository(
         val ratesMap = getRatesMap()
         val fromAcc = dao.getAccountById(fromAccountId)
         val toAcc = dao.getAccountById(toAccountId)
-        val fromCurr = fromAcc?.currency ?: currencyCode
-        val toCurr = toAcc?.currency ?: currencyCode
+        val fromCurr = fromAcc?.currency?.ifBlank { currencyCode } ?: currencyCode
+        val toCurr = toAcc?.currency?.ifBlank { currencyCode } ?: currencyCode
 
         val toAmountCents = CurrencyUtils.convertCents(amountCents, currencyCode, toCurr, ratesMap)
         val fromAmountCents = CurrencyUtils.convertCents(amountCents, currencyCode, fromCurr, ratesMap)
+
+        // GnuCash compatibility guard:
+        // When user enters an amount in an external Input Currency (e.g. USD or custom BTC)
+        // for two accounts sharing a native currency (e.g. TRY -> TRY), automatically convert
+        // and persist natively in the accounts' currency so the .gnucash ledger stays 100% pure.
+        val (effectiveTxnCurrency, effectiveValueCents) = when {
+            fromCurr.equals(toCurr, ignoreCase = true) -> fromCurr to toAmountCents
+            currencyCode.equals(toCurr, ignoreCase = true) -> toCurr to toAmountCents
+            currencyCode.equals(fromCurr, ignoreCase = true) -> fromCurr to fromAmountCents
+            else -> toCurr to toAmountCents
+        }
         val nowMs = System.currentTimeMillis()
 
         val splits = listOf(
@@ -857,7 +874,7 @@ class GnuCashRepository(
                 currencyCode = toCurr,
                 memo = note,
                 reconciledState = "n",
-                valueCents = amountCents
+                valueCents = effectiveValueCents
             ),
             Split(
                 id = UUID.randomUUID().toString(),
@@ -868,7 +885,7 @@ class GnuCashRepository(
                 currencyCode = fromCurr,
                 memo = note,
                 reconciledState = "n",
-                valueCents = amountCents
+                valueCents = effectiveValueCents
             )
         )
         saveTransaction(
@@ -878,7 +895,7 @@ class GnuCashRepository(
                 timestamp = timestamp,
                 note = note,
                 transactionNumber = transactionNumber,
-                currencyCode = currencyCode,
+                currencyCode = effectiveTxnCurrency,
                 dateEntered = nowMs,
                 splits = splits
             )
@@ -887,7 +904,7 @@ class GnuCashRepository(
             title = title,
             fromAccountId = fromAccountId,
             toAccountId = toAccountId,
-            currencyCode = currencyCode
+            currencyCode = effectiveTxnCurrency
         )
     }
 
@@ -1199,6 +1216,13 @@ class GnuCashRepository(
         generateExportPreview(format, maxChars = 250_000).text
     }
 
+    suspend fun computeIntegrityReport(): com.example.data.backup.LedgerIntegrityReport = withContext(Dispatchers.IO) {
+        val accounts = dao.getAllAccounts()
+        val transactions = dao.getAllTransactions()
+        val splits = dao.getAllSplits()
+        com.example.data.backup.LedgerBackupManager.computeLedgerIntegrity(accounts, transactions, splits)
+    }
+
     private suspend fun resolveExportPrices(): List<HistoricalRateEntity> {
         val history = dao.getAllHistoricalRates()
         if (history.isNotEmpty()) return history
@@ -1401,11 +1425,15 @@ class GnuCashRepository(
                     val bookCurrency = orderedAccounts.firstOrNull { it.currency.isNotBlank() }?.currency
                         ?: exportableTransactions.firstOrNull { it.first.currencyCode.isNotBlank() }?.first?.currencyCode
                         ?: SupportedCurrencies.DEFAULT_CODE
+                    val usedAccountCurrencies = orderedAccounts.map { it.currency.uppercase(Locale.US) }.toHashSet()
 
-                    // Filter historical prices strictly so commodity != currency and dates/rates are valid
+                    // Filter historical prices strictly so commodity != currency, dates/rates are valid,
+                    // and non-ISO custom view/input currencies never pollute GnuCash's ISO4217 pricedb
                     val validPrices = historicalPrices.filter { p ->
-                        p.currencyCode.isNotBlank() &&
-                            !p.currencyCode.equals("TRY", ignoreCase = true) &&
+                        val code = p.currencyCode.uppercase(Locale.US)
+                        code.isNotBlank() &&
+                            code != "TRY" &&
+                            (SupportedCurrencies.isIso4217(code) || code in usedAccountCurrencies) &&
                             p.rateToTry.isFinite() &&
                             p.rateToTry > 0.0 &&
                             isValidIsoDateKey(p.dateKey)
@@ -1414,10 +1442,15 @@ class GnuCashRepository(
                     // Collect unique non-template commodities and track SCU/fractions
                     val commodities = linkedSetOf<Pair<String, String>>()
                     val commodityScuMap = HashMap<Pair<String, String>, Int>()
-                    commodities.add("CURRENCY" to bookCurrency)
+                    commodities.add(SupportedCurrencies.commoditySpaceFor(bookCurrency) to bookCurrency)
                     for (acc in orderedAccounts) {
-                        val space = normalizeCommoditySpace(acc.commoditySpace)
                         val id = acc.currency.ifBlank { bookCurrency }
+                        val rawSpace = normalizeCommoditySpace(acc.commoditySpace)
+                        val space = if (rawSpace == "CURRENCY" && !SupportedCurrencies.isIso4217(id)) {
+                            "USER"
+                        } else {
+                            rawSpace
+                        }
                         if (!space.equals("template", ignoreCase = true)) {
                             val key = space to id
                             commodities.add(key)
@@ -1428,12 +1461,12 @@ class GnuCashRepository(
                     }
                     for ((txn, _) in exportableTransactions) {
                         val id = txn.currencyCode.ifBlank { bookCurrency }
-                        commodities.add("CURRENCY" to id)
+                        commodities.add(SupportedCurrencies.commoditySpaceFor(id) to id)
                     }
                     if (validPrices.isNotEmpty()) {
                         commodities.add("CURRENCY" to "TRY")
                         for (p in validPrices) {
-                            commodities.add("CURRENCY" to p.currencyCode)
+                            commodities.add(SupportedCurrencies.commoditySpaceFor(p.currencyCode) to p.currencyCode)
                         }
                     }
 
@@ -1515,7 +1548,7 @@ class GnuCashRepository(
                             writer.write("      <price>\n")
                             writer.write("        <price:id type=\"guid\">$priceGuid</price:id>\n")
                             writer.write("        <price:commodity>\n")
-                            writer.write("          <cmdty:space>CURRENCY</cmdty:space>\n")
+                            writer.write("          <cmdty:space>${xmlEscape(SupportedCurrencies.commoditySpaceFor(price.currencyCode))}</cmdty:space>\n")
                             writer.write("          <cmdty:id>${xmlEscape(price.currencyCode)}</cmdty:id>\n")
                             writer.write("        </price:commodity>\n")
                             writer.write("        <price:currency>\n")

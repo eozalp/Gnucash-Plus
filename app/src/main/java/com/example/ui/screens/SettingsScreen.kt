@@ -18,11 +18,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachMoney
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.CurrencyExchange
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Lock
@@ -30,7 +34,9 @@ import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -42,9 +48,11 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -53,7 +61,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,20 +75,27 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.backup.BackupSnapshot
+import com.example.data.backup.LedgerIntegrityReport
 import com.example.data.local.LedgerBook
+import com.example.model.CurrencyInfo
 import com.example.model.ExchangeRate
 import com.example.model.SupportedCurrencies
+import com.example.ui.dialogs.CreateCurrencySheet
+import com.example.ui.dialogs.ManualExchangeRatesSheet
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.ForestGreenPrimary
+import com.example.ui.theme.GnuCashDarkCardElevated
+import com.example.ui.theme.GnuCashDarkDivider
 import com.example.ui.theme.GnuCashGreen
 import com.example.ui.theme.GnuCashOrange
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.util.CurrencyUtils
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,10 +103,17 @@ fun SettingsScreen(
     activeBook: LedgerBook,
     currentLanguage: AppLanguage,
     onLanguageChange: (AppLanguage) -> Unit,
-    baseCurrency: String,
-    onBaseCurrencyChange: (String) -> Unit,
+    ledgerCurrency: String,
+    viewCurrency: String,
+    onViewCurrencyChange: (String) -> Unit,
+    inputCurrency: String,
+    onInputCurrencyChange: (String) -> Unit,
+    allCurrencies: List<CurrencyInfo>,
+    ratesMap: Map<String, Double>,
     exchangeRates: List<ExchangeRate>,
-    onUpdateExchangeRates: (Map<String, Double>) -> Unit,
+    onUpdateManualRatesRelativeToLedger: (Map<String, Double>) -> Unit,
+    onCreateCustomCurrency: (code: String, symbol: String, name: String, rateToLedger: Double) -> Result<CurrencyInfo>,
+    onDeleteCustomCurrency: (String) -> Unit,
     isFetchingLiveRates: Boolean = false,
     lastFxSyncInfo: String? = null,
     fxSyncError: String? = null,
@@ -103,6 +124,11 @@ fun SettingsScreen(
     onSaveToLinkedDrive: () -> Unit,
     onReloadFromLinkedDrive: () -> Unit,
     onUnlinkDriveFile: () -> Unit,
+    localBackups: List<BackupSnapshot> = emptyList(),
+    integrityReport: LedgerIntegrityReport? = null,
+    isBackupBusy: Boolean = false,
+    onCreateManualBackup: () -> Unit = {},
+    onOpenLocalBackups: () -> Unit = {},
     hasPin: Boolean,
     onSetPin: (String?) -> Unit,
     onResetData: () -> Unit,
@@ -115,6 +141,7 @@ fun SettingsScreen(
     var showPinDialog by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var showRatesDialog by remember { mutableStateOf(false) }
+    var showCreateCurrencyDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier
@@ -260,7 +287,122 @@ fun SettingsScreen(
             }
         }
 
-        // 2. Region, Language & Base Currency
+        // 1b. Data Safety, Integrity & Rolling Local Backups
+        item {
+            Text(
+                text = if (isTr) "VERİ GÜVENLİĞİ VE YEREL YEDEKLER" else "DATA SAFETY & LOCAL BACKUPS",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                letterSpacing = 1.sp
+            )
+        }
+
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val healthy = integrityReport?.isHealthy != false
+                    val statusTint = if (healthy) IncomeGreen else GnuCashOrange
+                    val latestBackupStamp = remember(localBackups.firstOrNull()?.timestampMs, currentLanguage) {
+                        localBackups.firstOrNull()?.let { snap ->
+                            SimpleDateFormat("dd MMM HH:mm", strings.language.locale)
+                                .format(Date(snap.timestampMs))
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (healthy) Icons.Default.VerifiedUser else Icons.Default.WarningAmber,
+                            contentDescription = null,
+                            tint = statusTint,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            val titleLine = if (integrityReport != null) {
+                                if (healthy) {
+                                    if (isTr) "Defter Sağlıklı · ${integrityReport.accountCount} hesap · ${integrityReport.transactionCount} işlem"
+                                    else "Healthy · ${integrityReport.accountCount} accounts · ${integrityReport.transactionCount} txns"
+                                } else {
+                                    if (isTr) "Bütünlük Uyarısı (${integrityReport.unbalancedTransactionCount} dengesiz · ${integrityReport.orphanedSplitCount} yetim)"
+                                    else "Integrity Alert (${integrityReport.unbalancedTransactionCount} unbalanced · ${integrityReport.orphanedSplitCount} orphaned)"
+                                }
+                            } else {
+                                if (isTr) "Otomatik Koruma Aktif" else "Automatic Protection Active"
+                            }
+                            Text(
+                                text = titleLine,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val subtitleLine = if (localBackups.isNotEmpty() && latestBackupStamp != null) {
+                                if (isTr) "${localBackups.size} doğrulanmış yerel yedek · Son: $latestBackupStamp"
+                                else "${localBackups.size} verified local snapshots · Latest: $latestBackupStamp"
+                            } else {
+                                if (isTr) "Drive kaydı, içe aktarma ve günlük otomatik yedekleme açık"
+                                else "Auto-snapshots before Drive save, import & daily"
+                            }
+                            Text(
+                                text = subtitleLine,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (healthy) MaterialTheme.colorScheme.onSurfaceVariant else GnuCashOrange
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onCreateManualBackup,
+                            enabled = !isBackupBusy,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_backup_now")
+                        ) {
+                            if (isBackupBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (isTr) "Şimdi Yedekle" else "Backup Now", fontSize = 13.sp)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenLocalBackups,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_open_backups")
+                        ) {
+                            Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isTr) "Yedekler (${localBackups.size})" else "Restore (${localBackups.size})",
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Language Preferences
         item {
             Text(
                 text = strings.preferencesHeader,
@@ -278,75 +420,37 @@ fun SettingsScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Language, contentDescription = null, tint = ForestGreenPrimary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(strings.languageLabel, fontWeight = FontWeight.Bold)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AppLanguage.entries.forEach { lang ->
-                                FilterChip(
-                                    selected = currentLanguage == lang,
-                                    onClick = { onLanguageChange(lang) },
-                                    label = { Text(lang.nativeLabel) },
-                                    modifier = Modifier.testTag("lang_${lang.code}")
-                                )
-                            }
-                        }
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Language, contentDescription = null, tint = ForestGreenPrimary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(strings.languageLabel, fontWeight = FontWeight.Bold)
                     }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.AttachMoney, contentDescription = null, tint = ForestGreenPrimary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(strings.baseCurrencyLabel, fontWeight = FontWeight.Bold)
-                        }
-
-                        var expanded by remember { mutableStateOf(false) }
-                        val currentInfo = SupportedCurrencies.byCode(baseCurrency)
-                        val currentDisplay = "${currentInfo.code} (${currentInfo.symbol.trim()}) - ${
-                            if (isTr) currentInfo.nameTr else currentInfo.nameEn
-                        }"
-
-                        ExposedDropdownMenuBox(
-                            expanded = expanded,
-                            onExpandedChange = { expanded = !expanded },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            OutlinedTextField(
-                                value = currentDisplay,
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text(strings.currencyLabel) },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                                modifier = Modifier.menuAnchor().fillMaxWidth()
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AppLanguage.entries.forEach { lang ->
+                            FilterChip(
+                                selected = currentLanguage == lang,
+                                onClick = { onLanguageChange(lang) },
+                                label = { Text(lang.nativeLabel) },
+                                modifier = Modifier.testTag("lang_${lang.code}")
                             )
-                            ExposedDropdownMenu(
-                                expanded = expanded,
-                                onDismissRequest = { expanded = false }
-                            ) {
-                                SupportedCurrencies.ALL.forEach { curr ->
-                                    val label = "${curr.code} (${curr.symbol.trim()}) - ${
-                                        if (isTr) curr.nameTr else curr.nameEn
-                                    }"
-                                    DropdownMenuItem(
-                                        text = { Text(label) },
-                                        onClick = {
-                                            onBaseCurrencyChange(curr.code)
-                                            expanded = false
-                                        }
-                                    )
-                                }
-                            }
                         }
                     }
                 }
             }
         }
 
-        // 3. Exchange Rates (Price Database)
+        // 3. Currencies (Locked Ledger Currency + Independent View & Input Currencies + Manual Rates)
+        item {
+            Text(
+                text = if (isTr) "PARA BİRİMLERİ VE DÖVİZ KURLARI" else "CURRENCIES & EXCHANGE RATES",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                letterSpacing = 1.sp
+            )
+        }
+
         item {
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -354,7 +458,204 @@ fun SettingsScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    // 3a. Locked Ledger Default Currency
+                    val ledgerInfo = SupportedCurrencies.byCode(ledgerCurrency)
+                    Surface(
+                        color = GnuCashDarkCardElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, GnuCashDarkDivider),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_ledger_currency_locked")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = GnuCashOrange,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = if (isTr) "Defter Para Birimi (Kilitli)" else "Ledger Default Currency (Locked)",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                    Text(
+                                        text = if (isTr) {
+                                            "Defter başına bir kez belirlenir · GnuCash uyumlu"
+                                        } else {
+                                            "Set once per ledger book · GnuCash compatible"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = GnuCashOrange.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, GnuCashOrange.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = "${ledgerInfo.code} (${ledgerInfo.symbol.trim()})",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = GnuCashOrange,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // 3b. View Currency Dropdown (Read-time auto conversion)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Visibility, contentDescription = null, tint = ForestGreenPrimary, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isTr) "Görüntüleme Para Birimi" else "View Currency",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                        }
+                        var viewExpanded by remember { mutableStateOf(false) }
+                        val viewInfo = SupportedCurrencies.byCode(viewCurrency)
+                        val viewDisplay = "${viewInfo.code} (${viewInfo.symbol.trim()}) - ${
+                            if (isTr) viewInfo.nameTr else viewInfo.nameEn
+                        }"
+
+                        ExposedDropdownMenuBox(
+                            expanded = viewExpanded,
+                            onExpandedChange = { viewExpanded = !viewExpanded },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = viewDisplay,
+                                onValueChange = {},
+                                readOnly = true,
+                                supportingText = {
+                                    Text(
+                                        text = if (isTr) {
+                                            "Okurken tüm bakiyeler ve raporlar otomatik çevrilir"
+                                        } else {
+                                            "Balances & reports automatically convert on read"
+                                        },
+                                        fontSize = 11.sp
+                                    )
+                                },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = viewExpanded) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                                    .fillMaxWidth()
+                                    .testTag("settings_view_currency")
+                            )
+                            ExposedDropdownMenu(
+                                expanded = viewExpanded,
+                                onDismissRequest = { viewExpanded = false }
+                            ) {
+                                allCurrencies.forEach { curr ->
+                                    val customSuffix = if (curr.isCustom) {
+                                        if (isTr) " · Özel" else " · Custom"
+                                    } else ""
+                                    val label = "${curr.code} (${curr.symbol.trim()}) - ${
+                                        if (isTr) curr.nameTr else curr.nameEn
+                                    }$customSuffix"
+                                    DropdownMenuItem(
+                                        text = { Text(label) },
+                                        onClick = {
+                                            onViewCurrencyChange(curr.code)
+                                            viewExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 3c. Input Currency Dropdown (Write-time auto conversion)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Edit, contentDescription = null, tint = GnuCashOrange, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isTr) "Giriş Para Birimi" else "Input Currency",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                        }
+                        var inputExpanded by remember { mutableStateOf(false) }
+                        val inputInfo = SupportedCurrencies.byCode(inputCurrency)
+                        val inputDisplay = "${inputInfo.code} (${inputInfo.symbol.trim()}) - ${
+                            if (isTr) inputInfo.nameTr else inputInfo.nameEn
+                        }"
+
+                        ExposedDropdownMenuBox(
+                            expanded = inputExpanded,
+                            onExpandedChange = { inputExpanded = !inputExpanded },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = inputDisplay,
+                                onValueChange = {},
+                                readOnly = true,
+                                supportingText = {
+                                    Text(
+                                        text = if (isTr) {
+                                            "Girilen tutarlar kaydedilirken hesabın para birimine otomatik çevrilir"
+                                        } else {
+                                            "Entered amounts automatically convert to account currency on save"
+                                        },
+                                        fontSize = 11.sp
+                                    )
+                                },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = inputExpanded) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                                    .fillMaxWidth()
+                                    .testTag("settings_input_currency")
+                            )
+                            ExposedDropdownMenu(
+                                expanded = inputExpanded,
+                                onDismissRequest = { inputExpanded = false }
+                            ) {
+                                allCurrencies.forEach { curr ->
+                                    val customSuffix = if (curr.isCustom) {
+                                        if (isTr) " · Özel" else " · Custom"
+                                    } else ""
+                                    val label = "${curr.code} (${curr.symbol.trim()}) - ${
+                                        if (isTr) curr.nameTr else curr.nameEn
+                                    }$customSuffix"
+                                    DropdownMenuItem(
+                                        text = { Text(label) },
+                                        onClick = {
+                                            onInputCurrencyChange(curr.code)
+                                            inputExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = GnuCashDarkDivider, thickness = 0.75.dp)
+
+                    // 3d. Exchange Rates relative to locked ledgerCurrency + Custom Currency Manager
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -369,21 +670,46 @@ fun SettingsScreen(
                             onClick = { showRatesDialog = true },
                             modifier = Modifier.testTag("edit_rates_button")
                         ) {
-                            Text(strings.editRatesButton, color = GnuCashOrange)
+                            Text(strings.editRatesButton, color = GnuCashOrange, fontWeight = FontWeight.Bold)
                         }
                     }
 
-                    val displayRates = if (exchangeRates.isNotEmpty()) exchangeRates
-                    else SupportedCurrencies.ALL.map { ExchangeRate(it.code, it.defaultRateToTry) }
-
-                    displayRates.filter { it.currencyCode != "TRY" }.forEach { rate ->
+                    val quotedCurrencies = allCurrencies.filterNot {
+                        it.code.equals(ledgerCurrency, ignoreCase = true)
+                    }
+                    quotedCurrencies.forEach { curr ->
+                        val relRate = CurrencyUtils.rateRelativeTo(curr.code, ledgerCurrency, ratesMap)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("1 ${rate.currencyCode}", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "1 ${curr.code}",
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.sp
+                                )
+                                if (curr.isCustom) {
+                                    Surface(
+                                        color = GnuCashOrange.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isTr) "Özel" else "Custom",
+                                            color = GnuCashOrange,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Text(
-                                String.format(strings.language.locale, "₺%.2f", rate.rateToTry),
+                                text = CurrencyUtils.formatRate(relRate, ledgerCurrency, strings.language.locale),
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 color = ForestGreenPrimary,
@@ -392,26 +718,52 @@ fun SettingsScreen(
                         }
                     }
 
-                    Button(
-                        onClick = onFetchLiveRates,
-                        enabled = !isFetchingLiveRates,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("fetch_live_rates_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (isFetchingLiveRates) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
+                        FilledTonalButton(
+                            onClick = { showCreateCurrencyDialog = true },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("add_custom_currency_button")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (isTr) "Para Birimi Ekle" else "New Currency",
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(strings.updatingLiveRatesLabel)
-                        } else {
-                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(strings.updateLiveRatesButton)
+                        }
+                        Button(
+                            onClick = onFetchLiveRates,
+                            enabled = !isFetchingLiveRates,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("fetch_live_rates_button")
+                        ) {
+                            if (isFetchingLiveRates) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.updatingLiveRatesLabel, fontSize = 12.sp, maxLines = 1)
+                            } else {
+                                Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (isTr) "Canlı Kurlar" else "Live Rates",
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
 
@@ -505,68 +857,27 @@ fun SettingsScreen(
     }
 
     if (showRatesDialog) {
-        val currentMap = remember(exchangeRates) {
-            val map = mutableStateMapOf<String, String>()
-            val source = if (exchangeRates.isNotEmpty()) exchangeRates.associate { it.currencyCode to it.rateToTry }
-            else SupportedCurrencies.ALL.associate { it.code to it.defaultRateToTry }
-            SupportedCurrencies.ALL.filter { it.code != "TRY" }.forEach { curr ->
-                val v = source[curr.code] ?: curr.defaultRateToTry
-                map[curr.code] = String.format(Locale.US, "%.2f", v)
-            }
-            map
-        }
+        ManualExchangeRatesSheet(
+            ledgerCurrency = ledgerCurrency,
+            allCurrencies = allCurrencies,
+            ratesMap = ratesMap,
+            onSaveRatesRelativeToLedger = onUpdateManualRatesRelativeToLedger,
+            onDeleteCustomCurrency = onDeleteCustomCurrency,
+            onOpenCreateCurrency = {
+                showRatesDialog = false
+                showCreateCurrencyDialog = true
+            },
+            onDismiss = { showRatesDialog = false }
+        )
+    }
 
-        com.example.ui.components.AlvetakBottomSheet(
-            onDismissRequest = { showRatesDialog = false },
-            title = strings.exchangeRatesHeader,
-            titleIcon = Icons.Default.CurrencyExchange,
-            titleIconTint = GnuCashOrange,
-            scrollable = true,
-            footer = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = { showRatesDialog = false }) {
-                        Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            val updated = mutableMapOf("TRY" to 1.0)
-                            currentMap.forEach { (code, str) ->
-                                val parsed = str.replace(',', '.').toDoubleOrNull()
-                                if (parsed != null && parsed > 0.0) {
-                                    updated[code] = parsed
-                                }
-                            }
-                            onUpdateExchangeRates(updated)
-                            showRatesDialog = false
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = GnuCashGreen, contentColor = Color.White),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text(strings.saveRatesButton, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        ) {
-            SupportedCurrencies.ALL.filter { it.code != "TRY" }.forEach { curr ->
-                OutlinedTextField(
-                    value = currentMap[curr.code] ?: "",
-                    onValueChange = { input ->
-                        if (input.all { it.isDigit() || it == '.' || it == ',' }) {
-                            currentMap[curr.code] = input
-                        }
-                    },
-                    label = { Text("1 ${curr.code} = ? TRY (₺)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    shape = RoundedCornerShape(12.dp),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
+    if (showCreateCurrencyDialog) {
+        CreateCurrencySheet(
+            ledgerCurrency = ledgerCurrency,
+            existingCodes = allCurrencies.map { it.code }.toSet(),
+            onCreateCurrency = onCreateCustomCurrency,
+            onDismiss = { showCreateCurrencyDialog = false }
+        )
     }
 
     if (showPinDialog) {

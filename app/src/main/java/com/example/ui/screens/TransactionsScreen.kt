@@ -89,6 +89,7 @@ fun TransactionsScreen(
     transactions: List<TransactionWithSplits>,
     flatAccounts: List<Account>,
     baseCurrency: String,
+    inputCurrency: String = baseCurrency,
     ratesMap: Map<String, Double>,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
@@ -332,8 +333,14 @@ fun TransactionsScreen(
                                 Spacer(modifier = Modifier.width(10.dp))
 
                                 Column(horizontalAlignment = Alignment.End) {
+                                    val viewCents = CurrencyUtils.convertCents(
+                                        txn.totalAmountCents,
+                                        txn.primaryCurrencyCode,
+                                        baseCurrency,
+                                        ratesMap
+                                    )
                                     Text(
-                                        text = CurrencyUtils.formatCents(txn.totalAmountCents, txn.primaryCurrencyCode, strings.language.locale),
+                                        text = CurrencyUtils.formatCents(viewCents, baseCurrency, strings.language.locale),
                                         fontFamily = SpaceGroteskFontFamily,
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.Bold,
@@ -341,6 +348,15 @@ fun TransactionsScreen(
                                         maxLines = 1,
                                         softWrap = false
                                     )
+                                    if (!txn.primaryCurrencyCode.equals(baseCurrency, ignoreCase = true) && txn.totalAmountCents != 0L) {
+                                        Text(
+                                            text = CurrencyUtils.formatCents(txn.totalAmountCents, txn.primaryCurrencyCode, strings.language.locale),
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
 
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         if (txn.isBalanced) {
@@ -585,7 +601,7 @@ fun TransactionsScreen(
     if (showAddDialog) {
         TransactionDialog(
             flatAccounts = flatAccounts,
-            baseCurrency = baseCurrency,
+            baseCurrency = inputCurrency,
             ratesMap = ratesMap,
             initialAccountId = filterAccountId,
             onDismiss = { showAddDialog = false },

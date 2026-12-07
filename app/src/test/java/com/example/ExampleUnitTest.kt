@@ -1976,7 +1976,372 @@ class ExampleUnitTest {
         assertEquals("#1469EB", parsedPreamble.accounts.first { it.id == assetGuid }.colorHex)
         assertEquals("#2B8A6D", parsedPreamble.accounts.first { it.id == cashGuid }.colorHex)
     }
+
+    @Test
+    fun ledgerBackupManager_verifiesValidGzipAndRejectsCorruptedFiles() {
+        val tempDir = java.nio.file.Files.createTempDirectory("alvetak_backup_verify_test").toFile()
+        try {
+            val accCash = com.example.data.local.AccountEntity(
+                id = "a1000000000000000000000000000001",
+                name = "Nakit",
+                type = AccountType.ASSET,
+                gnuCashType = "CASH",
+                currency = "TRY"
+            )
+            val accExp = com.example.data.local.AccountEntity(
+                id = "a1000000000000000000000000000002",
+                name = "Market",
+                type = AccountType.EXPENSE,
+                gnuCashType = "EXPENSE",
+                currency = "TRY"
+            )
+            val txn = com.example.data.local.TransactionEntity(
+                id = "t1000000000000000000000000000001",
+                title = "Migros",
+                timestamp = 1710000000000L,
+                currencyCode = "TRY"
+            )
+            val splits = mapOf(
+                txn.id to listOf(
+                    com.example.data.local.SplitEntity("s1", txn.id, accExp.id, 15000L, SplitType.DEBIT, "TRY", valueCents = 15000L),
+                    com.example.data.local.SplitEntity("s2", txn.id, accCash.id, 15000L, SplitType.CREDIT, "TRY", valueCents = 15000L)
+                )
+            )
+            val sw = java.io.StringWriter()
+            com.example.data.repository.GnuCashRepository.writeExportToWriter(
+                format = com.example.data.repository.ExportFormat.GNUCASH_GZIP,
+                writer = sw,
+                accountsList = listOf(accCash, accExp),
+                accountsById = listOf(accCash, accExp).associateBy { it.id },
+                transactions = listOf(txn),
+                splitsByTxn = splits,
+                historicalPrices = emptyList(),
+                bookId = "book_verify"
+            )
+            val validXmlBytes = sw.toString().toByteArray(Charsets.UTF_8)
+
+            // 1. Valid GZIP .gnucash passes full verification
+            val validGzip = java.io.File(tempDir, "valid.gnucash")
+            java.io.FileOutputStream(validGzip).use { fos ->
+                java.util.zip.GZIPOutputStream(fos).use { gz -> gz.write(validXmlBytes) }
+            }
+            val verified = com.example.data.backup.LedgerBackupManager.verifyExportFile(
+                file = validGzip,
+                format = com.example.data.repository.ExportFormat.GNUCASH_GZIP,
+                requireAtLeastOneAccount = true
+            )
+            assertEquals(2, verified.verifiedAccounts)
+            assertEquals(1, verified.verifiedTransactions)
+            assertEquals(64, verified.sha256.length)
+            assertTrue(verified.sizeBytes > 0L)
+
+            // 2. Truncated GZIP file is rejected before touching destination Drive file
+            val truncatedGzip = java.io.File(tempDir, "truncated.gnucash")
+            val rawBytes = validGzip.readBytes()
+            truncatedGzip.writeBytes(rawBytes.copyOf(rawBytes.size - 12))
+            var truncatedFailed = false
+            try {
+                com.example.data.backup.LedgerBackupManager.verifyExportFile(
+                    file = truncatedGzip,
+                    format = com.example.data.repository.ExportFormat.GNUCASH_GZIP,
+                    requireAtLeastOneAccount = true
+                )
+            } catch (_: Throwable) {
+                truncatedFailed = true
+            }
+            assertTrue("Truncated GZIP file must fail verification", truncatedFailed)
+
+            // 3. Empty file is rejected
+            val emptyFile = java.io.File(tempDir, "empty.gnucash").apply { createNewFile() }
+            var emptyFailed = false
+            try {
+                com.example.data.backup.LedgerBackupManager.verifyExportFile(
+                    file = emptyFile,
+                    format = com.example.data.repository.ExportFormat.GNUCASH_GZIP,
+                    requireAtLeastOneAccount = true
+                )
+            } catch (_: Throwable) {
+                emptyFailed = true
+            }
+            assertTrue("Empty file must fail verification", emptyFailed)
+
+            // 4. Malformed XML inside valid GZIP is rejected
+            val badXmlGzip = java.io.File(tempDir, "badxml.gnucash")
+            java.io.FileOutputStream(badXmlGzip).use { fos ->
+                java.util.zip.GZIPOutputStream(fos).use { gz ->
+                    gz.write("<gnc-v2><gnc:book><unclosed>".toByteArray(Charsets.UTF_8))
+                }
+            }
+            var badXmlFailed = false
+            try {
+                com.example.data.backup.LedgerBackupManager.verifyExportFile(
+                    file = badXmlGzip,
+                    format = com.example.data.repository.ExportFormat.GNUCASH_GZIP,
+                    requireAtLeastOneAccount = true
+                )
+            } catch (_: Throwable) {
+                badXmlFailed = true
+            }
+            assertTrue("Malformed XML must fail verification", badXmlFailed)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun ledgerBackupManager_computesLedgerIntegrityAccurately() {
+        val acc1 = com.example.data.local.AccountEntity("a1", "Nakit", AccountType.ASSET, currency = "TRY")
+        val acc2 = com.example.data.local.AccountEntity("a2", "Yemek", AccountType.EXPENSE, currency = "TRY")
+        val t1 = com.example.data.local.TransactionEntity("t1", "Öğle", 1000L, currencyCode = "TRY")
+        val balancedSplits = listOf(
+            com.example.data.local.SplitEntity("s1", "t1", "a2", 25000L, SplitType.DEBIT, "TRY", valueCents = 25000L),
+            com.example.data.local.SplitEntity("s2", "t1", "a1", 25000L, SplitType.CREDIT, "TRY", valueCents = 25000L)
+        )
+        val healthy = com.example.data.backup.LedgerBackupManager.computeLedgerIntegrity(
+            accounts = listOf(acc1, acc2),
+            transactions = listOf(t1),
+            splits = balancedSplits
+        )
+        assertTrue(healthy.isHealthy)
+        assertEquals(0, healthy.unbalancedTransactionCount)
+        assertEquals(0, healthy.orphanedSplitCount)
+
+        // Add an unbalanced transaction + an orphaned split referencing a missing account
+        val t2 = com.example.data.local.TransactionEntity("t2", "Hatalı", 2000L, currencyCode = "TRY")
+        val brokenSplits = balancedSplits + listOf(
+            com.example.data.local.SplitEntity("s3", "t2", "a2", 10000L, SplitType.DEBIT, "TRY", valueCents = 10000L),
+            com.example.data.local.SplitEntity("s4", "t2", "missing_acc", 7500L, SplitType.CREDIT, "TRY", valueCents = 7500L)
+        )
+        val unhealthy = com.example.data.backup.LedgerBackupManager.computeLedgerIntegrity(
+            accounts = listOf(acc1, acc2),
+            transactions = listOf(t1, t2),
+            splits = brokenSplits
+        )
+        assertFalse(unhealthy.isHealthy)
+        assertEquals(1, unhealthy.unbalancedTransactionCount)
+        assertEquals(1, unhealthy.orphanedSplitCount)
+    }
+
+    @Test
+    fun ledgerBackupManager_managesRollingSnapshotsPruningAndSha256ConflictDetection() {
+        val tempDir = java.nio.file.Files.createTempDirectory("alvetak_snapshot_test").toFile()
+        try {
+            val bookId = "book_alpha"
+            val bookDir = com.example.data.backup.LedgerBackupManager.bookBackupDir(tempDir, bookId)
+            bookDir.mkdirs()
+
+            // Before any snapshot exists, daily backup should be due
+            assertTrue(com.example.data.backup.LedgerBackupManager.shouldCreateDailySnapshot(tempDir, bookId, nowMs = 10_000_000L))
+
+            // Create 6 snapshots: 2 manual (oldest) + 4 automatic (newer)
+            val baseTs = 1_700_000_000_000L
+            java.io.File(bookDir, "${baseTs + 1000}_manual_10a_5t_aaaa1111.gnucash").writeText("m1")
+            java.io.File(bookDir, "${baseTs + 2000}_manual_10a_6t_aaaa2222.gnucash").writeText("m2")
+            java.io.File(bookDir, "${baseTs + 3000}_daily_10a_7t_bbbb1111.gnucash").writeText("d1")
+            java.io.File(bookDir, "${baseTs + 4000}_predrive_10a_8t_bbbb2222.gnucash").writeText("p1")
+            java.io.File(bookDir, "${baseTs + 5000}_daily_10a_9t_bbbb3333.gnucash").writeText("d2")
+            java.io.File(bookDir, "${baseTs + 6000}_predrive_10a_10t_bbbb4444.gnucash").writeText("p2")
+
+            val beforePrune = com.example.data.backup.LedgerBackupManager.listSnapshots(tempDir, bookId)
+            assertEquals(6, beforePrune.size)
+            assertEquals("bbbb4444", beforePrune.first().sha256Short)
+            assertEquals(com.example.data.backup.BackupTrigger.PRE_DRIVE_SAVE, beforePrune.first().trigger)
+
+            // Daily backup not due 1 hour after latest, due 25 hours after latest
+            assertFalse(com.example.data.backup.LedgerBackupManager.shouldCreateDailySnapshot(tempDir, bookId, nowMs = baseTs + 6000 + 3_600_000L))
+            assertTrue(com.example.data.backup.LedgerBackupManager.shouldCreateDailySnapshot(tempDir, bookId, nowMs = baseTs + 6000 + 90_000_000L))
+
+            // Prune down to 4 snapshots -> oldest automatic snapshots pruned while manual ones are preserved
+            com.example.data.backup.LedgerBackupManager.pruneSnapshots(tempDir, bookId, maxToKeep = 4)
+            val afterPrune = com.example.data.backup.LedgerBackupManager.listSnapshots(tempDir, bookId)
+            assertEquals(4, afterPrune.size)
+            assertTrue(afterPrune.any { it.sha256Short == "aaaa1111" })
+            assertTrue(afterPrune.any { it.sha256Short == "aaaa2222" })
+
+            // SHA-256 external modification detection
+            val (hashA, sizeA) = com.example.data.backup.LedgerBackupManager.computeStreamSha256(
+                java.io.ByteArrayInputStream("gnucash-desktop-v1".toByteArray())
+            )
+            val (hashB, sizeB) = com.example.data.backup.LedgerBackupManager.computeStreamSha256(
+                java.io.ByteArrayInputStream("gnucash-desktop-v2-edited".toByteArray())
+            )
+            assertEquals(18L, sizeA)
+            assertEquals(25L, sizeB)
+            assertFalse("External edit must yield a different SHA-256 digest", hashA == hashB)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun customCurrencies_registerNormalizeAndResolveCommoditySpaceSafely() {
+        try {
+            SupportedCurrencies.setCustomCurrencies(
+                listOf(
+                    com.example.model.CurrencyInfo(
+                        code = "JPY",
+                        symbol = "¥",
+                        nameTr = "Japon Yeni",
+                        nameEn = "Japanese Yen",
+                        defaultRateToTry = 0.23,
+                        isCustom = true,
+                        commoditySpace = SupportedCurrencies.commoditySpaceFor("JPY")
+                    ),
+                    com.example.model.CurrencyInfo(
+                        code = "CEYREK",
+                        symbol = "Ç ",
+                        nameTr = "Çeyrek Altın",
+                        nameEn = "Quarter Gold",
+                        defaultRateToTry = 5200.0,
+                        isCustom = true,
+                        commoditySpace = SupportedCurrencies.commoditySpaceFor("CEYREK")
+                    )
+                )
+            )
+
+            assertTrue(SupportedCurrencies.ALL.any { it.code == "JPY" && it.isCustom })
+            assertTrue(SupportedCurrencies.ALL.any { it.code == "CEYREK" && it.isCustom })
+            assertEquals("¥", SupportedCurrencies.symbolFor("JPY"))
+            assertEquals("Ç ", SupportedCurrencies.symbolFor("CEYREK"))
+            assertEquals("CEYREK", SupportedCurrencies.normalizeCode("ceyrek"))
+            // Standard ISO 4217 code uses CURRENCY space; non-ISO custom commodity uses USER space
+            assertEquals("CURRENCY", SupportedCurrencies.commoditySpaceFor("JPY"))
+            assertEquals("CURRENCY", SupportedCurrencies.commoditySpaceFor("USD"))
+            assertEquals("USER", SupportedCurrencies.commoditySpaceFor("CEYREK"))
+            assertEquals("USER", SupportedCurrencies.commoditySpaceFor("BTC"))
+        } finally {
+            SupportedCurrencies.setCustomCurrencies(emptyList())
+        }
+    }
+
+    @Test
+    fun manualRatesAndAutoConversion_workAcrossLockedLedgersAndCustomCurrencies() {
+        try {
+            SupportedCurrencies.setCustomCurrencies(
+                listOf(
+                    com.example.model.CurrencyInfo(
+                        code = "BTC",
+                        symbol = "₿",
+                        nameTr = "Bitcoin",
+                        nameEn = "Bitcoin",
+                        defaultRateToTry = 3_500_000.0,
+                        isCustom = true,
+                        commoditySpace = "USER"
+                    )
+                )
+            )
+            // Anchor table in TRY: 1 USD = 35 TRY, 1 EUR = 38.5 TRY, 1 BTC = 3,500,000 TRY
+            val rates = mapOf(
+                "TRY" to 1.0,
+                "USD" to 35.0,
+                "EUR" to 38.5,
+                "BTC" to 3_500_000.0
+            )
+
+            // Relative rates quoted against a USD-locked ledger
+            assertEquals(1.0, CurrencyUtils.rateRelativeTo("USD", "USD", rates), 0.0001)
+            assertEquals(1.10, CurrencyUtils.rateRelativeTo("EUR", "USD", rates), 0.0001)
+            assertEquals(100_000.0, CurrencyUtils.rateRelativeTo("BTC", "USD", rates), 0.01)
+
+            // Convert a manual rate entered relative to USD back to TRY-anchored table
+            val eurToTry = CurrencyUtils.convertRelativeRateToTry(1.20, "USD", rates)
+            assertEquals(42.0, eurToTry, 0.0001)
+
+            // Input in USD ($100.00 = 10_000 cents) -> auto-converted & saved in TRY ledger (350_000 kuruş)
+            val savedTryCents = CurrencyUtils.convertCents(10_000L, "USD", "TRY", rates)
+            assertEquals(350_000L, savedTryCents)
+
+            // Read back in View Currency = EUR -> 3500 TRY / 38.5 = 90.91 EUR (9_091 cents)
+            val viewedEurCents = CurrencyUtils.convertCents(savedTryCents, "TRY", "EUR", rates)
+            assertEquals(9_091L, viewedEurCents)
+
+            // Read back in View Currency = BTC -> 3500 TRY / 3,500,000 = 0.001 BTC -> 0.10 cents -> rounds to 0 or 100000 TRY = 3 cents
+            val largeTryCents = 3_500_000_00L // 3,500,000 TRY = 1.00 BTC
+            assertEquals(100L, CurrencyUtils.convertCents(largeTryCents, "TRY", "BTC", rates))
+        } finally {
+            SupportedCurrencies.setCustomCurrencies(emptyList())
+        }
+    }
+
+    @Test
+    fun gnuCashExport_excludesUnusedCustomViewInputCurrenciesFromPricedb() {
+        val tempDir = java.nio.file.Files.createTempDirectory("alvetak_custom_curr_export").toFile()
+        try {
+            SupportedCurrencies.setCustomCurrencies(
+                listOf(
+                    com.example.model.CurrencyInfo(
+                        code = "CEYREK",
+                        symbol = "Ç ",
+                        nameTr = "Çeyrek Altın",
+                        nameEn = "Quarter Gold",
+                        defaultRateToTry = 5200.0,
+                        isCustom = true,
+                        commoditySpace = "USER"
+                    )
+                )
+            )
+            val accCash = com.example.data.local.AccountEntity(
+                id = "a1000000000000000000000000000011",
+                name = "Nakit",
+                type = AccountType.ASSET,
+                gnuCashType = "CASH",
+                currency = "TRY"
+            )
+            val accExp = com.example.data.local.AccountEntity(
+                id = "a1000000000000000000000000000012",
+                name = "Market",
+                type = AccountType.EXPENSE,
+                gnuCashType = "EXPENSE",
+                currency = "TRY"
+            )
+            val txn = com.example.data.local.TransactionEntity(
+                id = "t1000000000000000000000000000011",
+                title = "Kahve",
+                timestamp = 1710000000000L,
+                currencyCode = "TRY"
+            )
+            val splits = mapOf(
+                txn.id to listOf(
+                    com.example.data.local.SplitEntity("s11", txn.id, accExp.id, 15000L, SplitType.DEBIT, "TRY", valueCents = 15000L),
+                    com.example.data.local.SplitEntity("s12", txn.id, accCash.id, 15000L, SplitType.CREDIT, "TRY", valueCents = 15000L)
+                )
+            )
+            val histPrices = listOf(
+                com.example.data.local.HistoricalRateEntity("2026-12-06", "USD", 35.0),
+                com.example.data.local.HistoricalRateEntity("2026-12-06", "CEYREK", 5200.0)
+            )
+            val sw = java.io.StringWriter()
+            com.example.data.repository.GnuCashRepository.writeExportToWriter(
+                format = com.example.data.repository.ExportFormat.GNUCASH_XML,
+                writer = sw,
+                accountsList = listOf(accCash, accExp),
+                accountsById = listOf(accCash, accExp).associateBy { it.id },
+                transactions = listOf(txn),
+                splitsByTxn = splits,
+                historicalPrices = histPrices,
+                bookId = "book_custom_test"
+            )
+            val xml = sw.toString()
+            // ISO currency USD is preserved in pricedb; unused custom non-ISO CEYREK must NOT pollute GnuCash XML
+            assertTrue("ISO 4217 price entry should remain in pricedb", xml.contains("<cmdty:id>USD</cmdty:id>"))
+            assertFalse("Unused custom currency CEYREK must not pollute GnuCash pricedb", xml.contains("<cmdty:id>CEYREK</cmdty:id>"))
+
+            val xmlFile = java.io.File(tempDir, "clean_export.xml").apply { writeText(xml) }
+            val verified = com.example.data.backup.LedgerBackupManager.verifyExportFile(
+                file = xmlFile,
+                format = com.example.data.repository.ExportFormat.GNUCASH_XML,
+                requireAtLeastOneAccount = true
+            )
+            assertEquals(2, verified.verifiedAccounts)
+            assertEquals(1, verified.verifiedTransactions)
+        } finally {
+            SupportedCurrencies.setCustomCurrencies(emptyList())
+            tempDir.deleteRecursively()
+        }
+    }
 }
+
+
 
 
 

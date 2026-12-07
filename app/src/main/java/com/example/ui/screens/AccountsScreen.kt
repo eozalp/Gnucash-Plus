@@ -126,6 +126,7 @@ fun AccountsScreen(
     flatAccounts: List<Account>,
     accountLastUsedMap: Map<String, Long>,
     baseCurrency: String,
+    ledgerCurrency: String = baseCurrency,
     selectedTabIndex: Int,
     onSelectTab: (Int) -> Unit,
     searchQuery: String,
@@ -560,7 +561,7 @@ fun AccountsScreen(
         AccountDialog(
             flatAccounts = flatAccounts,
             accountToEdit = accountToEdit,
-            defaultCurrency = baseCurrency,
+            defaultCurrency = ledgerCurrency,
             onDismiss = {
                 showNewAccountDialog = false
                 accountToEdit = null
@@ -637,8 +638,8 @@ fun GnuCashAccountCard(
     val stripColor = resolveAccountAccentColor(account)
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val displayCents = if (account.isPlaceholder) account.totalBalanceBaseCents else account.totalBalanceCents
-    val displayCurrency = if (account.isPlaceholder) baseCurrency else account.currency
+    val displayCents = account.totalBalanceBaseCents
+    val displayCurrency = baseCurrency
     val balanceColor = when {
         displayCents == 0L -> Color(0xFFA0A0A0)
         account.type == AccountType.EXPENSE -> ExpenseRed
@@ -649,9 +650,7 @@ fun GnuCashAccountCard(
     }
 
     val formattedBalance = remember(displayCents, displayCurrency, strings.language) {
-        val raw = CurrencyUtils.formatCents(displayCents, displayCurrency, strings.language.locale)
-        // GnuCash displays negative expenses as red or signed cleanly
-        raw
+        CurrencyUtils.formatCents(displayCents, displayCurrency, strings.language.locale)
     }
 
     Surface(
@@ -755,9 +754,9 @@ fun GnuCashAccountCard(
                             fontWeight = FontWeight.Normal,
                             maxLines = 1
                         )
-                        if (!account.isPlaceholder && !account.currency.equals(baseCurrency, ignoreCase = true)) {
+                        if (!account.isPlaceholder && !account.currency.equals(baseCurrency, ignoreCase = true) && account.totalBalanceCents != 0L) {
                             Text(
-                                text = "≈ ${CurrencyUtils.formatCents(account.totalBalanceBaseCents, baseCurrency, strings.language.locale)}",
+                                text = CurrencyUtils.formatCents(account.totalBalanceCents, account.currency, strings.language.locale),
                                 color = Color(0xFF8E8E8E),
                                 fontSize = 11.sp,
                                 maxLines = 1
