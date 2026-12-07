@@ -1159,6 +1159,10 @@ private fun LiveSmartPreviewCard(
                     }
                 }
 
+                val (_, explicitDesc, _) = remember(rawInput) {
+                    SmartLedgerParser.extractDescriptionAndNote(rawInput)
+                }
+
                 // Meta Row: Confidence + Date + Math Collapse + Note
                 Row(
                     modifier = Modifier
@@ -1243,14 +1247,16 @@ private fun LiveSmartPreviewCard(
                         }
                     }
 
-                    val (_, explicitDesc, _) = remember(rawInput) {
-                        SmartLedgerParser.extractDescriptionAndNote(rawInput)
-                    }
                     val firstProposal = proposals.firstOrNull()
                     val firstTargetName = firstProposal?.toAccountId?.let { accountMap[it]?.name }
                     val displayDesc = explicitDesc
                         ?: firstProposal?.title?.takeIf {
-                            proposals.size == 1 && it.isNotBlank() && !it.equals(firstTargetName, ignoreCase = true)
+                            proposals.size == 1 &&
+                                it.isNotBlank() &&
+                                !it.equals(firstTargetName, ignoreCase = true) &&
+                                !it.contains('>') &&
+                                !it.contains("->") &&
+                                !it.contains("<-")
                         }
                     if (!displayDesc.isNullOrBlank()) {
                         Surface(
@@ -1432,7 +1438,15 @@ private fun LiveSmartPreviewCard(
                             val fromName = accountMap[p.fromAccountId]?.name ?: "?"
                             val toName = accountMap[p.toAccountId]?.name ?: "?"
                             val pct = ((p.amountCents * 100.0) / grandSumCents).toInt()
-                            val legCustomDesc = p.title.takeIf { it.isNotBlank() && !it.equals(toName, ignoreCase = true) }
+                            val legCustomDesc = p.title.takeIf { title ->
+                                title.isNotBlank() &&
+                                    !title.equals(toName, ignoreCase = true) &&
+                                    !title.contains('>') &&
+                                    !title.contains("->") &&
+                                    !title.contains("<-") &&
+                                    !title.startsWith("@") &&
+                                    !title.startsWith("#")
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1448,9 +1462,9 @@ private fun LiveSmartPreviewCard(
                                     )
                                     if (!legCustomDesc.isNullOrBlank()) {
                                         Text(
-                                            text = "/ $legCustomDesc",
+                                            text = if (explicitDesc != null) "/ $legCustomDesc" else legCustomDesc,
                                             fontSize = 10.sp,
-                                            color = GnuCashOrange,
+                                            color = if (explicitDesc != null) GnuCashOrange else MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )

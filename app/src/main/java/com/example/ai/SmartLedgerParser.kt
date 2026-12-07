@@ -484,8 +484,11 @@ object SmartLedgerParser {
         note: String,
         inheritedSourceHint: String?
     ): List<ParsedClause> {
-        // Check directional arrow shorthand first (supports multi-item on RHS: `nakit -> 700 yüzük + 800 kolye`)
-        parseArrowShorthand(line, defaultCurrency, note)?.let { return it }
+        // Check directional arrow shorthand first:
+        // Supports single flows (`1 -> 1`, `1 -> N`, `N -> 1` with `?`), multi-arrow chains
+        // (`@Banka -> Gider 850 + Elektrik 440 + @"Ziraat" -> Giysi 8400`),
+        // and mid-stream `@source` switches (`@Banka -> Gider 850 + @Kart Giysi 8400`).
+        parseArrowOrFlowChain(line, defaultCurrency, note, inheritedSourceHint)?.let { return it }
 
         // Check natural split-payment ratios/remainders:
         // e.g. "1000 market yarısı kart kalanı nakit" / "1000 dinner 300 cash rest card"
@@ -581,13 +584,14 @@ object SmartLedgerParser {
                     val pToks = partTokens[idx]
                     if (pToks.isEmpty()) return@forEachIndexed
 
-                    // Check if part starts with arrow shorthand
+                    // Check if part starts with arrow shorthand and carry its source forward
                     parseArrowShorthand(part, globalCur, note)?.let { arrowClauses ->
                         results.addAll(arrowClauses)
+                        arrowClauses.lastOrNull()?.explicitFromHint?.let { activeAtSource = it }
                         return@forEachIndexed
                     }
 
-                    val atInPart = AT_TAG_REGEX.find(part)?.let { matchTagValue(it) }
+                    val atInPart = findAtTagOutsideQuotes(part)?.let { matchTagValue(it) }
                     if (atInPart != null) {
                         activeAtSource = atInPart
                     }
@@ -673,6 +677,299 @@ object SmartLedgerParser {
                 inheritedSourceHint = runningAtSource
             )
         }
+    }
+
+    /**
+     * Dispatches between single-flow arrow shorthand (`1 -> 1`, `1 -> N`, `N -> 1` with `?`)
+     * and multi-flow chains where multiple arrows or mid-stream `@source` switches appear on one line:
+     * e.g. `@"#Banka" -> Diğer Gider 850 + Cüzdan 550 + Elektrik 440 + @"Ziraat Bankası Kart" -> Giysi 8400`
+     * or `Diğer Gider 850 + @"Ziraat Bankası Kart" -> Giysi 8400`
+     * or `@"#Banka" -> Diğer Gider 850 + @"Ziraat Bankası Kart" Giysi 8400 + Ayakkabı 1200`.
+     */
+    private fun parseArrowOrFlowChain(
+        line: String,
+        defaultCurrency: String,
+        note: String,
+        inheritedSourceHint: String?
+    ): List<ParsedClause>? {
+        val allArrows = findAllArrowsOutsideQuotes(line)
+        if (allArrows.isEmpty()) return null
+
+        val shouldUseChain = if (allArrows.size >= 2) {
+            true
+        } else {
+            val single = allArrows.first()
+            val left = line.substring(0, single.range.first).trim()
+            val right = line.substring(single.range.last + 1).trim()
+            val isForward = FORWARD_ARROW_REGEX.matches(single.value)
+            val leftParts = splitRespectingQuotes(left, setOf(',', '+'))
+            val rightParts = splitRespectingQuotes(right, setOf(',', '+'))
+
+            // If left side has `+`/`,` parts, only treat as single `N -> 1` when EVERY left part
+            // carries an amount or `?` remainder (e.g. `3000 nakit + ? kart -> 5000 yüzük`).
+            // Otherwise (e.g. `Elektrik 440 + @"Ziraat" -> Giysi 8400`), earlier parts are separate transactions!
+            val leftHasUnrelatedPreceding = isForward && leftParts.size >= 2 && (
+                rightParts.size >= 2 ||
+                    leftParts.any { p -> findMonetaryTokens(p).isEmpty() && !hasRemainderQuestion(p) }
+                )
+
+            // If right side of `->` has a leg with its own `@source` switch, handle via chain walker!
+            val rightHasSourceSwitch = isForward && rightParts.size >= 2 &&
+                rightParts.drop(1).any { p -> findAtTagOutsideQuotes(p) != null }
+
+            // Similarly for reverse arrow `<-` if left side has unrelated preceding legs
+            val revLeftHasUnrelated = !isForward && leftParts.size >= 2 &&
+                leftParts.any { p -> findAtTagOutsideQuotes(p) != null }
+
+            leftHasUnrelatedPreceding || rightHasSourceSwitch || revLeftHasUnrelated
+        }
+
+        return if (shouldUseChain) {
+            parseMultiFlowArrowChain(line, defaultCurrency, note, inheritedSourceHint)
+        } else {
+            parseArrowShorthand(line, defaultCurrency, note)
+        }
+    }
+
+    /**
+     * Parses chained `+`/`,` segments that mix multiple `->`/`<-` arrows, inherited sources,
+     * mid-stream `@source` switches, and optional `N -> 1` or `1 -> N` `?` remainders.
+     */
+    private fun parseMultiFlowArrowChain(
+        line: String,
+        defaultCurrency: String,
+        note: String,
+        inheritedSourceHint: String?
+    ): List<ParsedClause>? {
+        val parts = splitRespectingQuotes(line, setOf(',', '+'))
+        if (parts.isEmpty()) return null
+
+        val globalCur = detectCurrency(line, defaultCurrency)
+        val results = mutableListOf<ParsedClause>()
+        var activeFromHint: String? = inheritedSourceHint
+        var activeBudgetCents: Long? = null
+        var budgetSpentCents = 0L
+        var i = 0
+
+        fun emitSinglePart(part: String) {
+            val partCur = detectCurrency(part, globalCur)
+
+            // 1. Part with its own `->` or `<-` arrow
+            if (findAllArrowsOutsideQuotes(part).isNotEmpty()) {
+                val arrowClauses = parseArrowShorthand(part, partCur, note)
+                if (!arrowClauses.isNullOrEmpty()) {
+                    results.addAll(arrowClauses)
+                    val lastFrom = arrowClauses.lastOrNull()?.explicitFromHint
+                    if (!lastFrom.isNullOrBlank()) activeFromHint = lastFrom
+                    // Track optional 1 -> N budget when left of `->` carries a total larger than first leg
+                    val fwd = findArrowOutsideQuotes(part, FORWARD_ARROW_REGEX)
+                    if (fwd != null) {
+                        val leftAmt = findMonetaryTokens(part.substring(0, fwd.range.first)).firstOrNull()?.value
+                        val spent = arrowClauses.sumOf { it.amountCents }
+                        val budgetCents = leftAmt?.let { (it * 100.0).roundToLong() }
+                        if (budgetCents != null && budgetCents > spent) {
+                            activeBudgetCents = budgetCents
+                            budgetSpentCents = spent
+                        } else {
+                            activeBudgetCents = null
+                            budgetSpentCents = 0L
+                        }
+                    } else {
+                        activeBudgetCents = null
+                        budgetSpentCents = 0L
+                    }
+                    return
+                }
+            }
+
+            // 2. Part with a mid-stream `@source` switch (without repeating `->`)
+            val atMatch = findAtTagOutsideQuotes(part)
+            if (atMatch != null) {
+                val newSource = matchTagValue(atMatch)
+                if (newSource.isNotBlank()) {
+                    activeFromHint = newSource
+                    activeBudgetCents = null
+                    budgetSpentCents = 0L
+                }
+                val withoutAt = (part.substring(0, atMatch.range.first) + " " + part.substring(atMatch.range.last + 1))
+                    .replace(Regex("""\s+"""), " ")
+                    .trim()
+                if (withoutAt.isBlank()) return
+                val toks = findMonetaryTokens(withoutAt)
+                if (toks.size == 1) {
+                    val tok = toks.first()
+                    val cents = (tok.value * 100.0).roundToLong()
+                    if (cents > 0L) {
+                        val toHint = cleanAccountSigilHint(stripSingleMonetaryTokenAndCurrency(withoutAt, tok.raw))
+                        results.add(
+                            ParsedClause(
+                                rawClause = "${activeFromHint.orEmpty()} -> $toHint",
+                                amountCents = cents,
+                                currencyCode = partCur,
+                                explicitFromHint = activeFromHint?.ifBlank { null },
+                                explicitToHint = toHint.ifBlank { null },
+                                note = note,
+                                titleHint = cleanTitleCandidate(toHint.substringAfterLast('>')).ifBlank { null },
+                                isShorthand = true
+                            )
+                        )
+                    }
+                    return
+                } else if (toks.size >= 2) {
+                    val subStrings = splitUnpunctuatedStream(withoutAt, toks)
+                    subStrings.forEachIndexed { idx, subStr ->
+                        val tok = toks[idx]
+                        val cents = (tok.value * 100.0).roundToLong()
+                        if (cents > 0L) {
+                            val toHint = cleanAccountSigilHint(stripSingleMonetaryTokenAndCurrency(subStr, tok.raw))
+                            results.add(
+                                ParsedClause(
+                                    rawClause = "${activeFromHint.orEmpty()} -> $toHint",
+                                    amountCents = cents,
+                                    currencyCode = detectCurrency(subStr, partCur),
+                                    explicitFromHint = activeFromHint?.ifBlank { null },
+                                    explicitToHint = toHint.ifBlank { null },
+                                    note = note,
+                                    titleHint = cleanTitleCandidate(toHint.substringAfterLast('>')).ifBlank { null },
+                                    isShorthand = true
+                                )
+                            )
+                        }
+                    }
+                    return
+                }
+                val spoken = parseSpokenAmountCents(normalizeText(withoutAt))
+                if (spoken != null && spoken > 0L) {
+                    results.add(buildParsedClause(withoutAt, spoken, partCur, note, activeFromHint))
+                }
+                return
+            }
+
+            // 3. Remainder `?` leg continuing an active `1 -> N` budget
+            val toks = findMonetaryTokens(part)
+            if (toks.isEmpty() && hasRemainderQuestion(part) && activeBudgetCents != null) {
+                val remaining = activeBudgetCents!! - budgetSpentCents
+                if (remaining > 0L) {
+                    val toHint = cleanAccountSigilHint(part.replace("?", " "))
+                    results.add(
+                        ParsedClause(
+                            rawClause = "${activeFromHint.orEmpty()} -> $toHint",
+                            amountCents = remaining,
+                            currencyCode = partCur,
+                            explicitFromHint = activeFromHint?.ifBlank { null },
+                            explicitToHint = toHint.ifBlank { null },
+                            note = note,
+                            titleHint = cleanTitleCandidate(toHint.substringAfterLast('>')).ifBlank { null },
+                            isShorthand = true
+                        )
+                    )
+                    budgetSpentCents += remaining
+                    return
+                }
+            }
+
+            // 4. Standard continuation leg (inherits `activeFromHint` if any)
+            if (toks.size == 1) {
+                val tok = toks.first()
+                val cents = (tok.value * 100.0).roundToLong()
+                if (cents <= 0L) return
+                if (!activeFromHint.isNullOrBlank()) {
+                    val toHint = cleanAccountSigilHint(stripSingleMonetaryTokenAndCurrency(part, tok.raw))
+                    results.add(
+                        ParsedClause(
+                            rawClause = "$activeFromHint -> $toHint",
+                            amountCents = cents,
+                            currencyCode = partCur,
+                            explicitFromHint = activeFromHint,
+                            explicitToHint = toHint.ifBlank { null },
+                            note = note,
+                            titleHint = cleanTitleCandidate(toHint.substringAfterLast('>')).ifBlank { null },
+                            isShorthand = true
+                        )
+                    )
+                    budgetSpentCents += cents
+                } else {
+                    results.add(buildParsedClause(part, cents, partCur, note, inheritedSourceHint = null))
+                }
+            } else if (toks.size >= 2) {
+                val subStrings = splitUnpunctuatedStream(part, toks)
+                subStrings.forEachIndexed { idx, subStr ->
+                    val tok = toks[idx]
+                    val cents = (tok.value * 100.0).roundToLong()
+                    if (cents > 0L) {
+                        if (!activeFromHint.isNullOrBlank()) {
+                            val toHint = cleanAccountSigilHint(stripSingleMonetaryTokenAndCurrency(subStr, tok.raw))
+                            results.add(
+                                ParsedClause(
+                                    rawClause = "$activeFromHint -> $toHint",
+                                    amountCents = cents,
+                                    currencyCode = detectCurrency(subStr, partCur),
+                                    explicitFromHint = activeFromHint,
+                                    explicitToHint = toHint.ifBlank { null },
+                                    note = note,
+                                    titleHint = cleanTitleCandidate(toHint.substringAfterLast('>')).ifBlank { null },
+                                    isShorthand = true
+                                )
+                            )
+                            budgetSpentCents += cents
+                        } else {
+                            results.add(buildParsedClause(subStr, cents, detectCurrency(subStr, partCur), note, null))
+                        }
+                    }
+                }
+            } else {
+                val spoken = parseSpokenAmountCents(normalizeText(part))
+                if (spoken != null && spoken > 0L) {
+                    results.add(buildParsedClause(part, spoken, partCur, note, activeFromHint))
+                }
+            }
+        }
+
+        while (i < parts.size) {
+            val part = parts[i]
+            // Check if a run of numeric/`?` non-arrow parts immediately feeds into an `N -> 1` arrow segment
+            if (activeFromHint == null &&
+                findAllArrowsOutsideQuotes(part).isEmpty() &&
+                findAtTagOutsideQuotes(part) == null &&
+                (findMonetaryTokens(part).size == 1 || hasRemainderQuestion(part))
+            ) {
+                var j = i + 1
+                var foundNTo1Arrow = false
+                while (j < parts.size) {
+                    val cand = parts[j]
+                    val fwd = findArrowOutsideQuotes(cand, FORWARD_ARROW_REGEX)
+                    if (fwd != null) {
+                        val candLeft = cand.substring(0, fwd.range.first).trim()
+                        val candLeftHasAmtOrQ = findMonetaryTokens(candLeft).size == 1 || hasRemainderQuestion(candLeft)
+                        if (candLeftHasAmtOrQ) {
+                            foundNTo1Arrow = true
+                        }
+                        break
+                    }
+                    if (findAllArrowsOutsideQuotes(cand).isNotEmpty() ||
+                        findAtTagOutsideQuotes(cand) != null ||
+                        (findMonetaryTokens(cand).size != 1 && !hasRemainderQuestion(cand))
+                    ) {
+                        break
+                    }
+                    j++
+                }
+                if (foundNTo1Arrow) {
+                    val groupStr = parts.subList(i, j + 1).joinToString(" + ")
+                    val grouped = parseArrowShorthand(groupStr, globalCur, note)
+                    if (!grouped.isNullOrEmpty()) {
+                        results.addAll(grouped)
+                        i = j + 1
+                        continue
+                    }
+                }
+            }
+
+            emitSinglePart(part)
+            i++
+        }
+
+        return results.takeIf { it.isNotEmpty() }
     }
 
     /**
@@ -1319,7 +1616,7 @@ object SmartLedgerParser {
         val rawTitle = clause.explicitDescription?.takeIf { it.isNotBlank() }
             ?: clause.titleHint?.takeIf { it.isNotBlank() }
             ?: matchedRule?.displayTitle?.takeIf { it.isNotBlank() }
-            ?: buildCleanTitle(clauseText, language)
+            ?: if (clause.isShorthand) "" else buildCleanTitle(clauseText, language)
         val finalTitle = rawTitle.ifBlank { finalTo.account.name }
 
         val reason = buildReasoningTag(
@@ -1919,10 +2216,26 @@ object SmartLedgerParser {
         return ranges
     }
 
+    private val ANY_ARROW_REGEX = Regex("""\s*(?:->|=>|➔|<-|<=|←)\s*""")
+
     private fun findArrowOutsideQuotes(text: String, regex: Regex): MatchResult? {
         val quoted = findQuotedRanges(text)
         return regex.findAll(text).firstOrNull { m ->
             quoted.none { qr -> m.range.first <= qr.last && m.range.last >= qr.first }
+        }
+    }
+
+    private fun findAllArrowsOutsideQuotes(text: String): List<MatchResult> {
+        val quoted = findQuotedRanges(text)
+        return ANY_ARROW_REGEX.findAll(text).filter { m ->
+            quoted.none { qr -> m.range.first <= qr.last && m.range.last >= qr.first }
+        }.toList()
+    }
+
+    private fun findAtTagOutsideQuotes(text: String): MatchResult? {
+        val quoted = findQuotedRanges(text)
+        return AT_TAG_REGEX.findAll(text).firstOrNull { m ->
+            quoted.none { qr -> m.range.first > qr.first && m.range.first < qr.last }
         }
     }
 
@@ -2085,10 +2398,14 @@ object SmartLedgerParser {
     }
 
     private fun cleanTitleCandidate(raw: String): String {
-        return stripAmountsAndCurrency(raw)
+        val withoutSyntax = raw
+            .replace(ANY_ARROW_REGEX, " ")
+            .replace(">", " ")
+        return stripAmountsAndCurrency(withoutSyntax)
             .split(Regex("""\s+"""))
-            .map { it.trim(',', '.', ';', ':', '-', '!', '?', '(', ')') }
+            .map { it.trim(',', '.', ';', ':', '-', '!', '?', '(', ')', '"', '\'') }
             .filter { tok ->
+                if (tok.startsWith("@") || tok.startsWith("#")) return@filter false
                 val n = normalizeText(tok)
                 n.isNotBlank() && n !in STOP_WORDS
             }

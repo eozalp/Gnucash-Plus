@@ -706,7 +706,7 @@ object SmartAutocompleteEngine {
             val hasChildren = !childrenByParent[acc.id].isNullOrEmpty()
             val folder = SmartLedgerParser.buildCompactFolderPath(acc, accountById)
             val isFolderDrill = acc.isPlaceholder || hasChildren
-            val insert = if (isFolderDrill) formatPathPrefix(acc.name) else "${acc.name} "
+            val insert = if (isFolderDrill) formatPathPrefix(acc.name) else "${formatBareAccountInsertion(acc.name)} "
             out.add(
                 SmartSuggestion(
                     id = "acc_${acc.id}",
@@ -963,9 +963,19 @@ object SmartAutocompleteEngine {
                 }
                 list.add(
                     SmartSuggestion(
+                        id = "guide_description",
+                        label = "/ ${if (isTr) "Açıklama" else "Desc"}",
+                        subtitle = if (isTr) "İşlem başlığı" else "Entry title",
+                        insertText = "/ ",
+                        replaceRange = insRange,
+                        kind = SuggestionKind.ACTION_HINT
+                    )
+                )
+                list.add(
+                    SmartSuggestion(
                         id = "guide_note",
                         label = "// ${if (isTr) "Not" else "Note"}",
-                        subtitle = if (isTr) "Açıklama ekle" else "Add memo",
+                        subtitle = if (isTr) "Ek not ekle" else "Add memo",
                         insertText = "// ",
                         replaceRange = insRange,
                         kind = SuggestionKind.ACTION_HINT
@@ -1058,7 +1068,7 @@ object SmartAutocompleteEngine {
                 isFolderDrill && includeAtPrefix -> formatOpenPathTag("@", acc.name)
                 isFolderDrill -> formatPathPrefix(acc.name)
                 includeAtPrefix -> "${formatTagInsertion("@", acc.name)} "
-                else -> "${acc.name} "
+                else -> "${formatBareAccountInsertion(acc.name)} "
             }
             SmartSuggestion(
                 id = "src_${acc.id}",
@@ -1128,7 +1138,7 @@ object SmartAutocompleteEngine {
                 isFolderDrill && prefix.isNotEmpty() -> formatOpenPathTag(prefix, acc.name)
                 isFolderDrill -> formatPathPrefix(acc.name)
                 prefix.isNotEmpty() -> "${formatTagInsertion(prefix, acc.name)} "
-                else -> "${acc.name} "
+                else -> "${formatBareAccountInsertion(acc.name)} "
             }
             SmartSuggestion(
                 id = "tgt_${acc.id}",
@@ -1195,12 +1205,14 @@ object SmartAutocompleteEngine {
             val hasGrandChildren = !childrenByParent[child.id].isNullOrEmpty()
             val fullPathInsert = "$parentPathPart>${child.name}"
             val isSubFolder = child.isPlaceholder || hasGrandChildren
-            val needsQuote = forceQuotes || fullPathInsert.contains(' ')
+            val needsQuote = forceQuotes || fullPathInsert.any {
+                it.isWhitespace() || it == '#' || it == '@' || it == '+' || it == ',' || it == ';'
+            }
             val insert = when {
                 isSubFolder && prefix.isNotEmpty() -> if (needsQuote) "$prefix\"$fullPathInsert>" else "$prefix$fullPathInsert>"
-                isSubFolder -> "$fullPathInsert>"
+                isSubFolder -> if (needsQuote) "\"$fullPathInsert>" else "$fullPathInsert>"
                 prefix.isNotEmpty() -> "${formatTagInsertion(prefix, fullPathInsert)} "
-                else -> "$fullPathInsert "
+                else -> if (needsQuote) "\"$fullPathInsert\" " else "$fullPathInsert "
             }
             SmartSuggestion(
                 id = "child_${child.id}",
@@ -1310,7 +1322,18 @@ object SmartAutocompleteEngine {
     }
 
     private fun formatPathPrefix(folderName: String): String {
-        return "${folderName.trim()}>"
+        val clean = folderName.trim()
+        val needsQuotes = clean.any {
+            it.isWhitespace() || it == '#' || it == '@' || it == '+' || it == ',' || it == ';'
+        }
+        return if (needsQuotes) "\"$clean>" else "$clean>"
+    }
+
+    private fun formatBareAccountInsertion(accountName: String): String {
+        val clean = accountName.trim()
+        val needsQuotes = clean.startsWith("#") || clean.startsWith("@") ||
+            clean.any { it == '+' || it == ',' || it == ';' }
+        return if (needsQuotes) "\"$clean\"" else clean
     }
 
     private fun languageTypeLabel(type: AccountType, language: AppLanguage): String = when (language) {

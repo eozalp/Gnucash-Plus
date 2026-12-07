@@ -2724,6 +2724,98 @@ class ExampleUnitTest {
         assertEquals("••••", "₺12.450,00".maskIfPrivate(true))
         assertEquals("₺12.450,00", "₺12.450,00".maskIfPrivate(false))
     }
+
+    @Test
+    fun smartParser_multiArrowChainsAndMidStreamSourceSwitching() {
+        val accounts = listOf(
+            Account(id = "a_bank", name = "#Banka", type = AccountType.ASSET, currency = "TRY"),
+            Account(id = "a_cash", name = "Cüzdan Nakit", type = AccountType.ASSET, parentId = "a_bank", currency = "TRY"),
+            Account(id = "a_ziraat", name = "Ziraat Bankası Kart", type = AccountType.LIABILITY, currency = "TRY"),
+            Account(id = "a_other", name = "Diğer Gider", type = AccountType.EXPENSE, currency = "TRY"),
+            Account(id = "a_elec", name = "Elektrik", type = AccountType.EXPENSE, currency = "TRY"),
+            Account(id = "a_clothes", name = "Giysi", type = AccountType.EXPENSE, currency = "TRY"),
+            Account(id = "a_shoes", name = "Ayakkabı", type = AccountType.EXPENSE, currency = "TRY")
+        )
+
+        // 1. Multi-arrow chain switching source mid-line + inheriting new source for trailing leg
+        val chainRes = SmartLedgerParser.parse(
+            memoId = "m_chain_1",
+            text = """@"#Banka" -> Diğer Gider 850 + Cüzdan Nakit 550 + Elektrik 440 + @"Ziraat Bankası Kart" -> Giysi 8400 + Ayakkabı 1200""",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(chainRes.isSuccess)
+        assertEquals(5, chainRes.proposals.size)
+        assertEquals(
+            listOf("a_bank", "a_bank", "a_bank", "a_ziraat", "a_ziraat"),
+            chainRes.proposals.map { it.fromAccountId }
+        )
+        assertEquals(
+            listOf("a_other", "a_cash", "a_elec", "a_clothes", "a_shoes"),
+            chainRes.proposals.map { it.toAccountId }
+        )
+        assertEquals(
+            listOf(85_000L, 55_000L, 44_000L, 840_000L, 120_000L),
+            chainRes.proposals.map { it.amountCents }
+        )
+
+        // 2. Mid-stream `@source` switch without repeating `->`
+        val midSwitch = SmartLedgerParser.parse(
+            memoId = "m_chain_2",
+            text = """@"#Banka" -> Elektrik 440 + @"Ziraat Bankası Kart" Giysi 8400""",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(midSwitch.isSuccess)
+        assertEquals(2, midSwitch.proposals.size)
+        assertEquals(listOf("a_bank", "a_ziraat"), midSwitch.proposals.map { it.fromAccountId })
+        assertEquals(listOf("a_elec", "a_clothes"), midSwitch.proposals.map { it.toAccountId })
+
+        // 3. Unrelated leading leg followed by `@source -> target`
+        val leadingPlusArrow = SmartLedgerParser.parse(
+            memoId = "m_chain_3",
+            text = """Elektrik 440 + @"Ziraat Bankası Kart" -> Giysi 8400""",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(leadingPlusArrow.isSuccess)
+        assertEquals(2, leadingPlusArrow.proposals.size)
+        assertEquals("a_elec", leadingPlusArrow.proposals[0].toAccountId)
+        assertEquals(44_000L, leadingPlusArrow.proposals[0].amountCents)
+        assertEquals("a_ziraat", leadingPlusArrow.proposals[1].fromAccountId)
+        assertEquals("a_clothes", leadingPlusArrow.proposals[1].toAccountId)
+        assertEquals(840_000L, leadingPlusArrow.proposals[1].amountCents)
+
+        // 4. Incomplete `#Banka >` path never leaks raw `>` or `#` syntax into title
+        val cleanTitleRes = SmartLedgerParser.parse(
+            memoId = "m_chain_4",
+            text = """@"#Banka" -> Diğer Gider 850 + #Banka > 550""",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(cleanTitleRes.isSuccess)
+        assertEquals(2, cleanTitleRes.proposals.size)
+        assertFalse(cleanTitleRes.proposals[1].title.contains('>'))
+        assertFalse(cleanTitleRes.proposals[1].title.contains("->"))
+
+        // 5. Classic N -> 1 and 1 -> N `?` remainders remain intact
+        val nToOne = SmartLedgerParser.parse(
+            memoId = "m_chain_5",
+            text = """3000 nakit + ? ziraat -> 5000 giysi""",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(nToOne.isSuccess)
+        assertEquals(2, nToOne.proposals.size)
+        assertEquals(listOf("a_cash", "a_ziraat"), nToOne.proposals.map { it.fromAccountId })
+        assertEquals(listOf(300_000L, 200_000L), nToOne.proposals.map { it.amountCents })
+        assertTrue(nToOne.proposals.all { it.toAccountId == "a_clothes" })
+    }
 }
 
 
