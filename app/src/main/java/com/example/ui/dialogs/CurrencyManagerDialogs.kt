@@ -100,18 +100,18 @@ fun ManualExchangeRatesSheet(
             "Quoted relative to ledger currency ($anchorCode)"
         },
         titleIcon = Icons.Default.CurrencyExchange,
-        titleIconTint = GnuCashOrange,
+        titleIconTint = MaterialTheme.colorScheme.primary,
         scrollable = true,
         headerAction = {
             TextButton(
                 onClick = onOpenCreateCurrency,
                 modifier = Modifier.testTag("rates_sheet_add_currency_btn")
             ) {
-                Icon(Icons.Default.Add, contentDescription = null, tint = GnuCashOrange, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(3.dp))
                 Text(
                     text = if (isTr) "Yeni" else "New",
-                    color = GnuCashOrange,
+                    color = MaterialTheme.colorScheme.primary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -156,7 +156,7 @@ fun ManualExchangeRatesSheet(
         Surface(
             color = AlvetakSheetInsetSurface,
             shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, GnuCashDarkDivider),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -173,19 +173,19 @@ fun ManualExchangeRatesSheet(
                     Icon(
                         imageVector = Icons.Default.Lock,
                         contentDescription = null,
-                        tint = GnuCashOrange,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = if (isTr) "Defter Para Birimi: $anchorCode" else "Ledger Currency: $anchorCode",
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
                 Text(
                     text = "1.00 $anchorSymbol",
-                    color = GnuCashOrange,
+                    color = MaterialTheme.colorScheme.primary,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
@@ -280,7 +280,7 @@ fun CreateCurrencySheet(
         title = if (isTr) "Yeni Para Birimi Oluştur" else "Create Custom Currency",
         subtitle = if (isTr) "GnuCash uyumlu özel kur & sembol" else "GnuCash-compatible custom rate & symbol",
         titleIcon = Icons.Default.Add,
-        titleIconTint = GnuCashOrange,
+        titleIconTint = MaterialTheme.colorScheme.primary,
         scrollable = true,
         footer = {
             Row(
@@ -413,7 +413,7 @@ fun CreateCurrencySheet(
         Surface(
             color = AlvetakSheetInsetSurface,
             shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, GnuCashDarkDivider),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -424,7 +424,7 @@ fun CreateCurrencySheet(
                 Icon(
                     imageVector = Icons.Default.Info,
                     contentDescription = null,
-                    tint = GnuCashOrange,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .padding(top = 1.dp)
                         .size(16.dp)

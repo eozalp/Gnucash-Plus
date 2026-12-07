@@ -508,7 +508,7 @@ fun AiAndDiagnosticsScreen(
             onDismissRequest = { showDebugLogDialog = false },
             title = strings.debugLogTitle,
             titleIcon = Icons.Default.BugReport,
-            titleIconTint = com.example.ui.theme.GnuCashOrange,
+            titleIconTint = MaterialTheme.colorScheme.primary,
             scrollable = false,
             headerAction = {
                 TextButton(
@@ -555,8 +555,8 @@ fun AiAndDiagnosticsScreen(
                     .fillMaxWidth()
                     .height(360.dp),
                 shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.GnuCashDarkBg),
-                border = BorderStroke(1.dp, com.example.ui.theme.GnuCashDarkDivider)
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 SelectionContainer {
                     LazyColumn(modifier = Modifier.padding(12.dp)) {
@@ -566,7 +566,7 @@ fun AiAndDiagnosticsScreen(
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp,
                                 fontFamily = JetBrainsMonoFontFamily,
-                                color = Color(0xFFE0E0E0)
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }

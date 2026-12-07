@@ -171,7 +171,7 @@ fun TransactionDialog(
         onDismissRequest = onDismiss,
         title = strings.newTransactionTitle,
         titleIcon = Icons.Default.ReceiptLong,
-        titleIconTint = GnuCashOrange,
+        titleIconTint = MaterialTheme.colorScheme.primary,
         scrollable = false,
         footer = {
             Row(
@@ -241,13 +241,13 @@ fun TransactionDialog(
     ) {
         TabRow(
             selectedTabIndex = modeTabIndex,
-            containerColor = GnuCashDarkCard,
-            contentColor = Color.White,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             indicator = { tabPositions ->
                 if (modeTabIndex < tabPositions.size) {
                     TabRowDefaults.SecondaryIndicator(
                         modifier = Modifier.tabIndicatorOffset(tabPositions[modeTabIndex]),
-                        color = GnuCashOrange
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             },
@@ -256,12 +256,24 @@ fun TransactionDialog(
             Tab(
                 selected = modeTabIndex == 0,
                 onClick = { modeTabIndex = 0 },
-                text = { Text(strings.transferMode, fontWeight = FontWeight.SemiBold, color = if (modeTabIndex == 0) GnuCashOrange else Color(0xFFBDBDBD)) }
+                text = {
+                    Text(
+                        strings.transferMode,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (modeTabIndex == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             )
             Tab(
                 selected = modeTabIndex == 1,
                 onClick = { modeTabIndex = 1 },
-                text = { Text(strings.multiSplitMode, fontWeight = FontWeight.SemiBold, color = if (modeTabIndex == 1) GnuCashOrange else Color(0xFFBDBDBD)) }
+                text = {
+                    Text(
+                        strings.multiSplitMode,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (modeTabIndex == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             )
         }
 
@@ -584,7 +596,7 @@ fun TransactionDialog(
                         showDatePicker = false
                     }
                 ) {
-                    Text("OK", color = GnuCashOrange, fontWeight = FontWeight.Bold)
+                    Text("OK", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -687,10 +699,10 @@ fun AccountSearchPickerDialog(
     }
 
     val chipColors = FilterChipDefaults.filterChipColors(
-        containerColor = GnuCashDarkCard,
-        labelColor = Color(0xFFE0E0E0),
-        selectedContainerColor = GnuCashGreen.copy(alpha = 0.3f),
-        selectedLabelColor = Color.White
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
     )
 
     AlvetakBottomSheet(
@@ -700,19 +712,19 @@ fun AccountSearchPickerDialog(
         },
         title = title,
         titleIcon = Icons.Default.AccountBalance,
-        titleIconTint = GnuCashOrange,
+        titleIconTint = MaterialTheme.colorScheme.primary,
         scrollable = false,
         headerAction = {
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = GnuCashGreen.copy(alpha = 0.25f)
+                color = MaterialTheme.colorScheme.primaryContainer
             ) {
                 Text(
                     text = "${filtered.size}/${accounts.size}",
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFFC8E6C9),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                 )
             }
@@ -721,25 +733,29 @@ fun AccountSearchPickerDialog(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = GnuCashOrange) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
             trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
                     IconButton(onClick = { searchQuery = "" }) {
-                        Icon(Icons.Default.Clear, contentDescription = strings.clearFiltersButton, tint = Color(0xFFBDBDBD))
+                        Icon(
+                            Icons.Default.Clear,
+                            contentDescription = strings.clearFiltersButton,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             },
-            placeholder = { Text(strings.searchAccountsPlaceholder, color = Color(0xFF9E9E9E)) },
+            placeholder = { Text(strings.searchAccountsPlaceholder, color = MaterialTheme.colorScheme.onSurfaceVariant) },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = GnuCashDarkCardElevated,
-                unfocusedContainerColor = GnuCashDarkCard,
-                focusedBorderColor = GnuCashOrange,
-                unfocusedBorderColor = GnuCashDarkDivider,
-                cursorColor = GnuCashOrange,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                cursorColor = MaterialTheme.colorScheme.primary,
+                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                unfocusedTextColor = MaterialTheme.colorScheme.onSurface
             ),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(
@@ -797,13 +813,15 @@ fun AccountSearchPickerDialog(
                             onClearSelection()
                         },
                         shape = RoundedCornerShape(12.dp),
-                        color = if (selectedAccountId == null) GnuCashGreen.copy(alpha = 0.22f) else GnuCashDarkCard,
+                        color = if (selectedAccountId == null) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = clearSelectionLabel.ifBlank { strings.filterAllTypes },
                             fontWeight = FontWeight.SemiBold,
-                            color = if (selectedAccountId == null) GnuCashOrange else Color.White,
+                            color = if (selectedAccountId == null) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
                         )
                     }
@@ -830,7 +848,7 @@ fun AccountSearchPickerDialog(
                                 selectedType = null
                             }
                         ) {
-                            Text(strings.clearFiltersButton, color = GnuCashOrange)
+                            Text(strings.clearFiltersButton, color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -844,8 +862,8 @@ fun AccountSearchPickerDialog(
                             onAccountSelected(acc.id)
                         },
                         shape = RoundedCornerShape(12.dp),
-                        color = if (isSelected) GnuCashGreen.copy(alpha = 0.24f)
-                        else GnuCashDarkCard,
+                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -865,7 +883,8 @@ fun AccountSearchPickerDialog(
                                 Text(
                                     text = acc.name,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) GnuCashOrange else Color.White
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = buildString {
@@ -878,7 +897,8 @@ fun AccountSearchPickerDialog(
                                         append(strings.accountTypeName(acc.type))
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }

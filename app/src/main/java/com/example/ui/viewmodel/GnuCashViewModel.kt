@@ -529,7 +529,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         baseCurrency = filters.baseCurrency,
                         language = filters.language,
                         historicalRates = histRates,
-                        customRange = if (filters.period == ReportPeriod.CUSTOM) range else null
+                        customRange = if (filters.period == ReportPeriod.CUSTOM) range else null,
+                        range = range
                     )
                     val categoryItems = ReportAnalytics.computeCategoryBreakdown(txns, accounts, targetType, range, rates, filters.baseCurrency, histRates)
                     val topTxns = ReportAnalytics.computeTopTransactions(

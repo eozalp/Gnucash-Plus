@@ -600,7 +600,7 @@ private fun CustomDateRangePickerDialog(
                         text = strings.customRangeDialogTitle,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = com.example.ui.theme.GnuCashOrange,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp)
                     )
                 },

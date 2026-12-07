@@ -178,7 +178,7 @@ fun LocalBackupsSheet(
                             },
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
-                            color = Color.White
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         val statsLine = if (isTr) {
                             "${report.accountCount} hesap · ${report.transactionCount} işlem · ${report.splitCount} kalem"
@@ -189,7 +189,7 @@ fun LocalBackupsSheet(
                             text = statsLine,
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 11.sp,
-                            color = Color(0xFFBDBDBD)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         if (!healthy) {
                             val issues = buildList {
@@ -233,8 +233,8 @@ fun LocalBackupsSheet(
         if (snapshots.isEmpty()) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = GnuCashDarkBg,
-                border = BorderStroke(1.dp, GnuCashDarkDivider),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -251,7 +251,7 @@ fun LocalBackupsSheet(
                     Text(
                         text = if (isTr) "Henüz yerel yedek yok" else "No local snapshots yet",
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 13.sp
                     )
                     Text(
@@ -276,10 +276,10 @@ fun LocalBackupsSheet(
 
                     Card(
                         shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = GnuCashDarkCard),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                         border = BorderStroke(
                             1.dp,
-                            if (isConfirming) GnuCashOrange else GnuCashDarkDivider
+                            if (isConfirming) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -311,7 +311,7 @@ fun LocalBackupsSheet(
                                         }
                                         Text(
                                             text = dateFormat.format(Date(snap.timestampMs)),
-                                            color = Color.White,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 12.sp,
                                             maxLines = 1,
@@ -351,13 +351,13 @@ fun LocalBackupsSheet(
                                         Icon(
                                             Icons.Default.Restore,
                                             contentDescription = if (isTr) "Geri Yükle" else "Restore",
-                                            tint = GnuCashOrange,
+                                            tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = if (isTr) "Yükle" else "Restore",
-                                            color = GnuCashOrange,
+                                            color = MaterialTheme.colorScheme.primary,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -379,7 +379,7 @@ fun LocalBackupsSheet(
                             if (isConfirming) {
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = GnuCashDarkBg,
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -393,7 +393,7 @@ fun LocalBackupsSheet(
                                                 "Current state will be auto-backed up first before restoring this snapshot. Continue?"
                                             },
                                             fontSize = 11.sp,
-                                            color = Color(0xFFE0E0E0)
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -411,8 +411,8 @@ fun LocalBackupsSheet(
                                                     onRestoreSnapshot(snap)
                                                 },
                                                 colors = ButtonDefaults.buttonColors(
-                                                    containerColor = GnuCashOrange,
-                                                    contentColor = Color.Black
+                                                    containerColor = GnuCashGreen,
+                                                    contentColor = Color.White
                                                 ),
                                                 shape = RoundedCornerShape(8.dp),
                                                 modifier = Modifier.testTag("confirm_restore_snapshot")
@@ -461,13 +461,13 @@ fun ReloadGuardSheet(
                 "Reloading directly will overwrite your unsaved local edits. Choose how to proceed without losing data:"
             },
             fontSize = 13.sp,
-            color = Color(0xFFE0E0E0)
+            color = MaterialTheme.colorScheme.onSurface
         )
 
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = GnuCashDarkBg,
-            border = BorderStroke(1.dp, GnuCashDarkDivider),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
@@ -475,7 +475,7 @@ fun ReloadGuardSheet(
                 fontFamily = JetBrainsMonoFontFamily,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                color = GnuCashOrange,
+                color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
@@ -485,8 +485,8 @@ fun ReloadGuardSheet(
         // Option 1: Save Local Changes to Mounted File First (Recommended)
         Card(
             onClick = onSaveLocalFirst,
-            colors = CardDefaults.cardColors(containerColor = GnuCashGreen.copy(alpha = 0.22f)),
-            border = BorderStroke(1.dp, GnuCashGreen),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -497,12 +497,12 @@ fun ReloadGuardSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.Default.Save, contentDescription = null, tint = IncomeGreen, modifier = Modifier.size(22.dp))
+                Icon(Icons.Default.Save, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (isTr) "Önce Değişiklikleri Kaydet (Önerilen)" else "Save Local Changes First (Recommended)",
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         fontSize = 14.sp
                     )
                     Spacer(modifier = Modifier.height(2.dp))
@@ -513,7 +513,7 @@ fun ReloadGuardSheet(
                             "Writes your local edits to the mounted file first. Conflict protection guards external changes."
                         },
                         fontSize = 12.sp,
-                        color = Color(0xFFC8E6C9)
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                     )
                 }
             }
@@ -522,7 +522,7 @@ fun ReloadGuardSheet(
         // Option 2: Merge with Mounted File (Zero Data Loss)
         Card(
             onClick = onMergeWithFile,
-            colors = CardDefaults.cardColors(containerColor = GnuCashDarkCard),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             border = BorderStroke(1.dp, Color(0xFF42A5F5).copy(alpha = 0.55f)),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
@@ -539,7 +539,7 @@ fun ReloadGuardSheet(
                     Text(
                         text = if (isTr) "Dosyayla Birleştir (Veri Kaybı Yok)" else "Merge with File (No Data Loss)",
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 13.sp
                     )
                     Spacer(modifier = Modifier.height(2.dp))
@@ -576,7 +576,7 @@ fun ReloadGuardSheet(
                     Text(
                         text = if (isTr) "Yerel Değişiklikleri At ve Yenile" else "Discard Local & Reload",
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFFFCDD2),
+                        color = ExpenseRed,
                         fontSize = 13.sp
                     )
                     Spacer(modifier = Modifier.height(2.dp))
@@ -587,7 +587,7 @@ fun ReloadGuardSheet(
                             "Takes an automatic local backup first, then reloads the mounted file from scratch."
                         },
                         fontSize = 11.sp,
-                        color = Color(0xFFEF9A9A)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -872,7 +872,7 @@ fun DriveConflictDialog(
         if (conflict.threeWayConflicts.isNotEmpty() && onMergeWithPerItemChoices == null) {
             Card(
                 onClick = onMergeKeepRemote,
-                colors = CardDefaults.cardColors(containerColor = GnuCashDarkCard),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 border = BorderStroke(1.dp, Color(0xFF42A5F5).copy(alpha = 0.55f)),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
@@ -907,8 +907,8 @@ fun DriveConflictDialog(
         // Option 2: Save as New Copy
         Card(
             onClick = onSaveAsNewCopy,
-            colors = CardDefaults.cardColors(containerColor = GnuCashDarkCard),
-            border = BorderStroke(1.dp, GnuCashDarkDivider),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -924,7 +924,7 @@ fun DriveConflictDialog(
                     Text(
                         text = if (isTr) "Yeni Kopya Olarak Kaydet" else "Save as New Copy",
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 13.sp
                     )
                     Spacer(modifier = Modifier.height(2.dp))
@@ -941,8 +941,8 @@ fun DriveConflictDialog(
         // Option 3: Reload Newer File
         Card(
             onClick = onReloadFromDrive,
-            colors = CardDefaults.cardColors(containerColor = GnuCashDarkCard),
-            border = BorderStroke(1.dp, GnuCashDarkDivider),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -958,7 +958,7 @@ fun DriveConflictDialog(
                     Text(
                         text = if (isTr) "Dışarıdaki Güncel Dosyayı Yükle" else "Reload Newer File",
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 13.sp
                     )
                     Spacer(modifier = Modifier.height(2.dp))
@@ -992,7 +992,7 @@ fun DriveConflictDialog(
                     Text(
                         text = if (isTr) "Yine de Dosyanın Üzerine Yaz" else "Overwrite File Anyway",
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFFFCDD2),
+                        color = ExpenseRed,
                         fontSize = 13.sp
                     )
                     Spacer(modifier = Modifier.height(2.dp))
@@ -1000,7 +1000,7 @@ fun DriveConflictDialog(
                         text = if (isTr) "Üzerine yazmadan önce hem dışarıdaki eski sürümün hem de telefonunuzun yerel güvenlik kopyasını saklar."
                         else "Saves local safety copies of BOTH the current remote file and your local book before overwriting.",
                         fontSize = 11.sp,
-                        color = Color(0xFFEF9A9A)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

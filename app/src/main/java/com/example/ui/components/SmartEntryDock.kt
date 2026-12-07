@@ -168,15 +168,15 @@ fun SmartEntryDock(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
 
-    val sourceAccent = GnuCashOrange
-    val primaryAccent = IncomeGreen
+    val sourceAccent = TransferBlue
+    val primaryAccent = MaterialTheme.colorScheme.primary
     val dateAccent = TransferBlue
     val noteAccent = MaterialTheme.colorScheme.onSurfaceVariant
-    val syntaxVisualTransformation = remember(sourceAccent, dateAccent, noteAccent) {
+    val syntaxVisualTransformation = remember(sourceAccent, primaryAccent, dateAccent, noteAccent) {
         SmartSyntaxVisualTransformation(
             sourceColor = sourceAccent,
             targetColor = IncomeGreen,
-            operatorColor = GnuCashOrange,
+            operatorColor = primaryAccent,
             dateColor = dateAccent,
             noteColor = noteAccent
         )
@@ -544,7 +544,7 @@ fun SmartEntryDock(
                     // Auto Keyboard Switch Pill (Text <-> Calculator)
                     val autoSwitchBg by animateColorAsState(
                         targetValue = if (autoSwitchKeyboard) {
-                            GnuCashOrange.copy(alpha = 0.18f)
+                            MaterialTheme.colorScheme.primaryContainer
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerHigh
                         },
@@ -571,14 +571,14 @@ fun SmartEntryDock(
                             Icon(
                                 imageVector = Icons.Default.Bolt,
                                 contentDescription = if (isTurkish) "Otomatik Klavye Değişimi" else "Auto Keyboard Switch",
-                                tint = if (autoSwitchKeyboard) GnuCashOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (autoSwitchKeyboard) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
                                 text = if (isTurkish) "Oto" else "Auto",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (autoSwitchKeyboard) GnuCashOrange else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (autoSwitchKeyboard) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -587,7 +587,7 @@ fun SmartEntryDock(
                         val symbolColor = when (spec.tone) {
                             OperatorTone.SOURCE -> sourceAccent
                             OperatorTone.TARGET -> IncomeGreen
-                            OperatorTone.FLOW -> GnuCashOrange
+                            OperatorTone.FLOW -> MaterialTheme.colorScheme.primary
                             OperatorTone.DATE -> dateAccent
                             OperatorTone.NOTE -> noteAccent
                         }
@@ -646,7 +646,7 @@ fun SmartEntryDock(
                 ) {
                     val calcToggleBg by animateColorAsState(
                         targetValue = if (showCalculator) {
-                            GnuCashOrange
+                            GnuCashGreen
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerHighest
                         },
@@ -771,9 +771,9 @@ fun SmartEntryDock(
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    focusedBorderColor = GnuCashOrange,
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
                                     unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                    cursorColor = GnuCashOrange
+                                    cursorColor = MaterialTheme.colorScheme.primary
                                 ),
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Text,
@@ -919,7 +919,7 @@ fun SmartEntryDock(
                 ) {
                     Text(
                         text = if (isTurkish) "Seç" else "Select",
-                        color = GnuCashOrange,
+                        color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -1013,7 +1013,7 @@ private fun LiveSmartPreviewCard(
                             onClick = { onTogglePicker(PreviewPickerMode.SOURCE) },
                             shape = RoundedCornerShape(10.dp),
                             color = if (pickerMode == PreviewPickerMode.SOURCE) {
-                                GnuCashOrange.copy(alpha = 0.25f)
+                                MaterialTheme.colorScheme.primaryContainer
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerHighest
                             },
@@ -1026,7 +1026,11 @@ private fun LiveSmartPreviewCard(
                                 text = "@$fromName ▾",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = if (pickerMode == PreviewPickerMode.SOURCE) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
@@ -1037,7 +1041,7 @@ private fun LiveSmartPreviewCard(
                         Surface(
                             onClick = { onSwapFlow(fromName, toName) },
                             shape = RoundedCornerShape(8.dp),
-                            color = GnuCashOrange.copy(alpha = 0.16f),
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             modifier = Modifier
                                 .size(28.dp)
                                 .testTag("preview_swap_direction_button")
@@ -1046,7 +1050,7 @@ private fun LiveSmartPreviewCard(
                                 Icon(
                                     imageVector = Icons.Default.SwapHoriz,
                                     contentDescription = if (isTurkish) "Yönü Değiştir" else "Swap Flow",
-                                    tint = GnuCashOrange,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -1195,7 +1199,7 @@ private fun LiveSmartPreviewCard(
                         Surface(
                             onClick = onEvaluateMath,
                             shape = RoundedCornerShape(8.dp),
-                            color = GnuCashOrange.copy(alpha = 0.18f),
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             modifier = Modifier.testTag("preview_math_collapse_pill")
                         ) {
                             Row(
@@ -1206,7 +1210,7 @@ private fun LiveSmartPreviewCard(
                                 Icon(
                                     imageVector = Icons.Default.Calculate,
                                     contentDescription = null,
-                                    tint = GnuCashOrange,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(11.dp)
                                 )
                                 Text(
@@ -1214,7 +1218,7 @@ private fun LiveSmartPreviewCard(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = GnuCashOrange
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                             }
                         }
@@ -1402,7 +1406,7 @@ private fun LiveSmartPreviewCard(
                     Icon(
                         imageVector = if (shownMath != null) Icons.Default.Calculate else Icons.Default.Bolt,
                         contentDescription = null,
-                        tint = GnuCashOrange,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
@@ -1433,10 +1437,10 @@ private fun SuggestionChipItem(
     val accent = when (suggestion.kind) {
         SuggestionKind.SOURCE_ACCOUNT -> primaryAccent
         SuggestionKind.TARGET_ACCOUNT -> IncomeGreen
-        SuggestionKind.FOLDER_DRILLDOWN -> GnuCashOrange
-        SuggestionKind.MERCHANT_RULE -> GnuCashOrange
+        SuggestionKind.FOLDER_DRILLDOWN -> MaterialTheme.colorScheme.primary
+        SuggestionKind.MERCHANT_RULE -> MaterialTheme.colorScheme.primary
         SuggestionKind.DATE_SHORTCUT -> dateAccent
-        SuggestionKind.ACTION_HINT -> GnuCashOrange
+        SuggestionKind.ACTION_HINT -> MaterialTheme.colorScheme.primary
     }
 
     Surface(
@@ -1457,7 +1461,7 @@ private fun SuggestionChipItem(
                 SuggestionKind.FOLDER_DRILLDOWN -> Icon(
                     imageVector = Icons.Default.Folder,
                     contentDescription = null,
-                    tint = GnuCashOrange,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(14.dp)
                 )
                 SuggestionKind.DATE_SHORTCUT -> Icon(
@@ -1534,7 +1538,7 @@ private fun InlineCalculatorKeyboard(
                 Surface(
                     onClick = onSwitchToText,
                     shape = RoundedCornerShape(50),
-                    color = GnuCashOrange.copy(alpha = 0.22f),
+                    color = GnuCashGreen.copy(alpha = 0.28f),
                     modifier = Modifier
                         .height(32.dp)
                         .testTag("calc_switch_text_button")
@@ -1548,7 +1552,7 @@ private fun InlineCalculatorKeyboard(
                             fontFamily = SpaceGroteskFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
-                            color = GnuCashOrange
+                            color = IncomeGreen
                         )
                     }
                 }
@@ -1569,7 +1573,7 @@ private fun InlineCalculatorKeyboard(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
-                                color = GnuCashOrange
+                                color = IncomeGreen
                             )
                         }
                     }

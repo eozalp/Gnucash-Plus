@@ -228,7 +228,7 @@ fun VoiceAiScreen(
                 item {
                     SectionLabelRow(
                         title = "${strings.confirmWidgetsHeader} (${pendingProposals.size})",
-                        accentColor = GnuCashOrange
+                        accentColor = MaterialTheme.colorScheme.primary
                     )
                 }
 
@@ -490,7 +490,7 @@ private fun SmartSyntaxStudioCard(
                     Icon(
                         imageVector = Icons.Default.Code,
                         contentDescription = null,
-                        tint = GnuCashOrange,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
@@ -507,7 +507,7 @@ private fun SmartSyntaxStudioCard(
                     onClick = onToggleExpand,
                     shape = RoundedCornerShape(10.dp),
                     color = if (expanded) {
-                        GnuCashOrange.copy(alpha = 0.2f)
+                        MaterialTheme.colorScheme.primaryContainer
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     },
@@ -522,12 +522,12 @@ private fun SmartSyntaxStudioCard(
                             text = if (expanded) (if (isTurkish) "Gizle" else "Hide") else (if (isTurkish) "Göster" else "Show"),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (expanded) GnuCashOrange else MaterialTheme.colorScheme.onSurface
+                            color = if (expanded) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                         )
                         Icon(
                             imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                             contentDescription = null,
-                            tint = if (expanded) GnuCashOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (expanded) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -577,7 +577,7 @@ private fun SmartSyntaxStudioCard(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = GnuCashOrange
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
                                     text = if (isTurkish) ex.descTr else ex.descEn,
@@ -654,7 +654,7 @@ private fun VoiceStudioEmptyCard(
                     Icon(
                         imageVector = Icons.Default.Bolt,
                         contentDescription = title,
-                        tint = GnuCashOrange,
+                        tint = Color.White,
                         modifier = Modifier.size(26.dp)
                     )
                 }
@@ -673,12 +673,12 @@ private fun VoiceStudioEmptyCard(
             )
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = GnuCashOrange.copy(alpha = 0.15f)
+                color = MaterialTheme.colorScheme.primaryContainer
             ) {
                 Text(
                     text = hint,
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = GnuCashOrange,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                 )
@@ -767,7 +767,7 @@ private fun VoiceMemoQueueItem(
 
             if (memo.status == VoiceMemoStatus.FAILED || memo.status == VoiceMemoStatus.PENDING) {
                 IconButton(onClick = onRetry) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Retry", tint = GnuCashOrange)
+                    Icon(Icons.Default.Refresh, contentDescription = "Retry", tint = MaterialTheme.colorScheme.primary)
                 }
             }
             IconButton(onClick = onDelete) {

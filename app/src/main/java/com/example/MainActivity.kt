@@ -428,7 +428,8 @@ class MainActivity : ComponentActivity() {
                         val rootNavKey = RootNavKey(
                             bucket = activeBucket,
                             accountId = if (activeBucket == NavBucket.REGISTER) selectedAccountId else null,
-                            accountDepth = if (activeBucket == NavBucket.REGISTER) (accountDepthMap[selectedAccountId] ?: 0) else 0
+                            accountDepth = if (activeBucket == NavBucket.REGISTER) (accountDepthMap[selectedAccountId] ?: 0) else 0,
+                            editorRequest = if (activeBucket == NavBucket.EDITOR) transactionEditorRequest else null
                         )
 
                         BackHandler(enabled = drawerState.isOpen) {
@@ -488,6 +489,7 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 AnimatedContent(
                                     targetState = rootNavKey,
+                                    modifier = Modifier.fillMaxSize(),
                                     transitionSpec = {
                                         when {
                                             targetState.bucket == NavBucket.EDITOR -> AlvetakMotion.modalSlideUpTransition()
@@ -514,7 +516,7 @@ class MainActivity : ComponentActivity() {
                                 ) { nav ->
                                     when (nav.bucket) {
                                         NavBucket.EDITOR -> {
-                                            val req = transactionEditorRequest
+                                            val req = nav.editorRequest ?: transactionEditorRequest
                                             if (req != null) {
                                                 TransactionEditorScreen(
                                                     contextAccountId = req.contextAccountId,
@@ -783,10 +785,10 @@ class MainActivity : ComponentActivity() {
                                                                         BadgedBox(
                                                                             badge = {
                                                                                 Badge(
-                                                                                    containerColor = GnuCashOrange,
-                                                                                    contentColor = Color.White
+                                                                                    containerColor = Color.White,
+                                                                                    contentColor = GnuCashGreen
                                                                                 ) {
-                                                                                    Text(pendingProposals.size.toString(), fontSize = 10.sp)
+                                                                                    Text(pendingProposals.size.toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                                                                 }
                                                                             }
                                                                         ) {
@@ -915,6 +917,12 @@ class MainActivity : ComponentActivity() {
                                                                 onToggleReconciliation = { split ->
                                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                                     viewModel.toggleReconciledState(split)
+                                                                },
+                                                                onOpenTransactionEditor = { ctxAccId, editTxn ->
+                                                                    viewModel.openTransactionEditor(
+                                                                        contextAccountId = ctxAccId,
+                                                                        editingTransaction = editTxn
+                                                                    )
                                                                 }
                                                             )
                                                         }
@@ -1227,7 +1235,8 @@ private enum class NavBucket {
 private data class RootNavKey(
     val bucket: NavBucket,
     val accountId: String? = null,
-    val accountDepth: Int = 0
+    val accountDepth: Int = 0,
+    val editorRequest: com.example.ui.viewmodel.TransactionEditorRequest? = null
 )
 
 /**
@@ -1331,7 +1340,7 @@ private fun GnuCashDrawerSheet(
                     DropdownMenu(
                         expanded = bookMenuExpanded,
                         onDismissRequest = { bookMenuExpanded = false },
-                        containerColor = Color(0xFF2B2B2B),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.width(268.dp)
                     ) {
                         books.forEach { book ->
@@ -1340,7 +1349,7 @@ private fun GnuCashDrawerSheet(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
                                             text = book.name,
-                                            color = if (book.id == activeBook.id) GnuCashOrange else Color.White,
+                                            color = if (book.id == activeBook.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                             fontSize = 14.sp,
                                             fontWeight = if (book.id == activeBook.id) FontWeight.SemiBold else FontWeight.Normal,
                                             maxLines = 1,
@@ -1352,14 +1361,14 @@ private fun GnuCashDrawerSheet(
                                             Icon(
                                                 imageVector = Icons.Default.CloudDone,
                                                 contentDescription = null,
-                                                tint = Color(0xFF81C784),
+                                                tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(14.dp)
                                             )
                                         }
                                     }
                                 },
                                 trailingIcon = if (book.id == activeBook.id) {
-                                    { Icon(Icons.Default.Check, contentDescription = null, tint = GnuCashOrange, modifier = Modifier.size(18.dp)) }
+                                    { Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) }
                                 } else null,
                                 onClick = {
                                     bookMenuExpanded = false
@@ -1367,12 +1376,12 @@ private fun GnuCashDrawerSheet(
                                 }
                             )
                         }
-                        HorizontalDivider(color = GnuCashDarkDivider)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         DropdownMenuItem(
                             text = {
                                 Text(
                                     text = if (isTr) "Defterleri Yönet..." else "Manage Books...",
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     fontSize = 14.sp
                                 )
                             },
@@ -1461,7 +1470,7 @@ private fun GnuCashDrawerSheet(
                 label = if (isTr) "Akıllı Giriş" else "Smart Input",
                 selected = currentScreen == AppScreen.VOICE_AI,
                 badgeCount = pendingProposalCount,
-                iconTint = GnuCashOrange,
+                iconTint = MaterialTheme.colorScheme.primary,
                 testTag = "drawer_nav_smart_input",
                 onClick = { onNavigate(AppScreen.VOICE_AI) }
             )
@@ -1480,7 +1489,7 @@ private fun GnuCashDrawerSheet(
                 onClick = onOpenExport
             )
 
-            HorizontalDivider(color = GnuCashDarkDivider, modifier = Modifier.padding(vertical = 8.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(vertical = 8.dp))
 
             DrawerNavRow(
                 icon = Icons.Default.AccountTree,
@@ -1511,7 +1520,7 @@ private fun GnuCashDrawerSheet(
                 onClick = { onNavigate(AppScreen.SCHEDULED) }
             )
 
-            HorizontalDivider(color = GnuCashDarkDivider, modifier = Modifier.padding(vertical = 8.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(vertical = 8.dp))
 
             DrawerNavRow(
                 icon = Icons.Default.Settings,
@@ -1581,11 +1590,11 @@ private fun DrawerNavRow(
         if (badgeCount > 0) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = GnuCashOrange
+                color = MaterialTheme.colorScheme.primary
             ) {
                 Text(
                     text = badgeCount.toString(),
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onPrimary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
@@ -1619,7 +1628,7 @@ private fun ManageBooksDialog(
         onDismissRequest = onDismiss,
         title = if (isTr) "Defterleri Yönet" else "Manage Books",
         titleIcon = Icons.Default.AccountTree,
-        titleIconTint = GnuCashOrange,
+        titleIconTint = MaterialTheme.colorScheme.primary,
         scrollable = true
     ) {
         books.forEach { book ->
@@ -1628,7 +1637,7 @@ private fun ManageBooksDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (isActive) GnuCashGreen.copy(alpha = 0.24f) else GnuCashDarkCard)
+                    .background(if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer)
                     .clickable {
                         onSwitchBook(book.id)
                         onDismiss()
@@ -1643,7 +1652,7 @@ private fun ManageBooksDialog(
                     ) {
                         Text(
                             text = book.name,
-                            color = if (isActive) GnuCashOrange else Color.White,
+                            color = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                             fontSize = 14.sp,
                             maxLines = 1,
@@ -1651,12 +1660,12 @@ private fun ManageBooksDialog(
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         Surface(
-                            color = GnuCashOrange.copy(alpha = 0.16f),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                             shape = RoundedCornerShape(6.dp)
                         ) {
                             Text(
                                 text = book.ledgerCurrency,
-                                color = GnuCashOrange,
+                                color = MaterialTheme.colorScheme.primary,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1671,7 +1680,7 @@ private fun ManageBooksDialog(
                     if (sub != null) {
                         Text(
                             text = sub,
-                            color = Color(0xFF9E9E9E),
+                            color = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1685,7 +1694,12 @@ private fun ManageBooksDialog(
                     },
                     modifier = Modifier.size(38.dp)
                 ) {
-                    Icon(Icons.Default.Edit, contentDescription = "Rename", tint = Color(0xFFBDBDBD), modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Default.Edit,
+                        contentDescription = "Rename",
+                        tint = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
                 if (books.size > 1) {
                     IconButton(
@@ -1698,7 +1712,7 @@ private fun ManageBooksDialog(
             }
         }
 
-        HorizontalDivider(color = GnuCashDarkDivider)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
@@ -1707,7 +1721,7 @@ private fun ManageBooksDialog(
                 } else {
                     "Default ledger currency (locked once created):"
                 },
-                color = Color(0xFFBDBDBD),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp
             )
             Row(
@@ -1721,10 +1735,10 @@ private fun ManageBooksDialog(
                         selected = newBookCurrency.equals(curr.code, ignoreCase = true),
                         onClick = { newBookCurrency = curr.code },
                         colors = FilterChipDefaults.filterChipColors(
-                            containerColor = GnuCashDarkCard,
-                            labelColor = Color(0xFFE0E0E0),
-                            selectedContainerColor = GnuCashGreen.copy(alpha = 0.28f),
-                            selectedLabelColor = Color.White
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
                         ),
                         label = { Text("${curr.code} (${curr.symbol.trim()})", fontSize = 12.sp) }
                     )
@@ -1755,14 +1769,14 @@ private fun ManageBooksDialog(
                 },
                 enabled = newBookName.isNotBlank(),
                 shape = RoundedCornerShape(12.dp),
-                color = if (newBookName.isNotBlank()) GnuCashGreen else GnuCashDarkCard,
+                color = if (newBookName.isNotBlank()) GnuCashGreen else MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier.size(50.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         Icons.Default.Add,
                         contentDescription = "Create Book",
-                        tint = if (newBookName.isNotBlank()) Color.White else Color(0xFF757575)
+                        tint = if (newBookName.isNotBlank()) Color.White else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                     )
                 }
             }
@@ -1774,14 +1788,14 @@ private fun ManageBooksDialog(
             onDismissRequest = { renamingBook = null },
             title = if (isTr) "Defteri Yeniden Adlandır" else "Rename Book",
             titleIcon = Icons.Default.Edit,
-            titleIconTint = GnuCashOrange,
+            titleIconTint = MaterialTheme.colorScheme.primary,
             footer = {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(onClick = { renamingBook = null }) {
-                        Text(strings.cancel, color = Color(0xFF9E9E9E))
+                        Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     androidx.compose.material3.Button(

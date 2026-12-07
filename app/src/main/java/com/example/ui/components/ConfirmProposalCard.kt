@@ -119,12 +119,12 @@ fun ConfirmProposalWidget(
         label = "proposalCardBg"
     )
     val stripAccent by animateColorAsState(
-        targetValue = if (proposal.isSelected) GnuCashOrange else MaterialTheme.colorScheme.outlineVariant,
+        targetValue = if (proposal.isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
         animationSpec = tween(200),
         label = "proposalStripAccent"
     )
     val checkboxBg by animateColorAsState(
-        targetValue = if (proposal.isSelected) GnuCashOrange else MaterialTheme.colorScheme.surfaceContainerHighest,
+        targetValue = if (proposal.isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
         animationSpec = tween(180),
         label = "proposalCheckboxBg"
     )
@@ -188,7 +188,7 @@ fun ConfirmProposalWidget(
                                 Icon(
                                     imageVector = Icons.Default.Check,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
@@ -344,9 +344,9 @@ fun ConfirmProposalWidget(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                         val editFieldColors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = GnuCashOrange,
-                            focusedLabelColor = GnuCashOrange,
-                            cursorColor = GnuCashOrange,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            focusedLabelColor = MaterialTheme.colorScheme.primary,
+                            cursorColor = MaterialTheme.colorScheme.primary,
                             unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
                         )
 

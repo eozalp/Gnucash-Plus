@@ -5,8 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,12 +17,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -476,11 +481,13 @@ fun InteractiveMonthlyFlowChart(
     val maxBarVal = remember(bars) {
         bars.maxOf { max(it.incomeCents, it.expenseCents) }.coerceAtLeast(100L)
     }
+    val hasYearSuffix = remember(bars) { bars.any { it.shortLabel.contains("'") } }
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     val highlightBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
+    val scrollState = rememberScrollState()
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Selected month readout banner
+        // Fixed selected-month readout banner (stays pinned while horizontally scrolling bars)
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -490,11 +497,25 @@ fun InteractiveMonthlyFlowChart(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(
-                    text = activeBar.fullLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = activeBar.fullLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (bars.size > 6) {
+                        Text(
+                            text = "↔ ${safeIdx + 1}/${bars.size}",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -510,127 +531,156 @@ fun InteractiveMonthlyFlowChart(
             }
         }
 
-        // Interactive Canvas for bars + gold net-flow overlay
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(172.dp)
-                .pointerInput(bars.size) {
-                    detectTapGestures { offset ->
-                        val slotW = size.width.toFloat() / bars.size.toFloat()
-                        selectedIdx = (offset.x / slotW).toInt().coerceIn(0, bars.lastIndex)
-                    }
-                }
-        ) {
-            val padTop = 10.dp.toPx()
-            val padBottom = 6.dp.toPx()
-            val chartH = (size.height - padTop - padBottom).coerceAtLeast(1f)
-            val slotW = size.width / bars.size.toFloat()
+        // Horizontally scrollable chart + aligned month labels when range exceeds viewport
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val minSlotWidth = if (hasYearSuffix) 58.dp else 52.dp
+            val neededWidth = minSlotWidth * bars.size
+            val isScrollable = neededWidth > maxWidth
+            val chartWidth = if (isScrollable) neededWidth else maxWidth
 
-            // Gridlines
-            val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-            for (i in 0..3) {
-                val y = padTop + chartH * (i / 3f)
-                drawLine(
-                    color = gridColor,
-                    start = Offset(0f, y),
-                    end = Offset(size.width, y),
-                    strokeWidth = 1.dp.toPx(),
-                    pathEffect = dash
-                )
-            }
-
-            val netPoints = ArrayList<Offset>(bars.size)
-            val minNet = bars.minOf { it.netCents }.coerceAtMost(0L)
-            val maxNet = bars.maxOf { it.netCents }.coerceAtLeast(maxBarVal / 2L)
-            val netSpan = max(maxNet - minNet, 100L).toFloat()
-
-            bars.forEachIndexed { idx, bar ->
-                val slotLeft = idx * slotW
-                if (idx == safeIdx) {
-                    drawRoundRect(
-                        color = highlightBg,
-                        topLeft = Offset(slotLeft + 2.dp.toPx(), padTop - 4.dp.toPx()),
-                        size = Size((slotW - 4.dp.toPx()).coerceAtLeast(4f), chartH + 8.dp.toPx()),
-                        cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
-                    )
-                }
-
-                val barW = ((slotW * 0.34f).coerceIn(4.dp.toPx(), 14.dp.toPx()))
-                val gap = 2.dp.toPx()
-                val centerX = slotLeft + slotW / 2f
-
-                val incH = ((bar.incomeCents.toFloat() / maxBarVal.toFloat()) * chartH).coerceAtLeast(if (bar.incomeCents > 0) 3.dp.toPx() else 0f)
-                val expH = ((bar.expenseCents.toFloat() / maxBarVal.toFloat()) * chartH).coerceAtLeast(if (bar.expenseCents > 0) 3.dp.toPx() else 0f)
-
-                val alpha = if (idx == safeIdx) 1f else 0.72f
-                if (incH > 0f) {
-                    drawRoundRect(
-                        color = IncomeGreen.copy(alpha = alpha),
-                        topLeft = Offset(centerX - barW - gap / 2f, padTop + chartH - incH),
-                        size = Size(barW, incH),
-                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                    )
-                }
-                if (expH > 0f) {
-                    drawRoundRect(
-                        color = ExpenseRed.copy(alpha = alpha),
-                        topLeft = Offset(centerX + gap / 2f, padTop + chartH - expH),
-                        size = Size(barW, expH),
-                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                    )
-                }
-
-                val normNet = ((bar.netCents - minNet).toFloat() / netSpan).coerceIn(0f, 1f)
-                val netY = padTop + chartH * (1f - normNet * 0.85f - 0.08f)
-                netPoints.add(Offset(centerX, netY))
-            }
-
-            // Gold Net-Flow Overlay Line
-            if (netPoints.size >= 2) {
-                val path = Path().apply {
-                    moveTo(netPoints.first().x, netPoints.first().y)
-                    for (i in 1 until netPoints.size) {
-                        val prev = netPoints[i - 1]
-                        val curr = netPoints[i]
-                        val midX = (prev.x + curr.x) * 0.5f
-                        cubicTo(midX, prev.y, midX, curr.y, curr.x, curr.y)
-                    }
-                }
-                drawPath(
-                    path = path,
-                    color = GoldenCoin,
-                    style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-                netPoints.forEachIndexed { idx, pt ->
-                    drawCircle(
-                        color = GoldenCoin,
-                        radius = if (idx == safeIdx) 5.dp.toPx() else 3.dp.toPx(),
-                        center = pt
-                    )
+            LaunchedEffect(bars, isScrollable) {
+                if (isScrollable) {
+                    scrollState.scrollTo(scrollState.maxValue)
+                } else {
+                    scrollState.scrollTo(0)
                 }
             }
-        }
 
-        // Tappable month labels
-        Row(modifier = Modifier.fillMaxWidth()) {
-            bars.forEachIndexed { idx, bar ->
-                val isSelected = idx == safeIdx
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { selectedIdx = idx }
-                        .padding(vertical = 2.dp),
-                    contentAlignment = Alignment.Center
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (isScrollable) Modifier.horizontalScroll(scrollState) else Modifier)
+            ) {
+                Column(
+                    modifier = Modifier.width(chartWidth),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = bar.shortLabel,
-                        fontSize = if (bars.size > 8) 9.sp else 11.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isSelected) ForestGreenPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
+                    // Interactive Canvas for bars + gold net-flow overlay
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(172.dp)
+                            .pointerInput(bars.size) {
+                                detectTapGestures { offset ->
+                                    val slotW = size.width.toFloat() / bars.size.toFloat()
+                                    selectedIdx = (offset.x / slotW).toInt().coerceIn(0, bars.lastIndex)
+                                }
+                            }
+                    ) {
+                        val padTop = 10.dp.toPx()
+                        val padBottom = 6.dp.toPx()
+                        val chartH = (size.height - padTop - padBottom).coerceAtLeast(1f)
+                        val slotW = size.width / bars.size.toFloat()
+
+                        // Gridlines
+                        val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                        for (i in 0..3) {
+                            val y = padTop + chartH * (i / 3f)
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(0f, y),
+                                end = Offset(size.width, y),
+                                strokeWidth = 1.dp.toPx(),
+                                pathEffect = dash
+                            )
+                        }
+
+                        val netPoints = ArrayList<Offset>(bars.size)
+                        val minNet = bars.minOf { it.netCents }.coerceAtMost(0L)
+                        val maxNet = bars.maxOf { it.netCents }.coerceAtLeast(maxBarVal / 2L)
+                        val netSpan = max(maxNet - minNet, 100L).toFloat()
+
+                        bars.forEachIndexed { idx, bar ->
+                            val slotLeft = idx * slotW
+                            val centerX = slotLeft + slotW / 2f
+                            val highlightW = min(slotW - 4.dp.toPx(), 92.dp.toPx()).coerceAtLeast(4f)
+                            if (idx == safeIdx) {
+                                drawRoundRect(
+                                    color = highlightBg,
+                                    topLeft = Offset(centerX - highlightW / 2f, padTop - 4.dp.toPx()),
+                                    size = Size(highlightW, chartH + 8.dp.toPx()),
+                                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+                                )
+                            }
+
+                            val maxBarWidth = if (bars.size <= 2) 22.dp.toPx() else 14.dp.toPx()
+                            val barW = (slotW * 0.34f).coerceIn(6.dp.toPx(), maxBarWidth)
+                            val gap = if (bars.size <= 2) 6.dp.toPx() else 2.5.dp.toPx()
+
+                            val incH = ((bar.incomeCents.toFloat() / maxBarVal.toFloat()) * chartH).coerceAtLeast(if (bar.incomeCents > 0) 3.dp.toPx() else 0f)
+                            val expH = ((bar.expenseCents.toFloat() / maxBarVal.toFloat()) * chartH).coerceAtLeast(if (bar.expenseCents > 0) 3.dp.toPx() else 0f)
+
+                            val alpha = if (idx == safeIdx) 1f else 0.72f
+                            if (incH > 0f) {
+                                drawRoundRect(
+                                    color = IncomeGreen.copy(alpha = alpha),
+                                    topLeft = Offset(centerX - barW - gap / 2f, padTop + chartH - incH),
+                                    size = Size(barW, incH),
+                                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                                )
+                            }
+                            if (expH > 0f) {
+                                drawRoundRect(
+                                    color = ExpenseRed.copy(alpha = alpha),
+                                    topLeft = Offset(centerX + gap / 2f, padTop + chartH - expH),
+                                    size = Size(barW, expH),
+                                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                                )
+                            }
+
+                            val normNet = ((bar.netCents - minNet).toFloat() / netSpan).coerceIn(0f, 1f)
+                            val netY = padTop + chartH * (1f - normNet * 0.85f - 0.08f)
+                            netPoints.add(Offset(centerX, netY))
+                        }
+
+                        // Gold Net-Flow Overlay Line + Points
+                        if (netPoints.size >= 2) {
+                            val path = Path().apply {
+                                moveTo(netPoints.first().x, netPoints.first().y)
+                                for (i in 1 until netPoints.size) {
+                                    val prev = netPoints[i - 1]
+                                    val curr = netPoints[i]
+                                    val midX = (prev.x + curr.x) * 0.5f
+                                    cubicTo(midX, prev.y, midX, curr.y, curr.x, curr.y)
+                                }
+                            }
+                            drawPath(
+                                path = path,
+                                color = GoldenCoin,
+                                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            )
+                        }
+                        netPoints.forEachIndexed { idx, pt ->
+                            drawCircle(
+                                color = GoldenCoin,
+                                radius = if (idx == safeIdx) 5.dp.toPx() else 3.dp.toPx(),
+                                center = pt
+                            )
+                        }
+                    }
+
+                    // Tappable month labels aligned 1:1 with chart columns
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        bars.forEachIndexed { idx, bar ->
+                            val isSelected = idx == safeIdx
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { selectedIdx = idx }
+                                    .padding(vertical = 2.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = bar.shortLabel,
+                                    fontSize = if (hasYearSuffix) 10.sp else 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSelected) ForestGreenPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

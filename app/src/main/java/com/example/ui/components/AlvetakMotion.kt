@@ -97,78 +97,104 @@ object AlvetakMotion {
         stiffness = Spring.StiffnessMedium
     )
 
-    /** Subtle horizontal drill-in (Accounts -> Register -> Sub-account). Zero scaling. */
+    /** Subtle horizontal drill-in (Accounts -> Register -> Sub-account). Zero scaling or size-clipping. */
     fun drillInTransition(): ContentTransform =
-        (slideInHorizontally(
-            animationSpec = tween(180, easing = EmphasizedDecelerate),
-            initialOffsetX = { fullWidth -> (fullWidth * 0.05f).toInt() }
-        ) + fadeIn(
-            animationSpec = tween(150, easing = EmphasizedDecelerate)
-        )) togetherWith (slideOutHorizontally(
-            animationSpec = tween(140, easing = EmphasizedAccelerate),
-            targetOffsetX = { fullWidth -> -(fullWidth * 0.02f).toInt() }
-        ) + fadeOut(
-            animationSpec = tween(110, easing = FastOutLinearInEasing)
-        ))
-
-    /** Subtle horizontal back navigation. Zero scaling. */
-    fun drillOutTransition(): ContentTransform =
-        (slideInHorizontally(
-            animationSpec = tween(170, easing = EmphasizedDecelerate),
-            initialOffsetX = { fullWidth -> -(fullWidth * 0.03f).toInt() }
-        ) + fadeIn(
-            animationSpec = tween(140, easing = EmphasizedDecelerate)
-        )) togetherWith (slideOutHorizontally(
-            animationSpec = tween(140, easing = EmphasizedAccelerate),
-            targetOffsetX = { fullWidth -> (fullWidth * 0.05f).toInt() }
-        ) + fadeOut(
-            animationSpec = tween(110, easing = FastOutLinearInEasing)
-        ))
-
-    /** Calm vertical rise for full-screen Transaction Editor. Zero background shrink. */
-    fun modalSlideUpTransition(): ContentTransform =
-        (slideInVertically(
-            animationSpec = tween(190, easing = EmphasizedDecelerate),
-            initialOffsetY = { fullHeight -> (fullHeight * 0.04f).toInt() }
-        ) + fadeIn(
-            animationSpec = tween(150, easing = EmphasizedDecelerate)
-        )) togetherWith fadeOut(
-            animationSpec = tween(110, easing = FastOutLinearInEasing)
+        ContentTransform(
+            targetContentEnter = slideInHorizontally(
+                animationSpec = tween(180, easing = EmphasizedDecelerate),
+                initialOffsetX = { fullWidth -> (fullWidth * 0.05f).toInt() }
+            ) + fadeIn(
+                animationSpec = tween(150, easing = EmphasizedDecelerate)
+            ),
+            initialContentExit = slideOutHorizontally(
+                animationSpec = tween(140, easing = EmphasizedAccelerate),
+                targetOffsetX = { fullWidth -> -(fullWidth * 0.02f).toInt() }
+            ) + fadeOut(
+                animationSpec = tween(110, easing = FastOutLinearInEasing)
+            ),
+            sizeTransform = null
         )
 
-    /** Calm downward dismiss for Transaction Editor. */
-    fun modalSlideDownTransition(): ContentTransform =
-        fadeIn(
-            animationSpec = tween(150, easing = EmphasizedDecelerate)
-        ) togetherWith (slideOutVertically(
-            animationSpec = tween(150, easing = EmphasizedAccelerate),
-            targetOffsetY = { fullHeight -> (fullHeight * 0.04f).toInt() }
-        ) + fadeOut(
-            animationSpec = tween(110, easing = FastOutLinearInEasing)
-        ))
+    /** Subtle horizontal back navigation. Zero scaling or size-clipping. */
+    fun drillOutTransition(): ContentTransform =
+        ContentTransform(
+            targetContentEnter = slideInHorizontally(
+                animationSpec = tween(170, easing = EmphasizedDecelerate),
+                initialOffsetX = { fullWidth -> -(fullWidth * 0.03f).toInt() }
+            ) + fadeIn(
+                animationSpec = tween(140, easing = EmphasizedDecelerate)
+            ),
+            initialContentExit = slideOutHorizontally(
+                animationSpec = tween(140, easing = EmphasizedAccelerate),
+                targetOffsetX = { fullWidth -> (fullWidth * 0.05f).toInt() }
+            ) + fadeOut(
+                animationSpec = tween(110, easing = FastOutLinearInEasing)
+            ),
+            sizeTransform = null
+        )
 
-    /** Crisp crossfade with minimal settle for top-level drawer switches. */
+    /** Calm vertical rise for full-screen Transaction Editor. Zero top-left size clip. */
+    fun modalSlideUpTransition(): ContentTransform =
+        ContentTransform(
+            targetContentEnter = slideInVertically(
+                animationSpec = tween(180, easing = EmphasizedDecelerate),
+                initialOffsetY = { fullHeight -> (fullHeight * 0.05f).toInt() }
+            ) + fadeIn(
+                animationSpec = tween(140, easing = EmphasizedDecelerate)
+            ),
+            initialContentExit = fadeOut(
+                animationSpec = tween(110, easing = FastOutLinearInEasing)
+            ),
+            targetContentZIndex = 1f,
+            sizeTransform = null
+        )
+
+    /** Calm vertical dismiss for Transaction Editor — slides straight down cleanly over the screen below. */
+    fun modalSlideDownTransition(): ContentTransform =
+        ContentTransform(
+            targetContentEnter = fadeIn(
+                animationSpec = tween(140, easing = EmphasizedDecelerate)
+            ),
+            initialContentExit = slideOutVertically(
+                animationSpec = tween(160, easing = EmphasizedAccelerate),
+                targetOffsetY = { fullHeight -> (fullHeight * 0.06f).toInt() }
+            ) + fadeOut(
+                animationSpec = tween(130, easing = FastOutLinearInEasing)
+            ),
+            targetContentZIndex = -1f,
+            sizeTransform = null
+        )
+
+    /** Crisp crossfade with minimal settle for top-level drawer/bottom-nav switches. */
     fun drawerDestinationTransition(): ContentTransform =
-        fadeIn(
-            animationSpec = tween(150, easing = EmphasizedDecelerate)
-        ) togetherWith fadeOut(
-            animationSpec = tween(100, easing = FastOutLinearInEasing)
+        ContentTransform(
+            targetContentEnter = fadeIn(
+                animationSpec = tween(150, easing = EmphasizedDecelerate)
+            ),
+            initialContentExit = fadeOut(
+                animationSpec = tween(100, easing = FastOutLinearInEasing)
+            ),
+            sizeTransform = null
         )
 
     /** Understated directional whisper for tab & mode switches. */
     fun tabSlideTransition(forward: Boolean): ContentTransform {
         val dir = if (forward) 1 else -1
-        return (slideInHorizontally(
-            animationSpec = tween(160, easing = EmphasizedDecelerate),
-            initialOffsetX = { fullWidth -> (fullWidth * 0.035f * dir).toInt() }
-        ) + fadeIn(
-            animationSpec = tween(140, easing = EmphasizedDecelerate)
-        )) togetherWith (slideOutHorizontally(
-            animationSpec = tween(120, easing = EmphasizedAccelerate),
-            targetOffsetX = { fullWidth -> -(fullWidth * 0.025f * dir).toInt() }
-        ) + fadeOut(
-            animationSpec = tween(90, easing = FastOutLinearInEasing)
-        ))
+        return ContentTransform(
+            targetContentEnter = slideInHorizontally(
+                animationSpec = tween(160, easing = EmphasizedDecelerate),
+                initialOffsetX = { fullWidth -> (fullWidth * 0.035f * dir).toInt() }
+            ) + fadeIn(
+                animationSpec = tween(140, easing = EmphasizedDecelerate)
+            ),
+            initialContentExit = slideOutHorizontally(
+                animationSpec = tween(120, easing = EmphasizedAccelerate),
+                targetOffsetX = { fullWidth -> -(fullWidth * 0.025f * dir).toInt() }
+            ) + fadeOut(
+                animationSpec = tween(90, easing = FastOutLinearInEasing)
+            ),
+            sizeTransform = null
+        )
     }
 
     /** Clean crossfade between toolbar title and search input. */
@@ -315,9 +341,9 @@ fun AlvetakSnackbarHost(
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) { data: SnackbarData ->
         Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = GnuCashDarkCardElevated,
-            border = BorderStroke(1.dp, GnuCashGreen.copy(alpha = 0.45f)),
+            shape = RoundedCornerShape(14.dp),
+            color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHighest,
+            border = BorderStroke(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
             shadowElevation = 6.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -331,12 +357,12 @@ fun AlvetakSnackbarHost(
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = null,
-                    tint = IncomeGreen,
+                    tint = androidx.compose.material3.MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
                     text = data.visuals.message,
-                    color = Color(0xFFF2F2F2),
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 2,
@@ -349,7 +375,7 @@ fun AlvetakSnackbarHost(
                     ) {
                         Text(
                             text = actionLabel,
-                            color = GnuCashOrange,
+                            color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )

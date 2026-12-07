@@ -84,19 +84,19 @@ fun OpenGnuCashFileDialog(
         onDismissRequest = onDismiss,
         title = if (isTr) "GnuCash Dosyasını Aç" else "Open GnuCash File",
         titleIcon = Icons.Default.FolderOpen,
-        titleIconTint = GnuCashOrange,
+        titleIconTint = MaterialTheme.colorScheme.primary,
         scrollable = true
     ) {
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = GnuCashDarkBg,
+            color = MaterialTheme.colorScheme.surfaceContainer,
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
                 text = fileName,
                 fontFamily = JetBrainsMonoFontFamily,
                 fontSize = 12.sp,
-                color = GnuCashOrange,
+                color = MaterialTheme.colorScheme.primary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
@@ -105,8 +105,8 @@ fun OpenGnuCashFileDialog(
 
         Card(
             onClick = onOpenAsLinkedBook,
-            colors = CardDefaults.cardColors(containerColor = GnuCashGreen.copy(alpha = 0.22f)),
-            border = BorderStroke(1.dp, GnuCashGreen),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -116,7 +116,7 @@ fun OpenGnuCashFileDialog(
                 Text(
                     text = if (isTr) "Bağlı Defter Olarak Aç (Önerilen)" else "Mount as Linked Book (Recommended)",
                     fontWeight = FontWeight.Bold,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                     fontSize = 14.sp
                 )
                 Spacer(modifier = Modifier.height(3.dp))
@@ -127,15 +127,15 @@ fun OpenGnuCashFileDialog(
                         "Mounts as its own book (Device, Drive, Nextcloud, or CX File Explorer SMB/WebDAV) with transparent auto-save back to the file."
                     },
                     fontSize = 12.sp,
-                    color = Color(0xFFC8E6C9)
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                 )
             }
         }
 
         Card(
             onClick = onReplaceCurrentBook,
-            colors = CardDefaults.cardColors(containerColor = GnuCashDarkCard),
-            border = BorderStroke(1.dp, GnuCashDarkDivider),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -145,7 +145,7 @@ fun OpenGnuCashFileDialog(
                 Text(
                     text = if (isTr) "Mevcut Defterin Üzerine Yaz ($activeBookName)" else "Replace \"$activeBookName\" & Link",
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontSize = 13.sp
                 )
                 Spacer(modifier = Modifier.height(3.dp))
@@ -159,8 +159,8 @@ fun OpenGnuCashFileDialog(
 
         Card(
             onClick = onMergeIntoCurrentBook,
-            colors = CardDefaults.cardColors(containerColor = GnuCashDarkCard),
-            border = BorderStroke(1.dp, GnuCashDarkDivider),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -170,7 +170,7 @@ fun OpenGnuCashFileDialog(
                 Text(
                     text = if (isTr) "Mevcut Defterle Birleştir" else "Merge into Current Book",
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontSize = 13.sp
                 )
                 Spacer(modifier = Modifier.height(3.dp))
@@ -200,17 +200,17 @@ fun ExportGnuCashDialog(
     var incrementalOnly by remember { mutableStateOf(false) }
 
     val chipColors = FilterChipDefaults.filterChipColors(
-        containerColor = GnuCashDarkCard,
-        labelColor = Color(0xFFE0E0E0),
-        selectedContainerColor = GnuCashGreen.copy(alpha = 0.28f),
-        selectedLabelColor = Color.White
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
     )
 
     AlvetakBottomSheet(
         onDismissRequest = onDismiss,
         title = if (isTr) "Kaydet / Dışa Aktar" else "Save / Export Ledger",
         titleIcon = Icons.Default.CloudUpload,
-        titleIconTint = GnuCashOrange,
+        titleIconTint = MaterialTheme.colorScheme.primary,
         scrollable = true
     ) {
         if (activeBook.isLinkedToFile) {
@@ -288,7 +288,7 @@ fun ExportGnuCashDialog(
                 onDismiss()
                 onLaunchSaveAs(selectedFormat, incrementalOnly)
             },
-            border = BorderStroke(1.dp, GnuCashOrange.copy(alpha = 0.7f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
             shape = RoundedCornerShape(12.dp),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             modifier = Modifier
@@ -296,11 +296,11 @@ fun ExportGnuCashDialog(
                 .height(50.dp)
                 .testTag("export_save_to_file_button")
         ) {
-            Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp), tint = GnuCashOrange)
+            Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = if (isTr) "Cihaz / Ağ / Bulut'a Kaydet..." else "Save to Device / Network / Cloud...",
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false,
@@ -334,34 +334,34 @@ fun LedgerTransferProgressDialogs(
             val elapsedSec = String.format(Locale.US, "%.1f", state.elapsedMs / 1000.0)
             AlertDialog(
                 onDismissRequest = {},
-                containerColor = GnuCashDarkCard,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 title = {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(strings.importLedgerTitle, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(strings.importLedgerTitle, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         Text(
                             text = "$pct%",
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
-                            color = GnuCashOrange
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(phaseLabel, color = Color(0xFFE0E0E0), fontSize = 13.sp)
+                        Text(phaseLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                         LinearProgressIndicator(
                             progress = { state.progress.coerceIn(0.02f, 1f) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)
                                 .clip(RoundedCornerShape(4.dp)),
-                            color = GnuCashOrange,
-                            trackColor = GnuCashDarkDivider
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.outlineVariant
                         )
                         val countsLine = if (isTr) {
                             "${state.accountsCount} hesap · ${state.transactionsCount} işlem · ${state.splitsCount} kayıt"
@@ -403,12 +403,12 @@ fun LedgerTransferProgressDialogs(
             ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = GnuCashDarkCard,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = summaryText,
-                        color = Color(0xFFE0E0E0),
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 13.sp,
                         lineHeight = 20.sp,
                         modifier = Modifier.padding(14.dp)
@@ -425,7 +425,10 @@ fun LedgerTransferProgressDialogs(
                 footer = {
                     Button(
                         onClick = onClearImportState,
-                        colors = ButtonDefaults.buttonColors(containerColor = GnuCashDarkCard, contentColor = Color.White),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
@@ -433,7 +436,7 @@ fun LedgerTransferProgressDialogs(
                     }
                 }
             ) {
-                Text(state.message, color = Color(0xFFE0E0E0), fontSize = 13.sp)
+                Text(state.message, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
             }
         }
     }
@@ -450,28 +453,28 @@ fun LedgerTransferProgressDialogs(
             val elapsedSec = String.format(Locale.US, "%.1f", exp.elapsedMs / 1000.0)
             AlertDialog(
                 onDismissRequest = {},
-                containerColor = GnuCashDarkCard,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 title = {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(exp.format.shortLabel, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text("$pct%", fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = GnuCashOrange)
+                        Text(exp.format.shortLabel, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("$pct%", fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
                     }
                 },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(phaseLabel, color = Color(0xFFE0E0E0), fontSize = 13.sp)
+                        Text(phaseLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                         LinearProgressIndicator(
                             progress = { exp.progress.coerceIn(0.02f, 1f) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)
                                 .clip(RoundedCornerShape(4.dp)),
-                            color = GnuCashOrange,
-                            trackColor = GnuCashDarkDivider
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.outlineVariant
                         )
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(
@@ -514,12 +517,12 @@ fun LedgerTransferProgressDialogs(
             ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = GnuCashDarkCard,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = summaryText,
-                        color = Color(0xFFE0E0E0),
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 13.sp,
                         lineHeight = 20.sp,
                         modifier = Modifier.padding(14.dp)
@@ -574,7 +577,7 @@ fun LedgerTransferProgressDialogs(
                     }
                 }
             ) {
-                Text(exp.message, color = Color(0xFFE0E0E0), fontSize = 13.sp)
+                Text(exp.message, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
             }
         }
     }

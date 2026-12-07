@@ -469,8 +469,8 @@ object ReportAnalytics {
     }
 
     /**
-     * Computes monthly Income, Expense, and Net bars dynamically (6 months for short periods,
-     * up to 12 months for yearly / all-time periods).
+     * Computes monthly (or short custom-range) Income, Expense, and Net bars aligned exactly
+     * with the selected [period] and resolved [range].
      */
     fun computeMonthlyCashFlow(
         transactions: List<TransactionWithSplits>,
@@ -481,115 +481,97 @@ object ReportAnalytics {
         language: AppLanguage,
         nowMs: Long = System.currentTimeMillis(),
         historicalRates: List<HistoricalRateEntity> = emptyList(),
-        customRange: Pair<Long, Long>? = null
+        customRange: Pair<Long, Long>? = null,
+        range: Pair<Long, Long>? = null
     ): List<MonthlyFlowPoint> {
         val fx = HistoricalRateLookup(historicalRates, ratesMap)
         val monthNames = if (language == AppLanguage.TURKISH) MONTHS_TR else MONTHS_EN
         val accMap = accounts.associateBy { it.id }
 
-        val buckets = ArrayList<Triple<Long, Long, Pair<String, String>>>()
-        if (period == ReportPeriod.CUSTOM && customRange != null) {
-            val rangeStart = min(customRange.first, customRange.second)
-            val rangeEnd = max(customRange.first, customRange.second)
-            val spanDays = (((rangeEnd - rangeStart) / 86_400_000L).toInt() + 1).coerceAtLeast(1)
+        val effectiveRange = range ?: customRange ?: resolvePeriodRange(period, transactions, nowMs, customRange)
+        val rangeStart = min(effectiveRange.first, effectiveRange.second)
+        val rangeEnd = max(effectiveRange.first, effectiveRange.second)
+        val spanDays = (((rangeEnd - rangeStart) / 86_400_000L).toInt() + 1).coerceAtLeast(1)
 
-            if (spanDays <= 35) {
-                // Sub-month or short custom range: bucket into crisp daily/multi-day intervals (up to 7 bars)
-                val bucketCount = when {
-                    spanDays <= 1 -> 1
-                    spanDays <= 7 -> spanDays
-                    else -> 7
-                }
-                val startCal = Calendar.getInstance().apply {
-                    timeInMillis = rangeStart
+        val buckets = ArrayList<Triple<Long, Long, Pair<String, String>>>()
+        if (period == ReportPeriod.CUSTOM && spanDays <= 35) {
+            // Sub-month or short custom range: bucket into crisp daily/multi-day intervals (up to 7 bars)
+            val bucketCount = when {
+                spanDays <= 1 -> 1
+                spanDays <= 7 -> spanDays
+                else -> 7
+            }
+            val startCal = Calendar.getInstance().apply {
+                timeInMillis = rangeStart
+                zeroTime(this)
+            }
+            for (i in 0 until bucketCount) {
+                val bStartDayOffset = (i * spanDays) / bucketCount
+                val bEndDayOffset = (((i + 1) * spanDays) / bucketCount - 1).coerceAtLeast(bStartDayOffset)
+                val sCal = (startCal.clone() as Calendar).apply {
+                    add(Calendar.DAY_OF_YEAR, bStartDayOffset)
                     zeroTime(this)
                 }
-                for (i in 0 until bucketCount) {
-                    val bStartDayOffset = (i * spanDays) / bucketCount
-                    val bEndDayOffset = (((i + 1) * spanDays) / bucketCount - 1).coerceAtLeast(bStartDayOffset)
-                    val sCal = (startCal.clone() as Calendar).apply {
-                        add(Calendar.DAY_OF_YEAR, bStartDayOffset)
-                        zeroTime(this)
-                    }
-                    val eCal = (startCal.clone() as Calendar).apply {
-                        add(Calendar.DAY_OF_YEAR, bEndDayOffset)
-                        endOfDay(this)
-                    }
-                    val bStart = max(sCal.timeInMillis, rangeStart)
-                    val bEnd = min(eCal.timeInMillis, rangeEnd)
-                    val sDay = sCal.get(Calendar.DAY_OF_MONTH)
-                    val sMon = monthNames[sCal.get(Calendar.MONTH)]
-                    val sYr = sCal.get(Calendar.YEAR)
-                    val eDay = eCal.get(Calendar.DAY_OF_MONTH)
-                    val eMon = monthNames[eCal.get(Calendar.MONTH)]
-                    val eYr = eCal.get(Calendar.YEAR)
-                    val shortLbl = "$sDay $sMon"
-                    val fullLbl = if (bStartDayOffset == bEndDayOffset) {
-                        "$sDay $sMon $sYr"
-                    } else if (sYr == eYr) {
-                        "$sDay $sMon – $eDay $eMon $eYr"
-                    } else {
-                        "$sDay $sMon $sYr – $eDay $eMon $eYr"
-                    }
-                    buckets.add(Triple(bStart, bEnd, shortLbl to fullLbl))
+                val eCal = (startCal.clone() as Calendar).apply {
+                    add(Calendar.DAY_OF_YEAR, bEndDayOffset)
+                    endOfDay(this)
                 }
-            } else {
-                // Multi-month custom range: calendar months covering [rangeStart, rangeEnd], capped to 12 most recent months in range
-                val cursor = Calendar.getInstance().apply {
-                    timeInMillis = rangeStart
-                    set(Calendar.DAY_OF_MONTH, 1)
-                    zeroTime(this)
+                val bStart = max(sCal.timeInMillis, rangeStart)
+                val bEnd = min(eCal.timeInMillis, rangeEnd)
+                val sDay = sCal.get(Calendar.DAY_OF_MONTH)
+                val sMon = monthNames[sCal.get(Calendar.MONTH)]
+                val sYr = sCal.get(Calendar.YEAR)
+                val eDay = eCal.get(Calendar.DAY_OF_MONTH)
+                val eMon = monthNames[eCal.get(Calendar.MONTH)]
+                val eYr = eCal.get(Calendar.YEAR)
+                val shortLbl = "$sDay $sMon"
+                val fullLbl = if (bStartDayOffset == bEndDayOffset) {
+                    "$sDay $sMon $sYr"
+                } else if (sYr == eYr) {
+                    "$sDay $sMon – $eDay $eMon $eYr"
+                } else {
+                    "$sDay $sMon $sYr – $eDay $eMon $eYr"
                 }
-                val endMarker = Calendar.getInstance().apply {
-                    timeInMillis = rangeEnd
-                    set(Calendar.DAY_OF_MONTH, 1)
-                    zeroTime(this)
-                }
-                val allMonthBuckets = ArrayList<Triple<Long, Long, Pair<String, String>>>()
-                var guard = 0
-                while (!cursor.after(endMarker) && guard < 120) {
-                    guard++
-                    val mStart = cursor.timeInMillis
-                    val mIdx = cursor.get(Calendar.MONTH)
-                    val year = cursor.get(Calendar.YEAR)
-                    val mEndCal = (cursor.clone() as Calendar).apply {
-                        set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH))
-                        endOfDay(this)
-                    }
-                    val clippedStart = max(mStart, rangeStart)
-                    val clippedEnd = min(mEndCal.timeInMillis, rangeEnd)
-                    val shortLbl = if (cursor.get(Calendar.YEAR) != endMarker.get(Calendar.YEAR)) {
-                        "${monthNames[mIdx]} '${year % 100}"
-                    } else {
-                        monthNames[mIdx]
-                    }
-                    allMonthBuckets.add(Triple(clippedStart, clippedEnd, shortLbl to "${monthNames[mIdx]} $year"))
-                    cursor.add(Calendar.MONTH, 1)
-                }
-                val trimmed = if (allMonthBuckets.size > 12) allMonthBuckets.takeLast(12) else allMonthBuckets
-                buckets.addAll(trimmed)
+                buckets.add(Triple(bStart, bEnd, shortLbl to fullLbl))
             }
         } else {
-            val monthCount = when (period) {
-                ReportPeriod.THIS_MONTH, ReportPeriod.LAST_MONTH, ReportPeriod.LAST_3_MONTHS -> 6
-                ReportPeriod.LAST_6_MONTHS -> 6
-                ReportPeriod.THIS_YEAR, ReportPeriod.LAST_12_MONTHS, ReportPeriod.ALL_TIME, ReportPeriod.CUSTOM -> 12
+            // Generate one calendar-month bucket for every month overlapping [rangeStart, rangeEnd]
+            val startMarker = Calendar.getInstance().apply {
+                timeInMillis = rangeStart
+                set(Calendar.DAY_OF_MONTH, 1)
+                zeroTime(this)
             }
-            for (i in (monthCount - 1) downTo 0) {
-                val c = Calendar.getInstance().apply {
-                    timeInMillis = nowMs
-                    set(Calendar.DAY_OF_MONTH, 1)
-                    add(Calendar.MONTH, -i)
-                    zeroTime(this)
+            val endMarker = Calendar.getInstance().apply {
+                timeInMillis = rangeEnd
+                set(Calendar.DAY_OF_MONTH, 1)
+                zeroTime(this)
+            }
+            val spansMultipleYears = startMarker.get(Calendar.YEAR) != endMarker.get(Calendar.YEAR)
+            val allMonthBuckets = ArrayList<Triple<Long, Long, Pair<String, String>>>()
+            val cursor = startMarker.clone() as Calendar
+            var guard = 0
+            while (!cursor.after(endMarker) && guard < 120) {
+                guard++
+                val mStart = cursor.timeInMillis
+                val mIdx = cursor.get(Calendar.MONTH)
+                val year = cursor.get(Calendar.YEAR)
+                val mEndCal = (cursor.clone() as Calendar).apply {
+                    set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH))
+                    endOfDay(this)
                 }
-                val start = c.timeInMillis
-                val mIdx = c.get(Calendar.MONTH)
-                val year = c.get(Calendar.YEAR)
-                c.set(Calendar.DAY_OF_MONTH, c.getActualMaximum(Calendar.DAY_OF_MONTH))
-                endOfDay(c)
-                val end = c.timeInMillis
-                buckets.add(Triple(start, end, monthNames[mIdx] to "${monthNames[mIdx]} $year"))
+                val clippedStart = max(mStart, rangeStart)
+                val clippedEnd = min(mEndCal.timeInMillis, rangeEnd)
+                val shortLbl = if (spansMultipleYears) {
+                    "${monthNames[mIdx]} '${year % 100}"
+                } else {
+                    monthNames[mIdx]
+                }
+                allMonthBuckets.add(Triple(clippedStart, clippedEnd, shortLbl to "${monthNames[mIdx]} $year"))
+                cursor.add(Calendar.MONTH, 1)
             }
+            // Cap to 60 most recent months for extreme legacy datasets while keeping multi-year scrollability
+            val bounded = if (allMonthBuckets.size > 60) allMonthBuckets.takeLast(60) else allMonthBuckets
+            buckets.addAll(bounded)
         }
 
         if (buckets.isEmpty()) return emptyList()

@@ -107,29 +107,29 @@ fun AccountDialog(
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = GnuCashDarkCardElevated,
-        unfocusedContainerColor = GnuCashDarkCard,
-        focusedBorderColor = GnuCashOrange,
-        unfocusedBorderColor = GnuCashDarkDivider,
-        cursorColor = GnuCashOrange,
-        focusedTextColor = Color.White,
-        unfocusedTextColor = Color.White,
-        focusedLabelColor = GnuCashOrange,
+        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+        focusedBorderColor = MaterialTheme.colorScheme.primary,
+        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+        cursorColor = MaterialTheme.colorScheme.primary,
+        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+        focusedLabelColor = MaterialTheme.colorScheme.primary,
         unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
     )
 
     val chipColors = FilterChipDefaults.filterChipColors(
-        containerColor = GnuCashDarkCard,
-        labelColor = Color(0xFFE0E0E0),
-        selectedContainerColor = GnuCashGreen.copy(alpha = 0.28f),
-        selectedLabelColor = Color.White
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
     )
 
     AlvetakBottomSheet(
         onDismissRequest = onDismiss,
         title = if (accountToEdit != null) strings.editAccount else strings.newAccount,
         titleIcon = Icons.Default.AccountBalance,
-        titleIconTint = GnuCashOrange,
+        titleIconTint = MaterialTheme.colorScheme.primary,
         scrollable = true,
         footer = {
             Row(
@@ -195,7 +195,7 @@ fun AccountDialog(
                 text = strings.accountTypeLabel,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White
+                color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(6.dp))
             FlowRow(
@@ -222,7 +222,7 @@ fun AccountDialog(
                 text = strings.accountCurrencyLabel,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White
+                color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(6.dp))
             FlowRow(
@@ -250,7 +250,13 @@ fun AccountDialog(
                 onValueChange = {},
                 readOnly = true,
                 label = { Text(strings.parentAccountLabel) },
-                trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = GnuCashOrange) },
+                trailingIcon = {
+                    Icon(
+                        Icons.Default.ArrowDropDown,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                },
                 colors = fieldColors,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -268,7 +274,7 @@ fun AccountDialog(
                 text = strings.accountColorAccent,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White
+                color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(8.dp))
             Row(
@@ -284,7 +290,7 @@ fun AccountDialog(
                             .clip(CircleShape)
                             .background(parsedColor)
                             .then(
-                                if (isSelected) Modifier.border(2.5.dp, Color.White, CircleShape)
+                                if (isSelected) Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
                                 else Modifier
                             )
                             .clickable { selectedColorHex = hex }
@@ -300,7 +306,7 @@ fun AccountDialog(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(strings.placeholderAccount, fontWeight = FontWeight.SemiBold, color = Color.White)
+                Text(strings.placeholderAccount, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                 Text(
                     strings.placeholderAccountDesc,
                     style = MaterialTheme.typography.bodySmall,

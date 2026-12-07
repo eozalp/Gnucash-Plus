@@ -63,7 +63,7 @@ fun AlvetakBottomSheet(
     title: String? = null,
     subtitle: String? = null,
     titleIcon: ImageVector? = null,
-    titleIconTint: Color = GnuCashOrange,
+    titleIconTint: Color = MaterialTheme.colorScheme.primary,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     scrollable: Boolean = true,
     headerAction: (@Composable () -> Unit)? = null,
@@ -71,12 +71,13 @@ fun AlvetakBottomSheet(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    val cs = MaterialTheme.colorScheme
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
-        containerColor = GnuCashDarkDrawer,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        scrimColor = Color.Black.copy(alpha = 0.62f),
+        containerColor = cs.surfaceContainerLow,
+        contentColor = cs.onSurface,
+        scrimColor = Color.Black.copy(alpha = 0.56f),
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         tonalElevation = 0.dp,
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
@@ -84,7 +85,7 @@ fun AlvetakBottomSheet(
             BottomSheetDefaults.DragHandle(
                 width = 40.dp,
                 height = 4.dp,
-                color = GnuCashDarkDivider
+                color = cs.outlineVariant
             )
         },
         modifier = modifier
@@ -115,7 +116,7 @@ fun AlvetakBottomSheet(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = title,
-                            color = Color.White,
+                            color = cs.onSurface,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -124,7 +125,7 @@ fun AlvetakBottomSheet(
                         if (!subtitle.isNullOrBlank()) {
                             Text(
                                 text = subtitle,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = cs.onSurfaceVariant,
                                 fontSize = 12.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -146,11 +147,11 @@ fun AlvetakBottomSheet(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = cs.onSurfaceVariant
                         )
                     }
                 }
-                HorizontalDivider(color = GnuCashDarkDivider, thickness = 0.75.dp)
+                HorizontalDivider(color = cs.outlineVariant, thickness = 0.75.dp)
             }
 
             if (scrollable) {
@@ -175,7 +176,7 @@ fun AlvetakBottomSheet(
             }
 
             if (footer != null) {
-                HorizontalDivider(color = GnuCashDarkDivider, thickness = 0.75.dp)
+                HorizontalDivider(color = cs.outlineVariant, thickness = 0.75.dp)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -191,35 +192,41 @@ fun AlvetakBottomSheet(
 }
 
 /**
- * Consistent GnuCash dark charcoal color palette for Material 3 DatePicker & DateRangePicker.
+ * Consistent theme-aware Emerald palette for Material 3 DatePicker & DateRangePicker.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun alvetakDatePickerColors(): DatePickerColors = DatePickerDefaults.colors(
-    containerColor = GnuCashDarkCard,
-    titleContentColor = GnuCashOrange,
-    headlineContentColor = Color.White,
-    weekdayContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-    subheadContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-    navigationContentColor = Color.White,
-    yearContentColor = Color.White,
-    currentYearContentColor = GnuCashOrange,
-    selectedYearContentColor = Color.White,
-    selectedYearContainerColor = GnuCashGreen,
-    dayContentColor = Color.White,
-    disabledDayContentColor = Color(0xFF666666),
-    selectedDayContentColor = Color.White,
-    selectedDayContainerColor = GnuCashGreen,
-    todayContentColor = GnuCashOrange,
-    todayDateBorderColor = GnuCashOrange,
-    dayInSelectionRangeContainerColor = GnuCashGreen.copy(alpha = 0.28f),
-    dayInSelectionRangeContentColor = Color.White,
-    dividerColor = GnuCashDarkDivider
-)
+fun alvetakDatePickerColors(): DatePickerColors {
+    val cs = MaterialTheme.colorScheme
+    return DatePickerDefaults.colors(
+        containerColor = cs.surfaceContainerHigh,
+        titleContentColor = cs.primary,
+        headlineContentColor = cs.onSurface,
+        weekdayContentColor = cs.onSurfaceVariant,
+        subheadContentColor = cs.onSurfaceVariant,
+        navigationContentColor = cs.onSurface,
+        yearContentColor = cs.onSurface,
+        currentYearContentColor = cs.primary,
+        selectedYearContentColor = Color.White,
+        selectedYearContainerColor = GnuCashGreen,
+        dayContentColor = cs.onSurface,
+        disabledDayContentColor = cs.onSurfaceVariant.copy(alpha = 0.4f),
+        selectedDayContentColor = Color.White,
+        selectedDayContainerColor = GnuCashGreen,
+        todayContentColor = cs.primary,
+        todayDateBorderColor = cs.primary,
+        dayInSelectionRangeContainerColor = cs.primaryContainer,
+        dayInSelectionRangeContentColor = cs.onPrimaryContainer,
+        dividerColor = cs.outlineVariant
+    )
+}
 
 /**
- * Shared container color for DatePickerDialog & compact alert surfaces.
+ * Shared theme-aware container helpers for dialogs and sheet inset surfaces.
  */
-val AlvetakDialogSurface: Color = GnuCashDarkCard
-val AlvetakSheetInsetSurface: Color = GnuCashDarkCardElevated
-val AlvetakCanvasBg: Color = GnuCashDarkBg
+val AlvetakDialogSurface: Color
+    @Composable get() = MaterialTheme.colorScheme.surfaceContainerHigh
+val AlvetakSheetInsetSurface: Color
+    @Composable get() = MaterialTheme.colorScheme.surfaceContainer
+val AlvetakCanvasBg: Color
+    @Composable get() = MaterialTheme.colorScheme.background

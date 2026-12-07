@@ -111,10 +111,10 @@ fun ScheduledScreen(
                             modifier = Modifier
                                 .size(44.dp)
                                 .clip(CircleShape)
-                                .background(GoldenCoin.copy(alpha = 0.2f)),
+                                .background(MaterialTheme.colorScheme.primaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Update, contentDescription = null, tint = GoldenCoin)
+                            Icon(Icons.Default.Update, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         }
                         Spacer(modifier = Modifier.width(14.dp))
                         Column {
@@ -295,16 +295,16 @@ fun ScheduledScreen(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 showCreateDialog = true
             },
-            containerColor = com.example.ui.theme.GnuCashOrange,
+            containerColor = com.example.ui.theme.GnuCashGreen,
             contentColor = Color.White,
-            shape = androidx.compose.foundation.shape.CircleShape,
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(20.dp)
                 .tactilePress(0.92f)
                 .testTag("add_schedule_fab")
         ) {
-            Icon(Icons.Default.Add, contentDescription = strings.newScheduleTitle)
+            Icon(Icons.Default.Add, contentDescription = strings.newScheduleTitle, modifier = Modifier.size(26.dp))
         }
     }
 
@@ -346,7 +346,6 @@ fun CreateScheduleDialog(
         onDismissRequest = onDismiss,
         title = strings.newScheduleTitle,
         titleIcon = Icons.Default.Add,
-        titleIconTint = com.example.ui.theme.GnuCashOrange,
         scrollable = true,
         footer = {
             Row(

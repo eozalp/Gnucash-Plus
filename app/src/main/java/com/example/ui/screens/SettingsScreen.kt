@@ -258,7 +258,7 @@ fun SettingsScreen(
                                 )
                                 Button(
                                     onClick = onRelinkMountedFile,
-                                    colors = ButtonDefaults.buttonColors(containerColor = GnuCashOrange, contentColor = Color.White),
+                                    colors = ButtonDefaults.buttonColors(containerColor = GnuCashGreen, contentColor = Color.White),
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -542,7 +542,7 @@ fun SettingsScreen(
                 title = if (isTr) "Görünüm & Güvenlik" else "Appearance & Security",
                 summary = appearanceSummary,
                 icon = Icons.Default.Palette,
-                iconTint = GnuCashOrange,
+                iconTint = MaterialTheme.colorScheme.primary,
                 expanded = appearanceExpanded,
                 onToggle = { appearanceExpanded = !appearanceExpanded },
                 testTag = "settings_section_appearance"
@@ -658,7 +658,7 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Default.Fingerprint, contentDescription = null, tint = GnuCashOrange, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Default.Fingerprint, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
                                     Text(
@@ -717,7 +717,7 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Default.Lock, contentDescription = null, tint = GnuCashOrange, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                                 Column {
                                     Text(
                                         text = if (isTr) "Defter Para Birimi (Kilitli)" else "Ledger Default Currency (Locked)",
@@ -732,16 +732,16 @@ fun SettingsScreen(
                                 }
                             }
                             Surface(
-                                color = GnuCashOrange.copy(alpha = 0.16f),
+                                color = MaterialTheme.colorScheme.primaryContainer,
                                 shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, GnuCashOrange.copy(alpha = 0.45f))
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
                             ) {
                                 Text(
                                     text = "${ledgerInfo.code} (${ledgerInfo.symbol.trim()})",
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
-                                    color = GnuCashOrange,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
@@ -796,7 +796,7 @@ fun SettingsScreen(
                     // Input Currency
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Edit, contentDescription = null, tint = GnuCashOrange, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(if (isTr) "Giriş Para Birimi" else "Input Currency", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
@@ -850,7 +850,7 @@ fun SettingsScreen(
                             onClick = { showRatesDialog = true },
                             modifier = Modifier.testTag("edit_rates_button")
                         ) {
-                            Text(strings.editRatesButton, color = GnuCashOrange, fontWeight = FontWeight.Bold)
+                            Text(strings.editRatesButton, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -1137,7 +1137,7 @@ fun SettingsScreen(
             onDismissRequest = { showPinDialog = false },
             title = strings.setPinTitle,
             titleIcon = Icons.Default.Lock,
-            titleIconTint = GnuCashOrange,
+            titleIconTint = MaterialTheme.colorScheme.primary,
             scrollable = true,
             footer = {
                 Row(

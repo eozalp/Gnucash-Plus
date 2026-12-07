@@ -142,7 +142,7 @@ fun GitHistorySheet(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
-                            color = Color.White
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         if (isLinkedToFile && stats.aheadCommitCount > 0) {
                             Surface(
@@ -169,7 +169,7 @@ fun GitHistorySheet(
                         text = detail,
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 11.sp,
-                        color = Color(0xFFBDBDBD),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -190,8 +190,8 @@ fun GitHistorySheet(
         if (commits.isEmpty()) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = GnuCashDarkBg,
-                border = BorderStroke(1.dp, GnuCashDarkDivider),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -208,7 +208,7 @@ fun GitHistorySheet(
                     Text(
                         text = if (isTr) "Henüz değişiklik kaydı yok" else "No diff commits yet",
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 13.sp
                     )
                     Text(
@@ -234,8 +234,8 @@ fun GitHistorySheet(
 
                     Card(
                         shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = GnuCashDarkCard),
-                        border = BorderStroke(1.dp, if (isExpanded) nodeColor.copy(alpha = 0.65f) else GnuCashDarkDivider),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        border = BorderStroke(1.dp, if (isExpanded) nodeColor.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
@@ -263,7 +263,7 @@ fun GitHistorySheet(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = commit.message,
-                                        color = Color.White,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 13.sp,
                                         maxLines = 2,
@@ -325,7 +325,7 @@ fun GitHistorySheet(
                                         }
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
-                                            color = GnuCashDarkBg,
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Row(
@@ -349,7 +349,7 @@ fun GitHistorySheet(
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(
                                                         text = "$kindLabel · ${op.summaryLabel}",
-                                                        color = Color.White,
+                                                        color = MaterialTheme.colorScheme.onSurface,
                                                         fontSize = 12.sp,
                                                         fontWeight = FontWeight.Medium,
                                                         maxLines = 1,

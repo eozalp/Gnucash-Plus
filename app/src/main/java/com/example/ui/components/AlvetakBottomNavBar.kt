@@ -122,8 +122,8 @@ fun AlvetakBottomNavBar(
                             BadgedBox(
                                 badge = {
                                     Badge(
-                                        containerColor = GnuCashOrange,
-                                        contentColor = Color.White
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
                                     ) {
                                         Text(
                                             text = if (pendingProposalCount > 9) "9+" else pendingProposalCount.toString(),

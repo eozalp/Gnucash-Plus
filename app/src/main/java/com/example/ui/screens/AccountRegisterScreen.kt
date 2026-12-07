@@ -103,7 +103,7 @@ import com.example.ui.dialogs.AccountDialog
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ExpenseRed
-import com.example.ui.theme.GnuCashOrange
+import com.example.ui.theme.GnuCashGreen
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalHideBalances
@@ -379,7 +379,7 @@ fun AccountRegisterScreen(
                                     text = {
                                         Text(
                                             text = fullPathMap[sib.id] ?: sib.name,
-                                            color = if (isCurrent) GnuCashOrange else MaterialTheme.colorScheme.onSurface,
+                                            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
                                             fontSize = 14.sp
                                         )
@@ -414,12 +414,15 @@ fun AccountRegisterScreen(
                     if (selectedTab == 0) {
                         IconButton(
                             onClick = { hideZeroSubAccounts = !hideZeroSubAccounts },
-                            modifier = Modifier.testTag("register_visibility_toggle")
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (hideZeroSubAccounts) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                                .testTag("register_visibility_toggle")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.FilterList,
                                 contentDescription = "Toggle zero balances",
-                                tint = if (hideZeroSubAccounts) GnuCashOrange else Color.White.copy(alpha = 0.88f)
+                                tint = Color.White
                             )
                         }
                     } else {
@@ -430,8 +433,8 @@ fun AccountRegisterScreen(
                             if (pendingProposalCount > 0) {
                                 BadgedBox(
                                     badge = {
-                                        Badge(containerColor = GnuCashOrange, contentColor = Color.White) {
-                                            Text(pendingProposalCount.toString(), fontSize = 10.sp)
+                                        Badge(containerColor = Color.White, contentColor = GnuCashGreen) {
+                                            Text(pendingProposalCount.toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 ) {
@@ -483,7 +486,7 @@ fun AccountRegisterScreen(
                         TabRowDefaults.SecondaryIndicator(
                             modifier = Modifier.tabIndicatorOffset(tabPositions[idx]),
                             height = 3.dp,
-                            color = GnuCashOrange
+                            color = Color.White
                         )
                     },
                     divider = {}
@@ -525,10 +528,10 @@ fun AccountRegisterScreen(
                         onOpenTransactionEditor(account.id, null)
                     }
                 },
-                containerColor = GnuCashOrange,
+                containerColor = GnuCashGreen,
                 contentColor = Color.White,
-                shape = CircleShape,
-                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+                shape = RoundedCornerShape(16.dp),
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
                 modifier = Modifier
                     .navigationBarsPadding()
                     .tactilePress(0.92f)

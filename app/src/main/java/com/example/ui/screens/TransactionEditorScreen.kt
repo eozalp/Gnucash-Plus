@@ -505,7 +505,7 @@ fun TransactionEditorScreen(
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            containerColor = GnuCashDarkBg,
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 Column(
                     modifier = Modifier
@@ -586,35 +586,35 @@ fun TransactionEditorScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                // Imbalance Status Bar (Exact Screenshot 8)
+                // Imbalance Status Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFF282828))
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = if (isTr) "Dengesizlik:" else "Imbalance:",
-                        color = Color(0xFFBDBDBD),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 15.sp
                     )
                     Text(
                         text = CurrencyUtils.formatCents(abs(imbalanceCents), txnCurrency, strings.language.locale),
-                        color = if (imbalanceCents == 0L) Color(0xFFEEEEEE) else ExpenseRed,
+                        color = if (imbalanceCents == 0L) MaterialTheme.colorScheme.onSurface else ExpenseRed,
                         fontSize = 15.sp,
                         fontWeight = if (imbalanceCents == 0L) FontWeight.Normal else FontWeight.Bold
                     )
                 }
-                HorizontalDivider(color = Color(0xFF555555), thickness = 1.dp)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
 
                 // Scrollable Split Rows
                 LazyColumn(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(Color(0xFF2B2B2B))
+                        .background(MaterialTheme.colorScheme.surface)
                 ) {
                     itemsIndexed(splitRows, key = { _, row -> row.id }) { idx, row ->
                         val isActiveRow = idx == activeSplitCalcIndex
@@ -627,7 +627,7 @@ fun TransactionEditorScreen(
                         val signedDisplay = if (row.amountText.isBlank()) "" else if (isCredit) "-${row.amountText}" else row.amountText
 
                         val rowBg by animateColorAsState(
-                            targetValue = if (isActiveRow) Color(0xFF323232) else Color(0xFF2B2B2B),
+                            targetValue = if (isActiveRow) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface,
                             animationSpec = tween(180),
                             label = "splitRowBg"
                         )
@@ -657,7 +657,7 @@ fun TransactionEditorScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = if (isTr) "Tutar" else "Amount",
-                                        color = if (isActiveRow) GnuCashOrange else Color(0xFF9E9E9E),
+                                        color = if (isActiveRow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontSize = 12.sp
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
@@ -671,7 +671,7 @@ fun TransactionEditorScreen(
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
                                             text = signedDisplay.ifBlank { "0" },
-                                            color = if (signedDisplay.isBlank()) Color(0xFF757575) else amountColor,
+                                            color = if (signedDisplay.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else amountColor,
                                             fontSize = 22.sp,
                                             fontWeight = FontWeight.Normal
                                         )
@@ -681,7 +681,7 @@ fun TransactionEditorScreen(
                                                     .padding(start = 2.dp)
                                                     .width(2.dp)
                                                     .height(24.dp)
-                                                    .background(GnuCashOrange)
+                                                    .background(MaterialTheme.colorScheme.primary)
                                             )
                                         }
                                     }
@@ -700,10 +700,10 @@ fun TransactionEditorScreen(
                                         splitRows[idx] = row.copy(type = if (checked) SplitType.CREDIT else SplitType.DEBIT)
                                     },
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = GnuCashOrange,
-                                        checkedTrackColor = GnuCashOrange.copy(alpha = 0.45f),
-                                        uncheckedThumbColor = Color(0xFFBDBDBD),
-                                        uncheckedTrackColor = Color(0xFF616161)
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = ExpenseRed.copy(alpha = 0.72f),
+                                        uncheckedThumbColor = Color.White,
+                                        uncheckedTrackColor = GnuCashGreen.copy(alpha = 0.65f)
                                     )
                                 )
                                 IconButton(
@@ -718,7 +718,7 @@ fun TransactionEditorScreen(
                                     Icon(
                                         Icons.Default.Delete,
                                         contentDescription = "Remove Split",
-                                        tint = if (splitRows.size > 1) Color(0xFFBDBDBD) else Color(0xFF555555)
+                                        tint = if (splitRows.size > 1) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.outlineVariant
                                     )
                                 }
                             }
@@ -735,13 +735,13 @@ fun TransactionEditorScreen(
                             ) {
                                 Text(
                                     text = fullPathMap[row.accountId] ?: rowAccount?.name ?: (if (isTr) "Hesap seç..." else "Select account..."),
-                                    color = Color(0xFFEEEEEE),
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     fontSize = 16.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = Color(0xFFBDBDBD))
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
 
                             Spacer(modifier = Modifier.height(6.dp))
@@ -756,7 +756,7 @@ fun TransactionEditorScreen(
                         }
 
                         HorizontalDivider(
-                            color = if (isActiveRow) GnuCashGreen else GnuCashGreen.copy(alpha = 0.55f),
+                            color = if (isActiveRow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                             thickness = 1.dp
                         )
                     }
@@ -894,7 +894,7 @@ fun TransactionEditorScreen(
                             Icon(
                                 imageVector = Icons.Default.Bolt,
                                 contentDescription = null,
-                                tint = GnuCashOrange,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
                             )
                             quickTemplates.take(8).forEachIndexed { idx, tpl ->
@@ -915,7 +915,7 @@ fun TransactionEditorScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     }
 
-                    // 1. Description Row (Orange floating label + underline + Payee Autocomplete)
+                    // 1. Description Row (Primary Emerald floating label + underline + Payee Autocomplete)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -923,7 +923,7 @@ fun TransactionEditorScreen(
                     ) {
                         Text(
                             text = if (isTr) "Açıklama" else "Description",
-                            color = if (descriptionFocused || description.isEmpty()) GnuCashOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (descriptionFocused || description.isEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 13.sp
                         )
                         Spacer(modifier = Modifier.height(6.dp))
@@ -931,7 +931,7 @@ fun TransactionEditorScreen(
                             value = description,
                             onValueChange = { description = it },
                             singleLine = true,
-                            cursorBrush = SolidColor(GnuCashOrange),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 18.sp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -943,8 +943,8 @@ fun TransactionEditorScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         HorizontalDivider(
-                            color = if (descriptionFocused) GnuCashOrange else GnuCashOrange.copy(alpha = 0.8f),
-                            thickness = if (descriptionFocused) 2.dp else 1.5.dp
+                            color = if (descriptionFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            thickness = if (descriptionFocused) 2.dp else 1.dp
                         )
 
                         AnimatedVisibility(visible = matchingPayees.isNotEmpty()) {
@@ -999,7 +999,7 @@ fun TransactionEditorScreen(
                                                     text = CurrencyUtils.formatCents(tpl.lastAmountCents, tpl.currencyCode, strings.language.locale),
                                                     fontFamily = JetBrainsMonoFontFamily,
                                                     fontSize = 12.sp,
-                                                    color = GnuCashOrange,
+                                                    color = MaterialTheme.colorScheme.primary,
                                                     fontWeight = FontWeight.SemiBold
                                                 )
                                             }
@@ -1029,9 +1029,9 @@ fun TransactionEditorScreen(
                             Surface(
                                 onClick = { showInputCurrencyMenu = true },
                                 color = if (!activeInputCurrency.equals(txnCurrency, ignoreCase = true)) {
-                                    GnuCashOrange.copy(alpha = 0.16f)
+                                    MaterialTheme.colorScheme.primaryContainer
                                 } else {
-                                    Color(0xFF383838)
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
                                 },
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier
@@ -1044,14 +1044,14 @@ fun TransactionEditorScreen(
                                 ) {
                                     Text(
                                         text = activeInputSymbol,
-                                        color = if (!activeInputCurrency.equals(txnCurrency, ignoreCase = true)) GnuCashOrange else amountAccentColor,
+                                        color = if (!activeInputCurrency.equals(txnCurrency, ignoreCase = true)) MaterialTheme.colorScheme.primary else amountAccentColor,
                                         fontSize = 17.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Icon(
                                         imageVector = Icons.Default.ArrowDropDown,
                                         contentDescription = if (isTr) "Giriş Para Birimi" else "Input Currency",
-                                        tint = Color(0xFFBDBDBD),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -1059,7 +1059,7 @@ fun TransactionEditorScreen(
                             DropdownMenu(
                                 expanded = showInputCurrencyMenu,
                                 onDismissRequest = { showInputCurrencyMenu = false },
-                                containerColor = Color(0xFF2B2B2B)
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                             ) {
                                 allCurrencies.forEach { curr ->
                                     val isSelected = curr.code.equals(activeInputCurrency, ignoreCase = true)
@@ -1067,7 +1067,7 @@ fun TransactionEditorScreen(
                                         text = {
                                             Text(
                                                 text = "${curr.code} (${curr.symbol.trim()}) · ${if (isTr) curr.nameTr else curr.nameEn}",
-                                                color = if (isSelected) GnuCashOrange else Color.White,
+                                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                                 fontSize = 13.sp
                                             )
@@ -1092,7 +1092,7 @@ fun TransactionEditorScreen(
                         ) {
                             Text(
                                 text = amountExpression.ifBlank { if (isTr) "Tutar" else "Amount" },
-                                color = if (amountExpression.isBlank()) Color(0xFF9E9E9E) else amountAccentColor,
+                                color = if (amountExpression.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else amountAccentColor,
                                 fontSize = 20.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1103,7 +1103,7 @@ fun TransactionEditorScreen(
                                         .padding(start = 2.dp)
                                         .width(2.dp)
                                         .height(22.dp)
-                                        .background(GnuCashOrange)
+                                        .background(MaterialTheme.colorScheme.primary)
                                 )
                             }
                         }
@@ -1119,10 +1119,10 @@ fun TransactionEditorScreen(
                             checked = isCreditOnPrimary,
                             onCheckedChange = { isCreditOnPrimary = it },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = GnuCashOrange,
-                                checkedTrackColor = GnuCashOrange.copy(alpha = 0.45f),
-                                uncheckedThumbColor = Color(0xFFD0D0D0),
-                                uncheckedTrackColor = Color(0xFF616161)
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = ExpenseRed.copy(alpha = 0.72f),
+                                uncheckedThumbColor = Color.White,
+                                uncheckedTrackColor = GnuCashGreen.copy(alpha = 0.65f)
                             ),
                             modifier = Modifier.testTag("txn_type_switch")
                         )
@@ -1143,7 +1143,7 @@ fun TransactionEditorScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.CallSplit,
                                 contentDescription = if (isTr) "Bölünmüş Düzenleyici" else "Split Editor",
-                                tint = if (hasCustomMultiSplits) GnuCashOrange else Color(0xFFBDBDBD),
+                                tint = if (hasCustomMultiSplits) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -1166,9 +1166,9 @@ fun TransactionEditorScreen(
                             else "⇄ Auto-converts → $txnCurrency · $rateText"
                         }
                         Surface(
-                            color = GnuCashOrange.copy(alpha = 0.14f),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, GnuCashOrange.copy(alpha = 0.35f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
@@ -1176,7 +1176,7 @@ fun TransactionEditorScreen(
                         ) {
                             Text(
                                 text = savedText,
-                                color = GnuCashOrange,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 11.sp,
@@ -1300,7 +1300,7 @@ fun TransactionEditorScreen(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF9E9E9E),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.width(36.dp)
                         )
                         GnuCashUnderlinedField(
@@ -1312,7 +1312,7 @@ fun TransactionEditorScreen(
                         )
                     }
 
-                    HorizontalDivider(color = GnuCashDarkDivider, modifier = Modifier.padding(start = 52.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), modifier = Modifier.padding(start = 52.dp))
 
                     // 6. Notes Row
                     Row(
@@ -1324,7 +1324,7 @@ fun TransactionEditorScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Notes,
                             contentDescription = null,
-                            tint = Color(0xFF9E9E9E),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(22.dp)
                         )
                         Spacer(modifier = Modifier.width(16.dp))
@@ -1337,7 +1337,7 @@ fun TransactionEditorScreen(
                         )
                     }
 
-                    HorizontalDivider(color = GnuCashDarkDivider, modifier = Modifier.padding(start = 52.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), modifier = Modifier.padding(start = 52.dp))
 
                     // 7. Schedule Row ("Tap to create schedule ▾")
                     Row(
@@ -1354,7 +1354,7 @@ fun TransactionEditorScreen(
                         Icon(
                             imageVector = Icons.Default.Repeat,
                             contentDescription = null,
-                            tint = if (selectedRecurrence != null) GnuCashOrange else Color(0xFF9E9E9E),
+                            tint = if (selectedRecurrence != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(16.dp))
@@ -1362,7 +1362,7 @@ fun TransactionEditorScreen(
                             text = selectedRecurrence?.let { freq ->
                                 if (isTr) "Planlı: ${strings.frequencyName(freq)}" else "Scheduled: ${freq.displayName}"
                             } ?: if (isTr) "Planlamak için dokunun" else "Tap to create schedule",
-                            color = if (selectedRecurrence != null) Color.White else Color(0xFFBDBDBD),
+                            color = if (selectedRecurrence != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 17.sp,
                             modifier = Modifier.weight(1f),
                             maxLines = 1,
@@ -1371,7 +1371,7 @@ fun TransactionEditorScreen(
                         Icon(
                             imageVector = Icons.Default.ArrowDropDown,
                             contentDescription = null,
-                            tint = Color(0xFFBDBDBD)
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -1446,10 +1446,10 @@ fun TransactionEditorScreen(
                         }
                         showDatePicker = false
                     }
-                ) { Text("OK", color = GnuCashOrange, fontWeight = FontWeight.Bold) }
+                ) { Text("OK", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text(strings.cancel, color = Color(0xFF9E9E9E)) }
+                TextButton(onClick = { showDatePicker = false }) { Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         ) {
             DatePicker(state = datePickerState, colors = com.example.ui.components.alvetakDatePickerColors())
@@ -1468,14 +1468,13 @@ fun TransactionEditorScreen(
             onDismissRequest = { showTimePicker = false },
             title = if (isTr) "Saat Seç" else "Select Time",
             titleIcon = Icons.Default.Schedule,
-            titleIconTint = GnuCashOrange,
             footer = {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(onClick = { showTimePicker = false }) {
-                        Text(strings.cancel, color = Color(0xFF9E9E9E))
+                        Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     androidx.compose.material3.Button(
@@ -1512,8 +1511,7 @@ fun TransactionEditorScreen(
         com.example.ui.components.AlvetakBottomSheet(
             onDismissRequest = { showRecurrenceDialog = false },
             title = if (isTr) "Tekrarlama Planı" else "Recurrence Schedule",
-            titleIcon = Icons.Default.Repeat,
-            titleIconTint = GnuCashOrange
+            titleIcon = Icons.Default.Repeat
         ) {
             val options: List<RecurrenceFrequency?> = listOf(null) + RecurrenceFrequency.entries
             options.forEach { opt ->
@@ -1522,7 +1520,7 @@ fun TransactionEditorScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (isSel) GnuCashGreen.copy(alpha = 0.24f) else GnuCashDarkCard)
+                        .background(if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer)
                         .clickable {
                             selectedRecurrence = opt
                             showRecurrenceDialog = false
@@ -1533,7 +1531,7 @@ fun TransactionEditorScreen(
                     Text(
                         text = opt?.let { if (isTr) strings.frequencyName(it) else it.displayName }
                             ?: if (isTr) "Tekrar yok" else "No recurrence",
-                        color = if (isSel) GnuCashOrange else Color.White,
+                        color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                         fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
                         fontSize = 15.sp
                     )
@@ -1555,14 +1553,14 @@ private fun GnuCashUnderlinedField(
     Column(modifier = modifier) {
         Box(modifier = Modifier.fillMaxWidth()) {
             if (value.isEmpty()) {
-                Text(text = placeholder, color = Color(0xFF9E9E9E), fontSize = 16.sp)
+                Text(text = placeholder, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp)
             }
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
-                cursorBrush = SolidColor(GnuCashOrange),
-                textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .onFocusChanged {
@@ -1573,7 +1571,7 @@ private fun GnuCashUnderlinedField(
         }
         Spacer(modifier = Modifier.height(6.dp))
         HorizontalDivider(
-            color = if (focused) GnuCashOrange else Color(0xFF9E9E9E),
+            color = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
             thickness = if (focused) 1.5.dp else 1.dp
         )
     }

@@ -302,7 +302,7 @@ fun AccountsScreen(
                                     value = searchQuery,
                                     onValueChange = onSearchQueryChange,
                                     singleLine = true,
-                                    cursorBrush = SolidColor(GnuCashOrange),
+                                    cursorBrush = SolidColor(Color.White),
                                     textStyle = TextStyle(
                                         color = Color.White,
                                         fontSize = 17.sp,
@@ -369,13 +369,15 @@ fun AccountsScreen(
                                     onToggleHideBalances()
                                 },
                                 modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (hideBalances) Color.White.copy(alpha = 0.22f) else Color.Transparent)
                                     .tactilePress(0.90f)
                                     .testTag("accounts_privacy_toggle")
                             ) {
                                 Icon(
                                     imageVector = if (hideBalances) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                     contentDescription = if (isTr) "Bakiyeleri gizle/göster" else "Hide/show balances",
-                                    tint = if (hideBalances) GnuCashOrange else Color.White.copy(alpha = 0.90f)
+                                    tint = Color.White
                                 )
                             }
 
@@ -396,13 +398,15 @@ fun AccountsScreen(
                                     hideZeroOrHidden = !hideZeroOrHidden
                                 },
                                 modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (hideZeroOrHidden) Color.White.copy(alpha = 0.22f) else Color.Transparent)
                                     .tactilePress(0.90f)
                                     .testTag("accounts_visibility_toggle")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.FilterList,
                                     contentDescription = if (isTr) "Sıfır bakiyeleri gizle" else "Toggle zero balances",
-                                    tint = if (hideZeroOrHidden) GnuCashOrange else Color.White.copy(alpha = 0.88f)
+                                    tint = Color.White
                                 )
                             }
                         }
@@ -429,7 +433,7 @@ fun AccountsScreen(
                                 TabRowDefaults.SecondaryIndicator(
                                     modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTabIndex]),
                                     height = 3.dp,
-                                    color = GnuCashOrange
+                                    color = Color.White
                                 )
                             }
                         },
@@ -520,7 +524,7 @@ fun AccountsScreen(
                             },
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.onSurface,
-                            shape = CircleShape,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.testTag("accounts_fab_more_toggle")
                         ) {
                             Icon(
@@ -530,17 +534,17 @@ fun AccountsScreen(
                             )
                         }
 
-                        // 1-tap default primary FAB -> New Transaction (fastest common action!)
+                        // 1-tap default primary FAB -> New Transaction (unified squircle Emerald FAB)
                         FloatingActionButton(
                             onClick = {
                                 fabMenuExpanded = false
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onOpenNewTransaction()
                             },
-                            containerColor = GnuCashOrange,
+                            containerColor = GnuCashGreen,
                             contentColor = Color.White,
-                            shape = CircleShape,
-                            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
                             modifier = Modifier
                                 .tactilePress(0.92f)
                                 .testTag("add_transaction_fab")
@@ -582,23 +586,6 @@ fun AccountsScreen(
                         contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 92.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (activeTab != -1) {
-                            item(key = "home_financial_pulse") {
-                                FinancialPulseHeaderCard(
-                                    pulse = financialPulse,
-                                    baseCurrency = baseCurrency,
-                                    hideBalances = hideBalances,
-                                    activeBook = activeBook,
-                                    isAutoSyncing = isAutoSyncing,
-                                    autoSyncError = autoSyncError,
-                                    needsFilePermissionRelink = needsFilePermissionRelink,
-                                    gitStats = gitStats,
-                                    onOpenReports = onOpenReports,
-                                    onOpenSyncOrGit = onOpenSyncOrGit
-                                )
-                            }
-                        }
-
                         if (displayedAccounts.isEmpty()) {
                             item(key = "empty_tab_state") {
                                 Box(
@@ -703,209 +690,6 @@ fun AccountsScreen(
                 else "Are you sure you want to delete \"${acc.name}\"?",
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 14.sp
-            )
-        }
-    }
-}
-
-@Composable
-private fun FinancialPulseHeaderCard(
-    pulse: HomeFinancialPulse,
-    baseCurrency: String,
-    hideBalances: Boolean,
-    activeBook: LedgerBook?,
-    isAutoSyncing: Boolean,
-    autoSyncError: String?,
-    needsFilePermissionRelink: Boolean,
-    gitStats: GitRepoStats,
-    onOpenReports: () -> Unit,
-    onOpenSyncOrGit: () -> Unit
-) {
-    val strings = LocalAppStrings.current
-    val isTr = strings.language == AppLanguage.TURKISH
-    val locale = strings.language.locale
-
-    val netWorthText = remember(pulse.netWorthBaseCents, baseCurrency, locale) {
-        CurrencyUtils.formatCents(pulse.netWorthBaseCents, baseCurrency, locale)
-    }.maskIfPrivate(hideBalances)
-
-    val monthIncomeText = remember(pulse.monthIncomeBaseCents, baseCurrency, locale) {
-        "+" + CurrencyUtils.formatCents(pulse.monthIncomeBaseCents, baseCurrency, locale)
-    }.maskIfPrivate(hideBalances)
-
-    val monthExpenseText = remember(pulse.monthExpenseBaseCents, baseCurrency, locale) {
-        "-" + CurrencyUtils.formatCents(pulse.monthExpenseBaseCents, baseCurrency, locale)
-    }.maskIfPrivate(hideBalances)
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("home_financial_pulse_card"),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-        shadowElevation = 1.dp
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Top clickable analytics pulse row
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenReports)
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (isTr) "NET VARLIK" else "NET WORTH",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        letterSpacing = 0.8.sp,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = if (isTr) "Raporlar" else "Reports",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(2.dp))
-
-                Text(
-                    text = netWorthText,
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 24.sp,
-                    color = if (pulse.netWorthBaseCents >= 0L) MaterialTheme.colorScheme.onSurface else ExpenseRed,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PulseMetricChip(
-                        label = if (isTr) "Bu ay gelir" else "Month in",
-                        value = monthIncomeText,
-                        tint = IncomeGreen,
-                        modifier = Modifier.weight(1f)
-                    )
-                    PulseMetricChip(
-                        label = if (isTr) "Bu ay gider" else "Month out",
-                        value = monthExpenseText,
-                        tint = ExpenseRed,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            // Live Sync + Git status footer pill
-            val hasError = needsFilePermissionRelink || autoSyncError != null
-            val statusBg = when {
-                hasError -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
-                activeBook?.isLinkedToFile == true -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f)
-            }
-            val statusFg = when {
-                hasError -> MaterialTheme.colorScheme.onErrorContainer
-                activeBook?.isLinkedToFile == true -> MaterialTheme.colorScheme.onPrimaryContainer
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            }
-            val statusText = when {
-                needsFilePermissionRelink -> if (isTr) "Dosya erişim izni yenilenmeli · Dokun" else "File permission expired · Tap to relink"
-                isAutoSyncing -> if (isTr) "Dosya senkronize ediliyor..." else "Syncing linked file..."
-                autoSyncError != null -> if (isTr) "Senkron bekliyor · Dokun" else "Sync pending · Tap to check"
-                activeBook?.isLinkedToFile == true -> {
-                    val fileName = activeBook.linkedFileName ?: "gnucash"
-                    if (isTr) "Bağlı: $fileName · ${gitStats.commitCount} git" else "Mounted: $fileName · ${gitStats.commitCount} git"
-                }
-                else -> if (isTr) "Yerel defter · ${gitStats.commitCount} git kayıt" else "Local book · ${gitStats.commitCount} git commits"
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(statusBg)
-                    .clickable(onClick = onOpenSyncOrGit)
-                    .padding(horizontal = 14.dp, vertical = 7.dp)
-                    .testTag("home_sync_status_pill"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                when {
-                    isAutoSyncing -> CircularProgressIndicator(
-                        modifier = Modifier.size(13.dp),
-                        strokeWidth = 2.dp,
-                        color = statusFg
-                    )
-                    hasError -> Icon(
-                        imageVector = Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = statusFg,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    activeBook?.isLinkedToFile == true -> Icon(
-                        imageVector = Icons.Default.CloudDone,
-                        contentDescription = null,
-                        tint = statusFg,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    else -> Icon(
-                        imageVector = Icons.Default.History,
-                        contentDescription = null,
-                        tint = statusFg,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-                Text(
-                    text = statusText,
-                    color = statusFg,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PulseMetricChip(
-    label: String,
-    value: String,
-    tint: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(8.dp),
-        color = tint.copy(alpha = 0.10f)
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-            Text(
-                text = label,
-                fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = value,
-                fontFamily = JetBrainsMonoFontFamily,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = tint,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
             )
         }
     }
