@@ -1,13 +1,19 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+
+val LocalHideBalances = compositionLocalOf { false }
+
+fun String.maskIfPrivate(hidden: Boolean): String = if (hidden) "••••" else this
 
 private val DarkColorScheme = darkColorScheme(
     primary = DarkPrimary,
@@ -59,12 +65,12 @@ private val LightColorScheme = lightColorScheme(
     surface = SurfaceLight,
     onSurface = Color(0xFF1A1A1A),
     surfaceVariant = SurfaceVariantLight,
-    onSurfaceVariant = Color(0xFF616161),
+    onSurfaceVariant = Color(0xFF5F6368),
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF8F8F8),
-    surfaceContainer = Color(0xFFF2F2F2),
-    surfaceContainerHigh = Color(0xFFEAEAEA),
-    surfaceContainerHighest = Color(0xFFE0E0E0),
+    surfaceContainerLow = Color(0xFFF7F8F9),
+    surfaceContainer = Color(0xFFFFFFFF),
+    surfaceContainerHigh = Color(0xFFEFEFEF),
+    surfaceContainerHighest = Color(0xFFE4E6E8),
     outline = Color(0xFFBDBDBD),
     outlineVariant = OutlineLight,
     error = Color(0xFFD32F2F),
@@ -83,7 +89,7 @@ val AppShapes = Shapes(
 
 @Composable
 fun MyApplicationTheme(
-    darkTheme: Boolean = true,
+    darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {

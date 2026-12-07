@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,26 +23,33 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.CurrencyExchange
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.SettingsBrightness
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -73,6 +82,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -88,19 +99,20 @@ import com.example.data.local.LinkedStorageKind
 import com.example.model.CurrencyInfo
 import com.example.model.ExchangeRate
 import com.example.model.SupportedCurrencies
+import com.example.ui.components.AlvetakBottomSheet
+import com.example.ui.components.AlvetakMotion
 import com.example.ui.dialogs.CreateCurrencySheet
 import com.example.ui.dialogs.ManualExchangeRatesSheet
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.ForestGreenPrimary
-import com.example.ui.theme.GnuCashDarkCardElevated
-import com.example.ui.theme.GnuCashDarkDivider
 import com.example.ui.theme.GnuCashGreen
 import com.example.ui.theme.GnuCashOrange
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.util.CurrencyUtils
+import com.example.ui.viewmodel.AppThemeMode
 import java.text.SimpleDateFormat
 import java.util.Date
 
@@ -133,6 +145,8 @@ fun SettingsScreen(
     onUnlinkDriveFile: () -> Unit,
     isAutoSyncing: Boolean = false,
     autoSyncError: String? = null,
+    needsFilePermissionRelink: Boolean = false,
+    onRelinkMountedFile: () -> Unit = {},
     onToggleAutoSync: (Boolean) -> Unit = {},
     localBackups: List<BackupSnapshot> = emptyList(),
     integrityReport: LedgerIntegrityReport? = null,
@@ -141,6 +155,12 @@ fun SettingsScreen(
     onOpenLocalBackups: () -> Unit = {},
     gitStats: GitRepoStats = GitRepoStats(),
     onOpenGitHistory: () -> Unit = {},
+    themeMode: AppThemeMode = AppThemeMode.DARK,
+    onThemeModeChange: (AppThemeMode) -> Unit = {},
+    hideBalances: Boolean = false,
+    onToggleHideBalances: () -> Unit = {},
+    biometricEnabled: Boolean = true,
+    onBiometricEnabledChange: (Boolean) -> Unit = {},
     hasPin: Boolean,
     onSetPin: (String?) -> Unit,
     onResetData: () -> Unit,
@@ -155,33 +175,107 @@ fun SettingsScreen(
     var showRatesDialog by remember { mutableStateOf(false) }
     var showCreateCurrencyDialog by remember { mutableStateOf(false) }
 
+    // 4 clean collapsible groups
+    var syncExpanded by remember { mutableStateOf(true) }
+    var appearanceExpanded by remember { mutableStateOf(true) }
+    var currencyExpanded by remember { mutableStateOf(false) }
+    var dataExpanded by remember { mutableStateOf(false) }
+
+    val syncSummary = when {
+        needsFilePermissionRelink -> if (isTr) "Erişim izni yenilenmeli" else "Permission relink needed"
+        activeBook.isLinkedToFile -> activeBook.linkedFileName ?: if (isTr) "Bağlı dosya" else "Mounted file"
+        else -> if (isTr) "Yerel defter · Dosya bağlı değil" else "Local book · No mounted file"
+    }
+
+    val themeLabel = when (themeMode) {
+        AppThemeMode.SYSTEM -> if (isTr) "Sistem" else "System"
+        AppThemeMode.DARK -> if (isTr) "Koyu" else "Dark"
+        AppThemeMode.LIGHT -> if (isTr) "Açık" else "Light"
+    }
+    val appearanceSummary = buildString {
+        append(themeLabel)
+        append(" · ")
+        append(currentLanguage.nativeLabel)
+        if (hasPin) append(if (isTr) " · PIN Aktif" else " · PIN On")
+    }
+    val currencySummary = if (isTr) {
+        "Defter $ledgerCurrency · Görünüm $viewCurrency · Giriş $inputCurrency"
+    } else {
+        "Ledger $ledgerCurrency · View $viewCurrency · Input $inputCurrency"
+    }
+    val dataSummary = if (isTr) {
+        "${localBackups.size} yedek · ${gitStats.commitCount} git kayıt"
+    } else {
+        "${localBackups.size} backups · ${gitStats.commitCount} git commits"
+    }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Network-Transparent Mounted Ledger File Card (Local / Drive / Nextcloud / CX File Explorer SMB-WebDAV)
-        item {
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = if (isTr) "BAĞLI DEFTER DOSYASI (YEREL / AĞ / BULUT)" else "MOUNTED LEDGER FILE (LOCAL / NETWORK / CLOUD)",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                letterSpacing = 1.sp
-            )
-        }
+        item(key = "top_spacer") { Spacer(modifier = Modifier.height(6.dp)) }
 
-        item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
+        // GROUP 1: MOUNTED FILE & SYNC
+        item(key = "group_sync") {
+            SettingsCollapsibleSection(
+                title = if (isTr) "Dosya & Senkron" else "Mounted File & Sync",
+                summary = syncSummary,
+                icon = Icons.Default.CloudDone,
+                iconTint = if (needsFilePermissionRelink || !autoSyncError.isNullOrBlank()) ExpenseRed else ForestGreenPrimary,
+                expanded = syncExpanded,
+                onToggle = { syncExpanded = !syncExpanded },
+                testTag = "settings_section_sync"
             ) {
                 val compactButtonPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (needsFilePermissionRelink) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, ExpenseRed.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (isTr) "Dosya Yazma İzni Yenilenmeli" else "File Write Permission Expired",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = if (isTr) {
+                                        "Android veya bulut sağlayıcısı erişim iznini sıfırladı. Yerel verilerinizi kaybetmeden aynı dosyayı yeniden seçin."
+                                    } else {
+                                        "Android or the cloud provider revoked access. Re-pick the same file without losing any local edits."
+                                    },
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Button(
+                                    onClick = onRelinkMountedFile,
+                                    colors = ButtonDefaults.buttonColors(containerColor = GnuCashOrange, contentColor = Color.White),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("settings_relink_file_button")
+                                ) {
+                                    Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isTr) "Dosyayı Yeniden Bağla (Veriyi Kaybetmeden)" else "Relink File (Keep Local Data)",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (activeBook.isLinkedToFile) {
                         val syncStamp = remember(activeBook.lastSyncedAt, currentLanguage) {
                             if (activeBook.lastSyncedAt > 0L) {
@@ -288,7 +382,7 @@ fun SettingsScreen(
 
                         if (!autoSyncError.isNullOrBlank()) {
                             Surface(
-                                color = ExpenseRed.copy(alpha = 0.12f),
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
                                 shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(1.dp, ExpenseRed.copy(alpha = 0.45f)),
                                 modifier = Modifier.fillMaxWidth()
@@ -296,17 +390,16 @@ fun SettingsScreen(
                                 Text(
                                     text = autoSyncError,
                                     fontSize = 11.sp,
-                                    color = Color(0xFFFFCDD2),
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                                 )
                             }
                         }
 
-                        // Transparent Auto-Save Switch (Local / Drive / CX File Explorer SMB-WebDAV-SFTP)
                         Surface(
-                            color = GnuCashDarkCardElevated,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, GnuCashDarkDivider),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -443,31 +536,407 @@ fun SettingsScreen(
             }
         }
 
-        // 1b. Data Safety, Integrity & Rolling Local Backups
-        item {
-            Text(
-                text = if (isTr) "VERİ GÜVENLİĞİ VE YEREL YEDEKLER" else "DATA SAFETY & LOCAL BACKUPS",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                letterSpacing = 1.sp
-            )
+        // GROUP 2: APPEARANCE, PRIVACY & SECURITY
+        item(key = "group_appearance") {
+            SettingsCollapsibleSection(
+                title = if (isTr) "Görünüm & Güvenlik" else "Appearance & Security",
+                summary = appearanceSummary,
+                icon = Icons.Default.Palette,
+                iconTint = GnuCashOrange,
+                expanded = appearanceExpanded,
+                onToggle = { appearanceExpanded = !appearanceExpanded },
+                testTag = "settings_section_appearance"
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Theme Mode Switcher
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (isTr) "Tema" else "Theme",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val options = listOf(
+                                Triple(AppThemeMode.SYSTEM, if (isTr) "Sistem" else "System", Icons.Default.SettingsBrightness),
+                                Triple(AppThemeMode.DARK, if (isTr) "Koyu" else "Dark", Icons.Default.DarkMode),
+                                Triple(AppThemeMode.LIGHT, if (isTr) "Açık" else "Light", Icons.Default.LightMode)
+                            )
+                            options.forEach { (mode, label, icon) ->
+                                FilterChip(
+                                    selected = themeMode == mode,
+                                    onClick = { onThemeModeChange(mode) },
+                                    leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text(label, fontSize = 12.sp) },
+                                    modifier = Modifier.testTag("theme_mode_${mode.code}")
+                                )
+                            }
+                        }
+                    }
+
+                    // Privacy Mode
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                imageVector = if (hideBalances) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = null,
+                                tint = ForestGreenPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = if (isTr) "Gizlilik Modu (Bakiyeleri Gizle)" else "Privacy Mode (Hide Balances)",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp
+                                )
+                                Text(
+                                    text = if (isTr) "Tüm tutarları •••• şeklinde maskeler" else "Masks all monetary amounts as ••••",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = hideBalances,
+                            onCheckedChange = { onToggleHideBalances() },
+                            modifier = Modifier.testTag("settings_privacy_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                    // Language Switcher
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Language, contentDescription = null, tint = ForestGreenPrimary, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(strings.languageLabel, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AppLanguage.entries.forEach { lang ->
+                                FilterChip(
+                                    selected = currentLanguage == lang,
+                                    onClick = { onLanguageChange(lang) },
+                                    label = { Text(lang.nativeLabel) },
+                                    modifier = Modifier.testTag("lang_${lang.code}")
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                    // PIN Lock
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.Lock, contentDescription = null, tint = ForestGreenPrimary, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(strings.passcodeProtection, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        }
+                        Switch(
+                            checked = hasPin,
+                            onCheckedChange = { enable ->
+                                if (enable) showPinDialog = true else onSetPin(null)
+                            },
+                            modifier = Modifier.testTag("pin_lock_switch")
+                        )
+                    }
+
+                    // Biometric Unlock (available when PIN lock is enabled)
+                    AnimatedVisibility(visible = hasPin) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.Fingerprint, contentDescription = null, tint = GnuCashOrange, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = if (isTr) "Biyometrik Kilit Açma" else "Biometric Unlock",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp
+                                    )
+                                    Text(
+                                        text = if (isTr) "Parmak izi veya yüz tanıma ile hızlı giriş" else "Quick unlock via fingerprint or face",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = biometricEnabled,
+                                onCheckedChange = onBiometricEnabledChange,
+                                modifier = Modifier.testTag("settings_biometric_switch")
+                            )
+                        }
+                    }
+                }
+            }
         }
 
-        item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
+        // GROUP 3: CURRENCIES & FX RATES
+        item(key = "group_currency") {
+            SettingsCollapsibleSection(
+                title = if (isTr) "Para Birimi & Kurlar" else "Currencies & FX Rates",
+                summary = currencySummary,
+                icon = Icons.Default.CurrencyExchange,
+                iconTint = ForestGreenPrimary,
+                expanded = currencyExpanded,
+                onToggle = { currencyExpanded = !currencyExpanded },
+                testTag = "settings_section_currency"
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    val ledgerInfo = SupportedCurrencies.byCode(ledgerCurrency)
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_ledger_currency_locked")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Lock, contentDescription = null, tint = GnuCashOrange, modifier = Modifier.size(18.dp))
+                                Column {
+                                    Text(
+                                        text = if (isTr) "Defter Para Birimi (Kilitli)" else "Ledger Default Currency (Locked)",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                    Text(
+                                        text = if (isTr) "Defter başına bir kez belirlenir" else "Set once per ledger book",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = GnuCashOrange.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, GnuCashOrange.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = "${ledgerInfo.code} (${ledgerInfo.symbol.trim()})",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = GnuCashOrange,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // View Currency
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Visibility, contentDescription = null, tint = ForestGreenPrimary, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (isTr) "Görüntüleme Para Birimi" else "View Currency", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        }
+                        var viewExpanded by remember { mutableStateOf(false) }
+                        val viewInfo = SupportedCurrencies.byCode(viewCurrency)
+                        val viewDisplay = "${viewInfo.code} (${viewInfo.symbol.trim()}) - ${if (isTr) viewInfo.nameTr else viewInfo.nameEn}"
+
+                        ExposedDropdownMenuBox(
+                            expanded = viewExpanded,
+                            onExpandedChange = { viewExpanded = !viewExpanded },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = viewDisplay,
+                                onValueChange = {},
+                                readOnly = true,
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = viewExpanded) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                                    .fillMaxWidth()
+                                    .testTag("settings_view_currency")
+                            )
+                            ExposedDropdownMenu(
+                                expanded = viewExpanded,
+                                onDismissRequest = { viewExpanded = false }
+                            ) {
+                                allCurrencies.forEach { curr ->
+                                    val label = "${curr.code} (${curr.symbol.trim()}) - ${if (isTr) curr.nameTr else curr.nameEn}"
+                                    DropdownMenuItem(
+                                        text = { Text(label) },
+                                        onClick = {
+                                            onViewCurrencyChange(curr.code)
+                                            viewExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Input Currency
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Edit, contentDescription = null, tint = GnuCashOrange, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (isTr) "Giriş Para Birimi" else "Input Currency", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        }
+                        var inputExpanded by remember { mutableStateOf(false) }
+                        val inputInfo = SupportedCurrencies.byCode(inputCurrency)
+                        val inputDisplay = "${inputInfo.code} (${inputInfo.symbol.trim()}) - ${if (isTr) inputInfo.nameTr else inputInfo.nameEn}"
+
+                        ExposedDropdownMenuBox(
+                            expanded = inputExpanded,
+                            onExpandedChange = { inputExpanded = !inputExpanded },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = inputDisplay,
+                                onValueChange = {},
+                                readOnly = true,
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = inputExpanded) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                                    .fillMaxWidth()
+                                    .testTag("settings_input_currency")
+                            )
+                            ExposedDropdownMenu(
+                                expanded = inputExpanded,
+                                onDismissRequest = { inputExpanded = false }
+                            ) {
+                                allCurrencies.forEach { curr ->
+                                    val label = "${curr.code} (${curr.symbol.trim()}) - ${if (isTr) curr.nameTr else curr.nameEn}"
+                                    DropdownMenuItem(
+                                        text = { Text(label) },
+                                        onClick = {
+                                            onInputCurrencyChange(curr.code)
+                                            inputExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(strings.exchangeRatesHeader, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        TextButton(
+                            onClick = { showRatesDialog = true },
+                            modifier = Modifier.testTag("edit_rates_button")
+                        ) {
+                            Text(strings.editRatesButton, color = GnuCashOrange, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    val quotedCurrencies = allCurrencies.filterNot { it.code.equals(ledgerCurrency, ignoreCase = true) }
+                    quotedCurrencies.forEach { curr ->
+                        val relRate = CurrencyUtils.rateRelativeTo(curr.code, ledgerCurrency, ratesMap)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(text = "1 ${curr.code}", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                            Text(
+                                text = CurrencyUtils.formatRate(relRate, ledgerCurrency, strings.language.locale),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                color = ForestGreenPrimary,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = { showCreateCurrencyDialog = true },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("add_custom_currency_button")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(if (isTr) "Birim Ekle" else "New Currency", fontSize = 13.sp, maxLines = 1, softWrap = false)
+                        }
+                        Button(
+                            onClick = onFetchLiveRates,
+                            enabled = !isFetchingLiveRates,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("fetch_live_rates_button")
+                        ) {
+                            if (isFetchingLiveRates) {
+                                CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(if (isTr) "Güncelleniyor" else "Updating", fontSize = 13.sp, maxLines = 1)
+                            } else {
+                                Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(if (isTr) "Canlı Kur" else "Live Rates", fontSize = 13.sp, maxLines = 1)
+                            }
+                        }
+                    }
+
+                    if (!lastFxSyncInfo.isNullOrBlank()) {
+                        Text(text = "✓ $lastFxSyncInfo", fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = IncomeGreen)
+                    }
+                    if (!fxSyncError.isNullOrBlank()) {
+                        Text(text = fxSyncError, style = MaterialTheme.typography.labelSmall, color = ExpenseRed)
+                    }
+                }
+            }
+        }
+
+        // GROUP 4: DATA SAFETY, GIT DIFF TRAIL & DIAGNOSTICS
+        item(key = "group_data") {
+            SettingsCollapsibleSection(
+                title = if (isTr) "Veri, Yedekler & Git Geçmişi" else "Data, Backups & Git Log",
+                summary = dataSummary,
+                icon = Icons.Default.Shield,
+                iconTint = if (integrityReport?.isHealthy != false) IncomeGreen else GnuCashOrange,
+                expanded = dataExpanded,
+                onToggle = { dataExpanded = !dataExpanded },
+                testTag = "settings_section_data"
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val healthy = integrityReport?.isHealthy != false
                     val statusTint = if (healthy) IncomeGreen else GnuCashOrange
                     val latestBackupStamp = remember(localBackups.firstOrNull()?.timestampMs, currentLanguage) {
                         localBackups.firstOrNull()?.let { snap ->
-                            SimpleDateFormat("dd MMM HH:mm", strings.language.locale)
-                                .format(Date(snap.timestampMs))
+                            SimpleDateFormat("dd MMM HH:mm", strings.language.locale).format(Date(snap.timestampMs))
                         }
                     }
 
@@ -488,19 +957,13 @@ fun SettingsScreen(
                                     if (isTr) "Defter Sağlıklı · ${integrityReport.accountCount} hesap · ${integrityReport.transactionCount} işlem"
                                     else "Healthy · ${integrityReport.accountCount} accounts · ${integrityReport.transactionCount} txns"
                                 } else {
-                                    if (isTr) "Bütünlük Uyarısı (${integrityReport.unbalancedTransactionCount} dengesiz · ${integrityReport.orphanedSplitCount} yetim)"
-                                    else "Integrity Alert (${integrityReport.unbalancedTransactionCount} unbalanced · ${integrityReport.orphanedSplitCount} orphaned)"
+                                    if (isTr) "Bütünlük Uyarısı (${integrityReport.unbalancedTransactionCount} dengesiz)"
+                                    else "Integrity Alert (${integrityReport.unbalancedTransactionCount} unbalanced)"
                                 }
                             } else {
                                 if (isTr) "Otomatik Koruma Aktif" else "Automatic Protection Active"
                             }
-                            Text(
-                                text = titleLine,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Text(text = titleLine, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val subtitleLine = if (localBackups.isNotEmpty() && latestBackupStamp != null) {
                                 if (isTr) "${localBackups.size} doğrulanmış yerel yedek · Son: $latestBackupStamp"
                                 else "${localBackups.size} verified local snapshots · Latest: $latestBackupStamp"
@@ -530,21 +993,12 @@ fun SettingsScreen(
                                 .testTag("settings_backup_now")
                         ) {
                             if (isBackupBusy) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(15.dp),
-                                    strokeWidth = 2.dp
-                                )
+                                CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
                             } else {
                                 Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (isTr) "Yedekle" else "Backup",
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Text(if (isTr) "Yedekle" else "Backup", fontSize = 13.sp, maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = onOpenLocalBackups,
@@ -556,26 +1010,20 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (isTr) "Yedekler (${localBackups.size})" else "Restore (${localBackups.size})",
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Text(if (isTr) "Yedekler (${localBackups.size})" else "Restore (${localBackups.size})", fontSize = 13.sp, maxLines = 1)
                         }
                     }
 
-                    // Git-style Semantic Diff Trail row (lightweight commit log + 1-tap revert)
+                    // Git Diff Trail row
                     val journalKb = if (gitStats.journalSizeBytes < 1024L) {
                         "${gitStats.journalSizeBytes} B"
                     } else {
                         String.format(java.util.Locale.US, "%.1f KB", gitStats.journalSizeBytes / 1024.0)
                     }
                     Surface(
-                        color = GnuCashDarkCardElevated,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, GnuCashDarkDivider),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
@@ -596,467 +1044,31 @@ fun SettingsScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = if (isTr) "Değişiklik Günlüğü (Diff Trail)" else "Diff Trail (Git Log)",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (activeBook.isLinkedToFile && gitStats.aheadCommitCount > 0) {
-                                        Surface(
-                                            color = GnuCashOrange.copy(alpha = 0.16f),
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "+${gitStats.aheadCommitCount}",
-                                                fontFamily = JetBrainsMonoFontFamily,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = GnuCashOrange,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                    }
-                                }
+                                Text(
+                                    text = if (isTr) "Değişiklik Günlüğü (Diff Trail)" else "Diff Trail (Git Log)",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
                                 Text(
                                     text = buildString {
-                                        if (gitStats.headHashShort.isNotBlank()) {
-                                            append("#${gitStats.headHashShort} · ")
-                                        }
-                                        append(
-                                            if (isTr) "${gitStats.commitCount} kayıt · $journalKb"
-                                            else "${gitStats.commitCount} commits · $journalKb"
-                                        )
+                                        if (gitStats.headHashShort.isNotBlank()) append("#${gitStats.headHashShort} · ")
+                                        append(if (isTr) "${gitStats.commitCount} kayıt · $journalKb" else "${gitStats.commitCount} commits · $journalKb")
                                     },
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. Language Preferences
-        item {
-            Text(
-                text = strings.preferencesHeader,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                letterSpacing = 1.sp
-            )
-        }
-
-        item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Language, contentDescription = null, tint = ForestGreenPrimary)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(strings.languageLabel, fontWeight = FontWeight.Bold)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AppLanguage.entries.forEach { lang ->
-                            FilterChip(
-                                selected = currentLanguage == lang,
-                                onClick = { onLanguageChange(lang) },
-                                label = { Text(lang.nativeLabel) },
-                                modifier = Modifier.testTag("lang_${lang.code}")
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3. Currencies (Locked Ledger Currency + Independent View & Input Currencies + Manual Rates)
-        item {
-            Text(
-                text = if (isTr) "PARA BİRİMLERİ VE DÖVİZ KURLARI" else "CURRENCIES & EXCHANGE RATES",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                letterSpacing = 1.sp
-            )
-        }
-
-        item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    // 3a. Locked Ledger Default Currency
-                    val ledgerInfo = SupportedCurrencies.byCode(ledgerCurrency)
-                    Surface(
-                        color = GnuCashDarkCardElevated,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, GnuCashDarkDivider),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_ledger_currency_locked")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Lock,
-                                    contentDescription = null,
-                                    tint = GnuCashOrange,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = if (isTr) "Defter Para Birimi (Kilitli)" else "Ledger Default Currency (Locked)",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp
-                                    )
-                                    Text(
-                                        text = if (isTr) {
-                                            "Defter başına bir kez belirlenir · GnuCash uyumlu"
-                                        } else {
-                                            "Set once per ledger book · GnuCash compatible"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Surface(
-                                color = GnuCashOrange.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, GnuCashOrange.copy(alpha = 0.45f))
-                            ) {
-                                Text(
-                                    text = "${ledgerInfo.code} (${ledgerInfo.symbol.trim()})",
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    color = GnuCashOrange,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
 
-                    // 3b. View Currency Dropdown (Read-time auto conversion)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Visibility, contentDescription = null, tint = ForestGreenPrimary, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (isTr) "Görüntüleme Para Birimi" else "View Currency",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
-                        }
-                        var viewExpanded by remember { mutableStateOf(false) }
-                        val viewInfo = SupportedCurrencies.byCode(viewCurrency)
-                        val viewDisplay = "${viewInfo.code} (${viewInfo.symbol.trim()}) - ${
-                            if (isTr) viewInfo.nameTr else viewInfo.nameEn
-                        }"
-
-                        ExposedDropdownMenuBox(
-                            expanded = viewExpanded,
-                            onExpandedChange = { viewExpanded = !viewExpanded },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            OutlinedTextField(
-                                value = viewDisplay,
-                                onValueChange = {},
-                                readOnly = true,
-                                supportingText = {
-                                    Text(
-                                        text = if (isTr) {
-                                            "Okurken tüm bakiyeler ve raporlar otomatik çevrilir"
-                                        } else {
-                                            "Balances & reports automatically convert on read"
-                                        },
-                                        fontSize = 11.sp
-                                    )
-                                },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = viewExpanded) },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
-                                    .fillMaxWidth()
-                                    .testTag("settings_view_currency")
-                            )
-                            ExposedDropdownMenu(
-                                expanded = viewExpanded,
-                                onDismissRequest = { viewExpanded = false }
-                            ) {
-                                allCurrencies.forEach { curr ->
-                                    val customSuffix = if (curr.isCustom) {
-                                        if (isTr) " · Özel" else " · Custom"
-                                    } else ""
-                                    val label = "${curr.code} (${curr.symbol.trim()}) - ${
-                                        if (isTr) curr.nameTr else curr.nameEn
-                                    }$customSuffix"
-                                    DropdownMenuItem(
-                                        text = { Text(label) },
-                                        onClick = {
-                                            onViewCurrencyChange(curr.code)
-                                            viewExpanded = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 3c. Input Currency Dropdown (Write-time auto conversion)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Edit, contentDescription = null, tint = GnuCashOrange, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (isTr) "Giriş Para Birimi" else "Input Currency",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
-                        }
-                        var inputExpanded by remember { mutableStateOf(false) }
-                        val inputInfo = SupportedCurrencies.byCode(inputCurrency)
-                        val inputDisplay = "${inputInfo.code} (${inputInfo.symbol.trim()}) - ${
-                            if (isTr) inputInfo.nameTr else inputInfo.nameEn
-                        }"
-
-                        ExposedDropdownMenuBox(
-                            expanded = inputExpanded,
-                            onExpandedChange = { inputExpanded = !inputExpanded },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            OutlinedTextField(
-                                value = inputDisplay,
-                                onValueChange = {},
-                                readOnly = true,
-                                supportingText = {
-                                    Text(
-                                        text = if (isTr) {
-                                            "Girilen tutarlar kaydedilirken hesabın para birimine otomatik çevrilir"
-                                        } else {
-                                            "Entered amounts automatically convert to account currency on save"
-                                        },
-                                        fontSize = 11.sp
-                                    )
-                                },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = inputExpanded) },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
-                                    .fillMaxWidth()
-                                    .testTag("settings_input_currency")
-                            )
-                            ExposedDropdownMenu(
-                                expanded = inputExpanded,
-                                onDismissRequest = { inputExpanded = false }
-                            ) {
-                                allCurrencies.forEach { curr ->
-                                    val customSuffix = if (curr.isCustom) {
-                                        if (isTr) " · Özel" else " · Custom"
-                                    } else ""
-                                    val label = "${curr.code} (${curr.symbol.trim()}) - ${
-                                        if (isTr) curr.nameTr else curr.nameEn
-                                    }$customSuffix"
-                                    DropdownMenuItem(
-                                        text = { Text(label) },
-                                        onClick = {
-                                            onInputCurrencyChange(curr.code)
-                                            inputExpanded = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = GnuCashDarkDivider, thickness = 0.75.dp)
-
-                    // 3d. Exchange Rates relative to locked ledgerCurrency + Custom Currency Manager
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.CurrencyExchange, contentDescription = null, tint = ForestGreenPrimary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(strings.exchangeRatesHeader, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        }
-                        TextButton(
-                            onClick = { showRatesDialog = true },
-                            modifier = Modifier.testTag("edit_rates_button")
-                        ) {
-                            Text(strings.editRatesButton, color = GnuCashOrange, fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    val quotedCurrencies = allCurrencies.filterNot {
-                        it.code.equals(ledgerCurrency, ignoreCase = true)
-                    }
-                    quotedCurrencies.forEach { curr ->
-                        val relRate = CurrencyUtils.rateRelativeTo(curr.code, ledgerCurrency, ratesMap)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "1 ${curr.code}",
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 13.sp
-                                )
-                                if (curr.isCustom) {
-                                    Surface(
-                                        color = GnuCashOrange.copy(alpha = 0.14f),
-                                        shape = RoundedCornerShape(6.dp)
-                                    ) {
-                                        Text(
-                                            text = if (isTr) "Özel" else "Custom",
-                                            color = GnuCashOrange,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            Text(
-                                text = CurrencyUtils.formatRate(relRate, ledgerCurrency, strings.language.locale),
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                color = ForestGreenPrimary,
-                                fontSize = 13.sp
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilledTonalButton(
-                            onClick = { showCreateCurrencyDialog = true },
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("add_custom_currency_button")
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = if (isTr) "Birim Ekle" else "New Currency",
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Button(
-                            onClick = onFetchLiveRates,
-                            enabled = !isFetchingLiveRates,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("fetch_live_rates_button")
-                        ) {
-                            if (isFetchingLiveRates) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(15.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = if (isTr) "Güncelleniyor" else "Updating",
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            } else {
-                                Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = if (isTr) "Canlı Kur" else "Live Rates",
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    if (!lastFxSyncInfo.isNullOrBlank()) {
-                        Text(
-                            text = "✓ $lastFxSyncInfo",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 11.sp,
-                            color = IncomeGreen
-                        )
-                    }
-                    if (!fxSyncError.isNullOrBlank()) {
-                        Text(text = fxSyncError, style = MaterialTheme.typography.labelSmall, color = ExpenseRed)
-                    }
-                }
-            }
-        }
-
-        // 4. Smart Input Settings & Security
-        item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { onOpenAiDiagnostics() }
-                            .padding(vertical = 4.dp)
+                            .padding(vertical = 6.dp)
                             .testTag("open_ai_diagnostics_card"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -1064,33 +1076,12 @@ fun SettingsScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Default.Memory, contentDescription = null, tint = ForestGreenPrimary)
                             Spacer(modifier = Modifier.width(10.dp))
-                            Text(strings.aiDiagnosticsNavTitle, fontWeight = FontWeight.Bold)
+                            Text(strings.aiDiagnosticsNavTitle, fontWeight = FontWeight.SemiBold)
                         }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.Lock, contentDescription = null, tint = ForestGreenPrimary)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(strings.passcodeProtection, fontWeight = FontWeight.Bold)
-                        }
-                        Switch(
-                            checked = hasPin,
-                            onCheckedChange = { enable ->
-                                if (enable) showPinDialog = true else onSetPin(null)
-                            },
-                            modifier = Modifier.testTag("pin_lock_switch")
-                        )
-                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1100,7 +1091,7 @@ fun SettingsScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Default.RestartAlt, contentDescription = null, tint = ExpenseRed)
                             Spacer(modifier = Modifier.width(10.dp))
-                            Text(strings.resetLedgerTitle, fontWeight = FontWeight.Bold)
+                            Text(strings.resetLedgerTitle, fontWeight = FontWeight.SemiBold)
                         }
                         TextButton(
                             onClick = { showResetConfirm = true },
@@ -1113,7 +1104,7 @@ fun SettingsScreen(
             }
         }
 
-        item { Spacer(modifier = Modifier.height(48.dp)) }
+        item(key = "bottom_spacer") { Spacer(modifier = Modifier.height(48.dp)) }
     }
 
     if (showRatesDialog) {
@@ -1142,7 +1133,7 @@ fun SettingsScreen(
 
     if (showPinDialog) {
         var pinInput by remember { mutableStateOf("") }
-        com.example.ui.components.AlvetakBottomSheet(
+        AlvetakBottomSheet(
             onDismissRequest = { showPinDialog = false },
             title = strings.setPinTitle,
             titleIcon = Icons.Default.Lock,
@@ -1173,7 +1164,7 @@ fun SettingsScreen(
                 }
             }
         ) {
-            Text(strings.setPinDesc, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE0E0E0))
+            Text(strings.setPinDesc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
             OutlinedTextField(
                 value = pinInput,
                 onValueChange = { if (it.length <= 4 && it.all { c -> c.isDigit() }) pinInput = it },
@@ -1187,7 +1178,7 @@ fun SettingsScreen(
     }
 
     if (showResetConfirm) {
-        com.example.ui.components.AlvetakBottomSheet(
+        AlvetakBottomSheet(
             onDismissRequest = { showResetConfirm = false },
             title = strings.resetConfirmTitle,
             titleIcon = Icons.Default.RestartAlt,
@@ -1218,7 +1209,84 @@ fun SettingsScreen(
                 }
             }
         ) {
-            Text(strings.resetConfirmBody, color = Color(0xFFE0E0E0), fontSize = 14.sp)
+            Text(strings.resetConfirmBody, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
+        }
+    }
+}
+
+@Composable
+private fun SettingsCollapsibleSection(
+    title: String,
+    summary: String,
+    icon: ImageVector,
+    iconTint: Color,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    testTag: String,
+    content: @Composable () -> Unit
+) {
+    val chevronRot by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = AlvetakMotion.snappySpring(),
+        label = "settingsChevronRot"
+    )
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .testTag(testTag),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(imageVector = icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = summary,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.graphicsLayer { rotationZ = chevronRot }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = AlvetakMotion.panelExpandEnter(),
+                exit = AlvetakMotion.panelExpandExit()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                ) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.padding(bottom = 14.dp)
+                    )
+                    content()
+                }
+            }
         }
     }
 }

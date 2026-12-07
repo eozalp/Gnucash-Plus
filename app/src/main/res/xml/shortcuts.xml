@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_new_transaction"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_input_add"
+        android:shortcutShortLabel="@string/shortcut_new_txn_short"
+        android:shortcutLongLabel="@string/shortcut_new_txn_long">
+        <intent
+            android:action="com.example.ACTION_QUICK_TRANSACTION"
+            android:targetPackage="com.aistudio.gnucash.pwtqrx"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="quick_smart_input"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_btn_speak_now"
+        android:shortcutShortLabel="@string/shortcut_smart_input_short"
+        android:shortcutLongLabel="@string/shortcut_smart_input_long">
+        <intent
+            android:action="com.example.ACTION_SMART_INPUT"
+            android:targetPackage="com.aistudio.gnucash.pwtqrx"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>

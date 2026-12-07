@@ -15,6 +15,7 @@ import com.example.model.SplitType
 import com.example.model.SupportedCurrencies
 import com.example.model.TransactionWithSplits
 import com.example.ui.i18n.AppLanguage
+import com.example.ui.theme.maskIfPrivate
 import com.example.ui.util.CurrencyUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -2626,6 +2627,102 @@ class ExampleUnitTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun ledgerThreeWayMerger_supportsPerEntityConflictChoices() {
+        val accCash = com.example.data.local.AccountEntity(id = "acc_cash", name = "Nakit", type = AccountType.ASSET, currency = "TRY")
+        val accExp = com.example.data.local.AccountEntity(id = "acc_exp", name = "Yemek", type = AccountType.EXPENSE, currency = "TRY")
+
+        fun mkTxn(id: String, title: String, amount: Long): Pair<com.example.data.local.TransactionEntity, List<com.example.data.local.SplitEntity>> {
+            val t = com.example.data.local.TransactionEntity(id = id, title = title, timestamp = 1_000L, currencyCode = "TRY")
+            val s = listOf(
+                com.example.data.local.SplitEntity("${id}_d", id, "acc_exp", amount, SplitType.DEBIT, "TRY", valueCents = amount),
+                com.example.data.local.SplitEntity("${id}_c", id, "acc_cash", amount, SplitType.CREDIT, "TRY", valueCents = amount)
+            )
+            return t to s
+        }
+
+        val (b1, bs1) = mkTxn("t_1", "Kahve", 5_000L)
+        val (b2, bs2) = mkTxn("t_2", "Market", 20_000L)
+        val base = com.example.data.git.LedgerStateSnapshot(listOf(accCash, accExp), listOf(b1, b2), bs1 + bs2)
+
+        val (l1, ls1) = mkTxn("t_1", "Kahve (Tel)", 6_000L)
+        val (l2, ls2) = mkTxn("t_2", "Market (Tel)", 22_000L)
+        val local = com.example.data.git.LedgerStateSnapshot(listOf(accCash, accExp), listOf(l1, l2), ls1 + ls2)
+
+        val (r1, rs1) = mkTxn("t_1", "Kahve (PC)", 7_000L)
+        val (r2, rs2) = mkTxn("t_2", "Market (PC)", 25_000L)
+        val remote = com.example.data.git.LedgerStateSnapshot(listOf(accCash, accExp), listOf(r1, r2), rs1 + rs2)
+
+        val merged = com.example.data.git.LedgerThreeWayMerger.merge(
+            base = base,
+            local = local,
+            remote = remote,
+            conflictStrategy = com.example.data.git.MergeConflictStrategy.KEEP_LOCAL,
+            perEntityStrategies = mapOf(
+                "t_1" to com.example.data.git.MergeConflictStrategy.KEEP_LOCAL,
+                "t_2" to com.example.data.git.MergeConflictStrategy.KEEP_REMOTE
+            )
+        )
+
+        assertTrue(merged.hasConflicts)
+        assertEquals(2, merged.conflicts.size)
+        val tx1 = merged.mergedTransactions.first { it.id == "t_1" }
+        val tx2 = merged.mergedTransactions.first { it.id == "t_2" }
+        assertEquals("Kahve (Tel)", tx1.title)
+        assertEquals("Market (PC)", tx2.title)
+        assertEquals(6_000L, merged.mergedSplits.first { it.transactionId == "t_1" && it.type == SplitType.DEBIT }.amountCents)
+        assertEquals(25_000L, merged.mergedSplits.first { it.transactionId == "t_2" && it.type == SplitType.DEBIT }.amountCents)
+    }
+
+    @Test
+    fun ledgerGitStore_inMemoryCacheRemainsConsistentWithDisk() {
+        val tempDir = java.nio.file.Files.createTempDirectory("alvetak_git_cache_test").toFile()
+        try {
+            val store = com.example.data.git.LedgerGitStore(tempDir)
+            val bookId = "book_cache_1"
+            val acc = com.example.data.local.AccountEntity(id = "a1", name = "Banka", type = AccountType.ASSET, currency = "TRY")
+            repeat(5) { idx ->
+                store.appendCommit(
+                    bookId = bookId,
+                    origin = com.example.data.git.CommitOrigin.LOCAL_EDIT,
+                    message = "Commit $idx",
+                    ops = listOf(
+                        com.example.data.git.LedgerDiffOp(
+                            entityKind = com.example.data.git.DiffEntityKind.ACCOUNT,
+                            entityId = "a1",
+                            opKind = com.example.data.git.DiffOpKind.UPDATE,
+                            summaryLabel = "Banka $idx",
+                            beforeAccount = acc,
+                            afterAccount = acc.copy(name = "Banka $idx")
+                        )
+                    ),
+                    timestampMs = 10_000L + idx
+                )
+            }
+            val cachedCommits = store.loadCommits(bookId)
+            assertEquals(5, cachedCommits.size)
+            assertTrue(store.verifyChain(bookId))
+            assertEquals(5, store.getStats(bookId).commitCount)
+
+            val coldStore = com.example.data.git.LedgerGitStore(tempDir)
+            val diskCommits = coldStore.loadCommits(bookId)
+            assertEquals(cachedCommits.map { it.hash }, diskCommits.map { it.hash })
+            assertTrue(coldStore.verifyChain(bookId))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun appThemeModeAndPrivacyMask_behaveDeterministically() {
+        assertEquals(com.example.ui.viewmodel.AppThemeMode.SYSTEM, com.example.ui.viewmodel.AppThemeMode.fromCode("system"))
+        assertEquals(com.example.ui.viewmodel.AppThemeMode.DARK, com.example.ui.viewmodel.AppThemeMode.fromCode("dark"))
+        assertEquals(com.example.ui.viewmodel.AppThemeMode.LIGHT, com.example.ui.viewmodel.AppThemeMode.fromCode("light"))
+        assertEquals(com.example.ui.viewmodel.AppThemeMode.DARK, com.example.ui.viewmodel.AppThemeMode.fromCode("unknown"))
+        assertEquals("••••", "₺12.450,00".maskIfPrivate(true))
+        assertEquals("₺12.450,00", "₺12.450,00".maskIfPrivate(false))
     }
 }
 

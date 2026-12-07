@@ -112,6 +112,12 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.resolveAccountHeaderBarColor
 import com.example.ui.util.AccountSearchUtils
 import com.example.ui.util.CurrencyUtils
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.MaterialTheme
+import com.example.ui.viewmodel.QuickTxnTemplate
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -144,6 +150,7 @@ fun TransactionEditorScreen(
     ledgerCurrency: String = baseCurrency,
     allCurrencies: List<CurrencyInfo> = SupportedCurrencies.ALL,
     ratesMap: Map<String, Double>,
+    quickTemplates: List<QuickTxnTemplate> = emptyList(),
     onBack: () -> Unit,
     onSaveSimple: (title: String, timestamp: Long, note: String, fromAccountId: String, toAccountId: String, amountCents: Long, currencyCode: String, transactionNumber: String) -> Unit,
     onSaveSplits: (TransactionWithSplits) -> Unit,
@@ -235,11 +242,48 @@ fun TransactionEditorScreen(
     }
     var isCreditOnPrimary by remember(editingTransaction) { mutableStateOf(initialIsCreditOnPrimary) }
 
+    var selectedPrimaryAccountId by remember(primaryAccount?.id) { mutableStateOf(primaryAccount?.id) }
+    val effectivePrimaryAccount = selectedPrimaryAccountId?.let { accountMap[it] } ?: primaryAccount
+
     var transferAccountId by remember(editingTransaction) { mutableStateOf(defaultTransferAccountId) }
     var timestampMs by remember(editingTransaction) { mutableLongStateOf(editingTransaction?.timestamp ?: System.currentTimeMillis()) }
     var txnNumber by remember(editingTransaction) { mutableStateOf(editingTransaction?.transactionNumber ?: "") }
     var notes by remember(editingTransaction) { mutableStateOf(editingTransaction?.note ?: "") }
     var selectedRecurrence by remember { mutableStateOf<RecurrenceFrequency?>(null) }
+
+    // Built-in GnuCash 5x4 pill calculator keyboard state
+    var showFormCalculator by remember { mutableStateOf(false) }
+    var activeSplitCalcIndex by remember { mutableIntStateOf(0) }
+
+    fun applyQuickTemplate(tpl: QuickTxnTemplate) {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        description = tpl.title
+        if (tpl.currencyCode.isNotBlank()) {
+            activeInputCurrency = tpl.currencyCode
+        }
+        val currPrimaryId = effectivePrimaryAccount?.id
+        when {
+            currPrimaryId == tpl.toAccountId -> {
+                transferAccountId = tpl.fromAccountId
+                isCreditOnPrimary = false
+            }
+            currPrimaryId == tpl.fromAccountId -> {
+                transferAccountId = tpl.toAccountId
+                isCreditOnPrimary = true
+            }
+            else -> {
+                selectedPrimaryAccountId = tpl.toAccountId
+                transferAccountId = tpl.fromAccountId
+                isCreditOnPrimary = false
+            }
+        }
+        if (amountExpression.isBlank() && tpl.lastAmountCents > 0L) {
+            amountExpression = InlineMathEvaluator.formatNumberClean(tpl.lastAmountCents / 100.0)
+        }
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        showFormCalculator = true
+    }
 
     // Split Editor state
     var isSplitEditorMode by remember {
@@ -265,10 +309,6 @@ fun TransactionEditorScreen(
             }
         }
     }
-
-    // Built-in GnuCash 5x4 pill calculator keyboard state
-    var showFormCalculator by remember { mutableStateOf(false) }
-    var activeSplitCalcIndex by remember { mutableIntStateOf(0) }
 
     // Pickers
     var showTransferPicker by remember { mutableStateOf(false) }
@@ -351,7 +391,7 @@ fun TransactionEditorScreen(
         }
 
         val enteredCents = evaluateAmountCents(amountExpression)
-        val pId = primaryAccount?.id ?: return
+        val pId = effectivePrimaryAccount?.id ?: return
         val tId = transferAccountId.ifBlank { return }
         if (enteredCents <= 0L || pId == tId) return
 
@@ -766,12 +806,20 @@ fun TransactionEditorScreen(
             val c = splitRows.filter { it.type == SplitType.CREDIT }.sumOf { evaluateAmountCents(it.amountText) }
             d == c && d > 0L
         } else {
-            evaluateAmountCents(amountExpression) > 0L && primaryAccount != null && transferAccountId.isNotBlank() && transferAccountId != primaryAccount.id
+            evaluateAmountCents(amountExpression) > 0L && effectivePrimaryAccount != null && transferAccountId.isNotBlank() && transferAccountId != effectivePrimaryAccount.id
+        }
+
+        val matchingPayees = remember(description, quickTemplates, descriptionFocused) {
+            val q = description.trim().lowercase()
+            if (!descriptionFocused || q.length < 2) emptyList()
+            else quickTemplates.filter {
+                it.title.lowercase().contains(q) && !it.title.equals(description.trim(), ignoreCase = true)
+            }.take(4)
         }
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            containerColor = GnuCashDarkBg,
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 Column(
                     modifier = Modifier
@@ -830,10 +878,44 @@ fun TransactionEditorScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(Color(0xFF2B2B2B))
+                        .background(MaterialTheme.colorScheme.surface)
                         .verticalScroll(rememberScrollState())
                 ) {
-                    // 1. Description Row (Orange floating label + underline)
+                    // 0. 1-Tap Quick Payee Templates strip (for blazing-fast new entries)
+                    if (editingTransaction == null && quickTemplates.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = null,
+                                tint = GnuCashOrange,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            quickTemplates.take(8).forEachIndexed { idx, tpl ->
+                                AssistChip(
+                                    onClick = { applyQuickTemplate(tpl) },
+                                    label = {
+                                        Text(
+                                            text = tpl.title,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("quick_template_chip_$idx")
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    }
+
+                    // 1. Description Row (Orange floating label + underline + Payee Autocomplete)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -841,7 +923,7 @@ fun TransactionEditorScreen(
                     ) {
                         Text(
                             text = if (isTr) "Açıklama" else "Description",
-                            color = if (descriptionFocused || description.isEmpty()) GnuCashOrange else Color(0xFF9E9E9E),
+                            color = if (descriptionFocused || description.isEmpty()) GnuCashOrange else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 13.sp
                         )
                         Spacer(modifier = Modifier.height(6.dp))
@@ -850,7 +932,7 @@ fun TransactionEditorScreen(
                             onValueChange = { description = it },
                             singleLine = true,
                             cursorBrush = SolidColor(GnuCashOrange),
-                            textStyle = TextStyle(color = Color.White, fontSize = 18.sp),
+                            textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 18.sp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .onFocusChanged { st ->
@@ -864,9 +946,71 @@ fun TransactionEditorScreen(
                             color = if (descriptionFocused) GnuCashOrange else GnuCashOrange.copy(alpha = 0.8f),
                             thickness = if (descriptionFocused) 2.dp else 1.5.dp
                         )
+
+                        AnimatedVisibility(visible = matchingPayees.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp)
+                            ) {
+                                Column {
+                                    matchingPayees.forEachIndexed { idx, tpl ->
+                                        if (idx > 0) {
+                                            HorizontalDivider(
+                                                thickness = 0.5.dp,
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                            )
+                                        }
+                                        val fromName = accountMap[tpl.fromAccountId]?.name.orEmpty()
+                                        val toName = accountMap[tpl.toAccountId]?.name.orEmpty()
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { applyQuickTemplate(tpl) }
+                                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                                                .testTag("payee_autocomplete_$idx"),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = tpl.title,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (fromName.isNotBlank() && toName.isNotBlank()) {
+                                                    Text(
+                                                        text = "$fromName → $toName",
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        fontSize = 11.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            if (tpl.lastAmountCents > 0L) {
+                                                Text(
+                                                    text = CurrencyUtils.formatCents(tpl.lastAmountCents, tpl.currencyCode, strings.language.locale),
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontSize = 12.sp,
+                                                    color = GnuCashOrange,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
-                    HorizontalDivider(color = GnuCashDarkDivider)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                     // 2. Amount + Input Currency Switcher + Expense/Income Switch + Split Editor Icon
                     Row(
@@ -1005,7 +1149,7 @@ fun TransactionEditorScreen(
                         }
                     }
 
-                    // Live auto-conversion preview strip when typing in a different Input Currency
+                    // Live FX Conversion Pill when entering in a different Input Currency
                     if (!activeInputCurrency.equals(txnCurrency, ignoreCase = true)) {
                         val previewEnteredCents = evaluateAmountCents(amountExpression)
                         val previewSavedCents = if (previewEnteredCents > 0L) {
@@ -1014,28 +1158,36 @@ fun TransactionEditorScreen(
                         val relRate = CurrencyUtils.rateRelativeTo(activeInputCurrency, txnCurrency, ratesMap)
                         val rateText = "1 $activeInputCurrency = ${CurrencyUtils.formatRate(relRate, txnCurrency, strings.language.locale)}"
                         val savedText = if (previewSavedCents > 0L) {
-                            val formatted = CurrencyUtils.formatCents(previewSavedCents, txnCurrency, strings.language.locale)
-                            if (isTr) "⇄ Kayıt: $formatted ($txnCurrency) · $rateText"
-                            else "⇄ Saves as $formatted ($txnCurrency) · $rateText"
+                            val enteredFmt = CurrencyUtils.formatCents(previewEnteredCents, activeInputCurrency, strings.language.locale)
+                            val savedFmt = CurrencyUtils.formatCents(previewSavedCents, txnCurrency, strings.language.locale)
+                            "$enteredFmt ≈ $savedFmt · $rateText"
                         } else {
                             if (isTr) "⇄ Otomatik çeviri → $txnCurrency · $rateText"
                             else "⇄ Auto-converts → $txnCurrency · $rateText"
                         }
-                        Text(
-                            text = savedText,
-                            color = GnuCashOrange,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Surface(
+                            color = GnuCashOrange.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, GnuCashOrange.copy(alpha = 0.35f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
                                 .testTag("txn_input_conversion_preview")
-                        )
+                        ) {
+                            Text(
+                                text = savedText,
+                                color = GnuCashOrange,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
                     }
 
-                    HorizontalDivider(color = GnuCashDarkDivider, modifier = Modifier.padding(start = 52.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), modifier = Modifier.padding(start = 52.dp))
 
                     // 3. Transfer Account Full Colon Path Dropdown (Varlık:#Nakit ▾)
                     Row(
@@ -1067,7 +1219,7 @@ fun TransactionEditorScreen(
                                 fullPathMap[transferAccountId] ?: accountMap[transferAccountId]?.name
                                     ?: (if (isTr) "Transfer hesabı seç" else "Select transfer account")
                             },
-                            color = Color(0xFFEEEEEE),
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontSize = 16.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1076,11 +1228,11 @@ fun TransactionEditorScreen(
                         Icon(
                             imageVector = Icons.Default.ArrowDropDown,
                             contentDescription = null,
-                            tint = Color(0xFFBDBDBD)
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
-                    HorizontalDivider(color = GnuCashDarkDivider, modifier = Modifier.padding(start = 52.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), modifier = Modifier.padding(start = 52.dp))
 
                     // 4. Date & Time Row (Exact Screenshot 7)
                     Row(
@@ -1110,7 +1262,7 @@ fun TransactionEditorScreen(
                         ) {
                             Text(
                                 text = dateFormatter.format(Date(timestampMs)),
-                                color = Color(0xFFE0E0E0),
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontSize = 15.sp
                             )
                         }
@@ -1128,13 +1280,13 @@ fun TransactionEditorScreen(
                         ) {
                             Text(
                                 text = timeFormatter.format(Date(timestampMs)),
-                                color = Color(0xFFE0E0E0),
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontSize = 15.sp
                             )
                         }
                     }
 
-                    HorizontalDivider(color = GnuCashDarkDivider, modifier = Modifier.padding(start = 52.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), modifier = Modifier.padding(start = 52.dp))
 
                     // 5. Number Row ("123" + Number field)
                     Row(

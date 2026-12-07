@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.Build
+import android.os.CancellationSignal
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,17 +16,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,21 +39,51 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ForestGreenPrimary
 
 @Composable
 fun PasscodeScreen(
     onUnlock: (String) -> Boolean,
+    biometricEnabled: Boolean = true,
+    onBiometricUnlock: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val isTr = strings.language == AppLanguage.TURKISH
+    val context = LocalContext.current
     var enteredPin by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val canUseBiometric = remember(context, biometricEnabled) {
+        biometricEnabled && isNativeBiometricAvailable(context)
+    }
+
+    val launchBiometric: () -> Unit = remember(context, isTr, onBiometricUnlock) {
+        {
+            triggerNativeBiometricPrompt(
+                context = context,
+                title = if (isTr) "Alvetak Kilidini Aç" else "Unlock Alvetak",
+                subtitle = if (isTr) "Parmak izi veya yüz tanıma ile devam edin" else "Use fingerprint or face to continue",
+                cancelLabel = if (isTr) "PIN Kullan" else "Use PIN",
+                onSuccess = onBiometricUnlock,
+                onError = { msg -> errorMessage = msg }
+            )
+        }
+    }
+
+    LaunchedEffect(canUseBiometric) {
+        if (canUseBiometric) {
+            launchBiometric()
+        }
+    }
 
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -85,7 +125,7 @@ fun PasscodeScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(28.dp))
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -106,14 +146,14 @@ fun PasscodeScreen(
             }
 
             if (errorMessage != null) {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     text = errorMessage!!,
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall
                 )
             } else {
-                Spacer(modifier = Modifier.height(32.dp))
+                Spacer(modifier = Modifier.height(28.dp))
             }
 
             val buttons = listOf(
@@ -180,6 +220,76 @@ fun PasscodeScreen(
                     }
                 }
             }
+
+            if (canUseBiometric) {
+                Spacer(modifier = Modifier.height(20.dp))
+                OutlinedButton(
+                    onClick = launchBiometric,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.testTag("biometric_unlock_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Fingerprint,
+                        contentDescription = if (isTr) "Biyometrik Giriş" else "Biometric Unlock",
+                        tint = ForestGreenPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isTr) "Parmak İzi / Yüz ile Aç" else "Unlock with Biometrics",
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+            }
         }
+    }
+}
+
+private fun isNativeBiometricAvailable(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+    return runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val bm = context.getSystemService(BiometricManager::class.java)
+            bm?.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS
+        } else {
+            context.packageManager.hasSystemFeature("android.hardware.fingerprint")
+        }
+    }.getOrDefault(false)
+}
+
+private fun triggerNativeBiometricPrompt(
+    context: Context,
+    title: String,
+    subtitle: String,
+    cancelLabel: String,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit
+) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+    runCatching {
+        val executor = ContextCompat.getMainExecutor(context)
+        val prompt = BiometricPrompt.Builder(context)
+            .setTitle(title)
+            .setSubtitle(subtitle)
+            .setNegativeButton(cancelLabel, executor) { _, _ -> }
+            .build()
+        prompt.authenticate(
+            CancellationSignal(),
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                    onSuccess()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                    if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED
+                    ) {
+                        errString?.toString()?.takeIf { it.isNotBlank() }?.let(onError)
+                    }
+                }
+            }
+        )
     }
 }

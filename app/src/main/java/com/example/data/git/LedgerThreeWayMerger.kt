@@ -30,8 +30,12 @@ object LedgerThreeWayMerger {
         local: LedgerStateSnapshot,
         remote: LedgerStateSnapshot,
         localUnpushedCommits: List<LedgerCommit> = emptyList(),
-        conflictStrategy: MergeConflictStrategy = MergeConflictStrategy.KEEP_LOCAL
+        conflictStrategy: MergeConflictStrategy = MergeConflictStrategy.KEEP_LOCAL,
+        perEntityStrategies: Map<String, MergeConflictStrategy> = emptyMap()
     ): ThreeWayMergeResult {
+        fun strategyFor(entityId: String): MergeConflictStrategy =
+            perEntityStrategies[entityId] ?: conflictStrategy
+
         val baseAccounts = base?.accountsById().orEmpty()
         val localAccounts = local.accountsById()
         val remoteAccounts = remote.accountsById()
@@ -127,7 +131,7 @@ object LedgerThreeWayMerger {
                                 remoteSummary = "${r.name} (${r.currency})"
                             )
                         )
-                        mergedAccountsMap[id] = if (conflictStrategy == MergeConflictStrategy.KEEP_LOCAL) l else r
+                        mergedAccountsMap[id] = if (strategyFor(id) == MergeConflictStrategy.KEEP_LOCAL) l else r
                     }
                 }
                 // Existed in base
@@ -165,7 +169,7 @@ object LedgerThreeWayMerger {
                                     remoteSummary = "${r.name} (${r.currency})"
                                 )
                             )
-                            if (conflictStrategy == MergeConflictStrategy.KEEP_REMOTE) {
+                            if (strategyFor(id) == MergeConflictStrategy.KEEP_REMOTE) {
                                 mergedAccountsMap[id] = r
                                 remoteUpdated++
                             } else {
@@ -184,7 +188,7 @@ object LedgerThreeWayMerger {
                                     remoteSummary = "Silindi / Deleted"
                                 )
                             )
-                            if (conflictStrategy == MergeConflictStrategy.KEEP_LOCAL) {
+                            if (strategyFor(id) == MergeConflictStrategy.KEEP_LOCAL) {
                                 mergedAccountsMap[id] = l
                                 localKept++
                             } else {
@@ -203,7 +207,7 @@ object LedgerThreeWayMerger {
                                     remoteSummary = "${r.name} (${r.currency})"
                                 )
                             )
-                            mergedAccountsMap[id] = if (conflictStrategy == MergeConflictStrategy.KEEP_LOCAL) l else r
+                            mergedAccountsMap[id] = if (strategyFor(id) == MergeConflictStrategy.KEEP_LOCAL) l else r
                         }
                     }
                 }
@@ -263,7 +267,7 @@ object LedgerThreeWayMerger {
                                 remoteSummary = formatTxnSummary(r)
                             )
                         )
-                        emitTxn(if (conflictStrategy == MergeConflictStrategy.KEEP_LOCAL) l else r)
+                        emitTxn(if (strategyFor(id) == MergeConflictStrategy.KEEP_LOCAL) l else r)
                     }
                 }
                 // Existed in base
@@ -301,7 +305,7 @@ object LedgerThreeWayMerger {
                                     remoteSummary = formatTxnSummary(r)
                                 )
                             )
-                            if (conflictStrategy == MergeConflictStrategy.KEEP_REMOTE) {
+                            if (strategyFor(id) == MergeConflictStrategy.KEEP_REMOTE) {
                                 emitTxn(r)
                                 remoteUpdated++
                             } else {
@@ -320,7 +324,7 @@ object LedgerThreeWayMerger {
                                     remoteSummary = "Silindi / Deleted"
                                 )
                             )
-                            if (conflictStrategy == MergeConflictStrategy.KEEP_LOCAL) {
+                            if (strategyFor(id) == MergeConflictStrategy.KEEP_LOCAL) {
                                 emitTxn(l)
                                 localKept++
                             } else {
@@ -339,7 +343,7 @@ object LedgerThreeWayMerger {
                                     remoteSummary = formatTxnSummary(r)
                                 )
                             )
-                            emitTxn(if (conflictStrategy == MergeConflictStrategy.KEEP_LOCAL) l else r)
+                            emitTxn(if (strategyFor(id) == MergeConflictStrategy.KEEP_LOCAL) l else r)
                         }
                     }
                 }

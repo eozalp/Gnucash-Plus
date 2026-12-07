@@ -9,4 +9,8 @@
     <string name="widget_description">1-tap voice expense entry and Local AI launcher</string>
     <string name="widget_speak_action">Tap &amp; Speak</string>
     <string name="widget_wake_ai_action">Wake AI</string>
+    <string name="shortcut_new_txn_short">Yeni İşlem</string>
+    <string name="shortcut_new_txn_long">Yeni İşlem Ekle</string>
+    <string name="shortcut_smart_input_short">Akıllı Giriş</string>
+    <string name="shortcut_smart_input_long">Hızlı Akıllı Giriş</string>
 </resources>

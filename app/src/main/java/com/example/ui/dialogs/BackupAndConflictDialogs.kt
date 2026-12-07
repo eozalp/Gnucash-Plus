@@ -601,6 +601,7 @@ fun DriveConflictDialog(
     conflict: DriveSaveConflict,
     onMergeWithFile: () -> Unit,
     onMergeKeepRemote: () -> Unit = onMergeWithFile,
+    onMergeWithPerItemChoices: ((Map<String, com.example.data.git.MergeConflictStrategy>) -> Unit)? = null,
     onSaveAsNewCopy: () -> Unit,
     onReloadFromDrive: () -> Unit,
     onOverwriteAnyway: () -> Unit,
@@ -608,6 +609,13 @@ fun DriveConflictDialog(
 ) {
     val strings = LocalAppStrings.current
     val isTr = strings.language == AppLanguage.TURKISH
+    val perItemSelections = remember(conflict.bookId, conflict.remoteSha256Short, conflict.threeWayConflicts.size) {
+        androidx.compose.runtime.mutableStateMapOf<String, com.example.data.git.MergeConflictStrategy>().apply {
+            conflict.threeWayConflicts.forEach { item ->
+                put(item.entityId, com.example.data.git.MergeConflictStrategy.KEEP_LOCAL)
+            }
+        }
+    }
 
     AlvetakBottomSheet(
         onDismissRequest = onDismiss,
@@ -619,9 +627,9 @@ fun DriveConflictDialog(
         Text(
             text = if (conflict.threeWayConflicts.isNotEmpty()) {
                 if (isTr) {
-                    "3-yönlü birleştirmede aynı kayıtların (${conflict.threeWayConflicts.size}) her iki cihazda farklı düzenlendiği tespit edildi:"
+                    "3-yönlü birleştirmede ${conflict.threeWayConflicts.size} kayıt her iki tarafta farklı düzenlenmiş. Her satır için Telefon veya Dosya sürümünü seçebilirsiniz:"
                 } else {
-                    "3-way merge found ${conflict.threeWayConflicts.size} record(s) edited differently on both sides:"
+                    "3-way merge found ${conflict.threeWayConflicts.size} record(s) edited differently on both sides. Pick Phone or File for each item below:"
                 }
             } else {
                 if (isTr) {
@@ -631,18 +639,18 @@ fun DriveConflictDialog(
                 }
             },
             fontSize = 13.sp,
-            color = Color(0xFFE0E0E0)
+            color = MaterialTheme.colorScheme.onSurface
         )
 
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = GnuCashDarkBg,
-            border = BorderStroke(1.dp, GnuCashDarkDivider),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     text = conflict.fileName,
@@ -667,20 +675,141 @@ fun DriveConflictDialog(
                 )
 
                 if (conflict.threeWayConflicts.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    conflict.threeWayConflicts.take(5).forEach { item ->
-                        Text(
-                            text = "• ${item.label}: ${item.localSummary}  ↔  ${item.remoteSummary}",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 11.sp,
-                            color = Color(0xFFFFE0B2),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    if (conflict.threeWayConflicts.size > 1) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    conflict.threeWayConflicts.forEach {
+                                        perItemSelections[it.entityId] = com.example.data.git.MergeConflictStrategy.KEEP_LOCAL
+                                    }
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = if (isTr) "Tümü Telefon" else "All Phone",
+                                    fontSize = 11.sp,
+                                    maxLines = 1
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    conflict.threeWayConflicts.forEach {
+                                        perItemSelections[it.entityId] = com.example.data.git.MergeConflictStrategy.KEEP_REMOTE
+                                    }
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = if (isTr) "Tümü Dosya" else "All File",
+                                    fontSize = 11.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
-                    if (conflict.threeWayConflicts.size > 5) {
+
+                    Spacer(modifier = Modifier.height(2.dp))
+                    conflict.threeWayConflicts.take(12).forEach { item ->
+                        val chosen = perItemSelections[item.entityId] ?: com.example.data.git.MergeConflictStrategy.KEEP_LOCAL
+                        val isLocal = chosen == com.example.data.git.MergeConflictStrategy.KEEP_LOCAL
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = item.label.ifBlank { item.entityId.take(8) },
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            perItemSelections[item.entityId] = com.example.data.git.MergeConflictStrategy.KEEP_LOCAL
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isLocal) GnuCashGreen.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isLocal) IncomeGreen else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("conflict_pick_local_${item.entityId.take(8)}")
+                                    ) {
+                                        Column(modifier = Modifier.padding(8.dp)) {
+                                            Text(
+                                                text = if (isTr) "Telefon" else "Phone",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isLocal) IncomeGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = item.localSummary,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            perItemSelections[item.entityId] = com.example.data.git.MergeConflictStrategy.KEEP_REMOTE
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (!isLocal) Color(0xFF42A5F5).copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (!isLocal) Color(0xFF42A5F5) else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("conflict_pick_remote_${item.entityId.take(8)}")
+                                    ) {
+                                        Column(modifier = Modifier.padding(8.dp)) {
+                                            Text(
+                                                text = if (isTr) "Dosya" else "File",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (!isLocal) Color(0xFF42A5F5) else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = item.remoteSummary,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (conflict.threeWayConflicts.size > 12) {
                         Text(
-                            text = if (isTr) "+${conflict.threeWayConflicts.size - 5} diğer çakışma" else "+${conflict.threeWayConflicts.size - 5} more",
+                            text = if (isTr) "+${conflict.threeWayConflicts.size - 12} diğer çakışma (varsayılan: Telefon)" else "+${conflict.threeWayConflicts.size - 12} more (default: Phone)",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -689,9 +818,15 @@ fun DriveConflictDialog(
             }
         }
 
-        // Option 1: 3-Way Merge (Keep Local on collisions - Recommended)
+        // Option 1: Apply 3-Way Merge (with per-item selections if conflicts exist)
         Card(
-            onClick = onMergeWithFile,
+            onClick = {
+                if (conflict.threeWayConflicts.isNotEmpty() && onMergeWithPerItemChoices != null) {
+                    onMergeWithPerItemChoices(perItemSelections.toMap())
+                } else {
+                    onMergeWithFile()
+                }
+            },
             colors = CardDefaults.cardColors(containerColor = GnuCashGreen.copy(alpha = 0.22f)),
             border = BorderStroke(1.dp, GnuCashGreen),
             shape = RoundedCornerShape(14.dp),
@@ -708,26 +843,33 @@ fun DriveConflictDialog(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (conflict.threeWayConflicts.isNotEmpty()) {
-                            if (isTr) "3-Yönlü Birleştir · Yerel Öncelikli (Önerilen)" else "3-Way Merge · Keep Local (Recommended)"
+                            if (isTr) "Seçilenlerle 3-Yönlü Birleştir (Önerilen)" else "Apply Selected 3-Way Merge (Recommended)"
                         } else {
                             if (isTr) "3-Yönlü Birleştir (Önerilen)" else "3-Way Merge Both (Recommended)"
                         },
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 14.sp
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (isTr) "Tüm benzersiz kayıtları ve yerel silmeleri korur; çakışan satırlarda telefonunuzdaki halini seçer."
-                        else "Combines all edits & preserves local deletions; keeps your phone's version on colliding items.",
+                        text = if (conflict.threeWayConflicts.isNotEmpty()) {
+                            val localCount = perItemSelections.values.count { it == com.example.data.git.MergeConflictStrategy.KEEP_LOCAL }
+                            val remoteCount = perItemSelections.values.count { it == com.example.data.git.MergeConflictStrategy.KEEP_REMOTE }
+                            if (isTr) "Benzersiz kayıtlar ve silmeler korunur · Çakışmalar: $localCount Telefon, $remoteCount Dosya."
+                            else "Preserves all unique edits & deletions · Collisions: $localCount Phone, $remoteCount File."
+                        } else {
+                            if (isTr) "Tüm benzersiz kayıtları ve yerel silmeleri korur; otomatik birleştirip dosyaya yazar."
+                            else "Combines all edits & preserves local deletions; writes converged result cleanly."
+                        },
                         fontSize = 12.sp,
-                        color = Color(0xFFC8E6C9)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
         }
 
-        if (conflict.threeWayConflicts.isNotEmpty()) {
+        if (conflict.threeWayConflicts.isNotEmpty() && onMergeWithPerItemChoices == null) {
             Card(
                 onClick = onMergeKeepRemote,
                 colors = CardDefaults.cardColors(containerColor = GnuCashDarkCard),
@@ -747,7 +889,7 @@ fun DriveConflictDialog(
                         Text(
                             text = if (isTr) "3-Yönlü Birleştir · Dosya Öncelikli" else "3-Way Merge · Keep File Version",
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontSize = 13.sp
                         )
                         Spacer(modifier = Modifier.height(2.dp))

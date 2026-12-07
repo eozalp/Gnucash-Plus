@@ -39,9 +39,14 @@ class LedgerGitStore(private val baseDir: File) {
     )
 
     private val lock = Any()
+    private val commitsCache = HashMap<String, MutableList<LedgerCommit>>()
+    private val chainValidCache = HashMap<String, Boolean>()
+
+    private fun bookKey(bookId: String): String =
+        bookId.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "default" }
 
     private fun bookDir(bookId: String): File {
-        val safe = bookId.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "default" }
+        val safe = bookKey(bookId)
         return File(File(baseDir, ROOT_FOLDER), safe).apply { mkdirs() }
     }
 
@@ -52,6 +57,7 @@ class LedgerGitStore(private val baseDir: File) {
         ops: List<LedgerDiffOp>,
         timestampMs: Long = System.currentTimeMillis()
     ): LedgerCommit = synchronized(lock) {
+        val key = bookKey(bookId)
         val dir = bookDir(bookId)
         val refs = readRefs(dir)
         val opsCanonicalJson = LedgerGitJson.opsToJsonString(ops)
@@ -79,7 +85,10 @@ class LedgerGitStore(private val baseDir: File) {
             fos.flush()
         }
         writeRefs(dir, refs.copy(headHash = hash))
-        pruneIfNeeded(dir)
+        commitsCache[key]?.add(commit)
+        if (commitsCache[key]?.let { it.size > MAX_COMMITS_RETAINED } != false) {
+            pruneIfNeeded(dir, key)
+        }
         commit
     }
 
@@ -135,7 +144,7 @@ class LedgerGitStore(private val baseDir: File) {
     fun loadCommits(bookId: String, limit: Int = 150): List<LedgerCommit> = synchronized(lock) {
         val dir = bookDir(bookId)
         val refs = readRefs(dir)
-        val raw = readAllCommitsChronological(dir)
+        val raw = readAllCommitsChronological(dir, bookKey(bookId))
         if (raw.isEmpty()) return@synchronized emptyList()
 
         val syncedIndex = if (refs.lastSyncedCommitHash.isNotBlank()) {
@@ -156,7 +165,7 @@ class LedgerGitStore(private val baseDir: File) {
     fun loadUnpushedCommits(bookId: String): List<LedgerCommit> = synchronized(lock) {
         val dir = bookDir(bookId)
         val refs = readRefs(dir)
-        val raw = readAllCommitsChronological(dir)
+        val raw = readAllCommitsChronological(dir, bookKey(bookId))
         if (raw.isEmpty()) return@synchronized emptyList()
         if (refs.lastSyncedCommitHash.isBlank()) return@synchronized raw
 
@@ -168,13 +177,14 @@ class LedgerGitStore(private val baseDir: File) {
 
     fun getCommitByHash(bookId: String, hash: String): LedgerCommit? = synchronized(lock) {
         val dir = bookDir(bookId)
-        readAllCommitsChronological(dir).firstOrNull { it.hash == hash }
+        readAllCommitsChronological(dir, bookKey(bookId)).firstOrNull { it.hash == hash }
     }
 
     fun getStats(bookId: String): GitRepoStats = synchronized(lock) {
+        val key = bookKey(bookId)
         val dir = bookDir(bookId)
         val refs = readRefs(dir)
-        val raw = readAllCommitsChronological(dir)
+        val raw = readAllCommitsChronological(dir, key)
         val syncedIdx = if (refs.lastSyncedCommitHash.isNotBlank()) {
             raw.indexOfLast { it.hash == refs.lastSyncedCommitHash }
         } else {
@@ -187,18 +197,25 @@ class LedgerGitStore(private val baseDir: File) {
         }
         val commitsFile = File(dir, COMMITS_FILE)
         val journalBytes = if (commitsFile.exists()) commitsFile.length() else 0L
+        val valid = chainValidCache.getOrPut(key) { verifyChainInternal(raw) }
         GitRepoStats(
             commitCount = raw.size,
             aheadCommitCount = ahead,
             headHashShort = refs.headHash.take(7),
             syncedHashShort = refs.lastSyncedCommitHash.take(7),
             journalSizeBytes = journalBytes,
-            chainValid = verifyChainInternal(raw)
+            chainValid = valid
         )
     }
 
     fun verifyChain(bookId: String): Boolean = synchronized(lock) {
-        verifyChainInternal(readAllCommitsChronological(bookDir(bookId)))
+        val key = bookKey(bookId)
+        val dir = bookDir(bookId)
+        val fresh = readAllCommitsFromDisk(dir)
+        commitsCache[key] = fresh.toMutableList()
+        val ok = verifyChainInternal(fresh)
+        chainValidCache[key] = ok
+        ok
     }
 
     /**
@@ -301,7 +318,14 @@ class LedgerGitStore(private val baseDir: File) {
         return true
     }
 
-    private fun readAllCommitsChronological(dir: File): List<LedgerCommit> {
+    private fun readAllCommitsChronological(dir: File, key: String): List<LedgerCommit> {
+        commitsCache[key]?.let { return it.toList() }
+        val loaded = readAllCommitsFromDisk(dir)
+        commitsCache[key] = loaded.toMutableList()
+        return loaded
+    }
+
+    private fun readAllCommitsFromDisk(dir: File): List<LedgerCommit> {
         val file = File(dir, COMMITS_FILE)
         if (!file.exists()) return emptyList()
         val list = mutableListOf<LedgerCommit>()
@@ -368,8 +392,8 @@ class LedgerGitStore(private val baseDir: File) {
         }
     }
 
-    private fun pruneIfNeeded(dir: File) {
-        val all = readAllCommitsChronological(dir)
+    private fun pruneIfNeeded(dir: File, key: String) {
+        val all = readAllCommitsChronological(dir, key)
         if (all.size <= MAX_COMMITS_RETAINED) return
         val kept = all.takeLast(MAX_COMMITS_RETAINED)
         val tmp = File(dir, "$COMMITS_FILE.tmp")
@@ -384,6 +408,8 @@ class LedgerGitStore(private val baseDir: File) {
             tmp.copyTo(target, overwrite = true)
             tmp.delete()
         }
+        commitsCache[key] = kept.toMutableList()
+        chainValidCache.remove(key)
     }
 
     private fun computeCommitHash(

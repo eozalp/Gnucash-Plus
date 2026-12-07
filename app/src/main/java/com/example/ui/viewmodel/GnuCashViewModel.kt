@@ -78,7 +78,9 @@ import com.example.data.local.LinkedStorageKind
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 
 enum class AppScreen {
     ACCOUNTS,
@@ -176,6 +178,32 @@ data class ReloadGuardPrompt(
     val storageKind: LinkedStorageKind
 )
 
+enum class AppThemeMode(val code: String) {
+    SYSTEM("system"),
+    DARK("dark"),
+    LIGHT("light");
+
+    companion object {
+        fun fromCode(code: String?): AppThemeMode =
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: DARK
+    }
+}
+
+data class QuickTxnTemplate(
+    val title: String,
+    val fromAccountId: String,
+    val toAccountId: String,
+    val currencyCode: String,
+    val lastAmountCents: Long,
+    val usageCount: Int
+)
+
+data class HomeFinancialPulse(
+    val netWorthBaseCents: Long = 0L,
+    val monthIncomeBaseCents: Long = 0L,
+    val monthExpenseBaseCents: Long = 0L
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class GnuCashViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -246,10 +274,14 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     private val _autoSyncError = MutableStateFlow<String?>(null)
     val autoSyncError: StateFlow<String?> = _autoSyncError.asStateFlow()
 
+    private val _needsFilePermissionRelink = MutableStateFlow(false)
+    val needsFilePermissionRelink: StateFlow<Boolean> = _needsFilePermissionRelink.asStateFlow()
+
     private val _fileSyncNotice = MutableStateFlow<String?>(null)
     val fileSyncNotice: StateFlow<String?> = _fileSyncNotice.asStateFlow()
 
     private var autoSyncJob: Job? = null
+    private var lastForegroundCheckMs: Long = 0L
 
     private val _isBackupBusy = MutableStateFlow(false)
     val isBackupBusy: StateFlow<Boolean> = _isBackupBusy.asStateFlow()
@@ -259,6 +291,18 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     private val _gitStats = MutableStateFlow(GitRepoStats())
     val gitStats: StateFlow<GitRepoStats> = _gitStats.asStateFlow()
+
+    // Theme, Privacy Mask & Biometric Preferences
+    private val _themeMode = MutableStateFlow(
+        AppThemeMode.fromCode(sharedPrefs.getString("app_theme_mode", AppThemeMode.DARK.code))
+    )
+    val themeMode: StateFlow<AppThemeMode> = _themeMode.asStateFlow()
+
+    private val _hideBalances = MutableStateFlow(sharedPrefs.getBoolean("hide_balances", false))
+    val hideBalances: StateFlow<Boolean> = _hideBalances.asStateFlow()
+
+    private val _biometricEnabled = MutableStateFlow(sharedPrefs.getBoolean("biometric_enabled", true))
+    val biometricEnabled: StateFlow<Boolean> = _biometricEnabled.asStateFlow()
 
     // Language (Main = Turkish / Türkiye)
     private val _language = MutableStateFlow(
@@ -443,91 +487,153 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         ReportFilterTuple(period, custom, catMode, selCat, inspAcc, bc, lang)
     }
 
-    val reportsDashboardState: StateFlow<ReportsDashboardState> = combine(
-        allTransactions,
-        flatAccounts,
-        ratesMap,
-        historicalRates,
-        reportFilterFlow
-    ) { txns, accounts, rates, histRates, filters ->
-        val inspectable = accounts
-            .filter { !it.isPlaceholder && !it.isHidden }
-            .sortedWith(compareBy<Account> { it.type.ordinal }.thenByDescending { abs(it.totalBalanceBaseCents) })
+    // Lazy Reports Dashboard: runs heavy 12-month analytics ONLY when Reports screen is active
+    val reportsDashboardState: StateFlow<ReportsDashboardState> = _currentScreen
+        .map { it == AppScreen.REPORTS }
+        .distinctUntilChanged()
+        .flatMapLatest { isReportsActive ->
+            if (!isReportsActive) {
+                flowOf(ReportsDashboardState())
+            } else {
+                combine(
+                    allTransactions,
+                    flatAccounts,
+                    ratesMap,
+                    historicalRates,
+                    reportFilterFlow
+                ) { txns, accounts, rates, histRates, filters ->
+                    val inspectable = accounts
+                        .filter { !it.isPlaceholder && !it.isHidden }
+                        .sortedWith(compareBy<Account> { it.type.ordinal }.thenByDescending { abs(it.totalBalanceBaseCents) })
 
-        val resolvedInspectedId = filters.inspectedAccountId.takeIf { id ->
-            id.isNotBlank() && inspectable.any { it.id == id }
-        } ?: inspectable.firstOrNull { it.type == AccountType.ASSET }?.id
-            ?: inspectable.firstOrNull()?.id.orEmpty()
+                    val resolvedInspectedId = filters.inspectedAccountId.takeIf { id ->
+                        id.isNotBlank() && inspectable.any { it.id == id }
+                    } ?: inspectable.firstOrNull { it.type == AccountType.ASSET }?.id
+                        ?: inspectable.firstOrNull()?.id.orEmpty()
 
-        val inspectedAcc = inspectable.firstOrNull { it.id == resolvedInspectedId }
-        val range = ReportAnalytics.resolvePeriodRange(
-            period = filters.period,
-            allTransactions = txns,
-            customRange = filters.customRange
-        )
-        val targetType = if (filters.categoryMode == 0) AccountType.EXPENSE else AccountType.INCOME
+                    val inspectedAcc = inspectable.firstOrNull { it.id == resolvedInspectedId }
+                    val range = ReportAnalytics.resolvePeriodRange(
+                        period = filters.period,
+                        allTransactions = txns,
+                        customRange = filters.customRange
+                    )
+                    val targetType = if (filters.categoryMode == 0) AccountType.EXPENSE else AccountType.INCOME
 
-        val cashFlow = ReportAnalytics.computeCashFlowSummary(txns, accounts, range, rates, filters.baseCurrency, histRates)
-        val netWorthSeries = ReportAnalytics.computeNetWorthSeries(txns, accounts, filters.period, range, rates, filters.baseCurrency, filters.language, histRates)
-        val monthlyFlow = ReportAnalytics.computeMonthlyCashFlow(
-            transactions = txns,
-            accounts = accounts,
-            period = filters.period,
-            ratesMap = rates,
-            baseCurrency = filters.baseCurrency,
-            language = filters.language,
-            historicalRates = histRates,
-            customRange = if (filters.period == ReportPeriod.CUSTOM) range else null
-        )
-        val categoryItems = ReportAnalytics.computeCategoryBreakdown(txns, accounts, targetType, range, rates, filters.baseCurrency, histRates)
-        val topTxns = ReportAnalytics.computeTopTransactions(
-            transactions = txns,
-            accounts = accounts,
-            targetType = targetType,
-            range = range,
-            ratesMap = rates,
-            baseCurrency = filters.baseCurrency,
-            filterCategoryAccountId = filters.selectedCategoryId,
-            limit = 8,
-            historicalRates = histRates
-        )
-        val accReport = inspectedAcc?.let { acc ->
-            ReportAnalytics.computeAccountTimeSeries(
-                account = acc,
-                transactions = txns,
-                accounts = accounts,
-                period = filters.period,
-                range = range,
-                ratesMap = rates,
-                baseCurrency = filters.baseCurrency,
-                language = filters.language,
-                historicalRates = histRates
-            )
+                    val cashFlow = ReportAnalytics.computeCashFlowSummary(txns, accounts, range, rates, filters.baseCurrency, histRates)
+                    val netWorthSeries = ReportAnalytics.computeNetWorthSeries(txns, accounts, filters.period, range, rates, filters.baseCurrency, filters.language, histRates)
+                    val monthlyFlow = ReportAnalytics.computeMonthlyCashFlow(
+                        transactions = txns,
+                        accounts = accounts,
+                        period = filters.period,
+                        ratesMap = rates,
+                        baseCurrency = filters.baseCurrency,
+                        language = filters.language,
+                        historicalRates = histRates,
+                        customRange = if (filters.period == ReportPeriod.CUSTOM) range else null
+                    )
+                    val categoryItems = ReportAnalytics.computeCategoryBreakdown(txns, accounts, targetType, range, rates, filters.baseCurrency, histRates)
+                    val topTxns = ReportAnalytics.computeTopTransactions(
+                        transactions = txns,
+                        accounts = accounts,
+                        targetType = targetType,
+                        range = range,
+                        ratesMap = rates,
+                        baseCurrency = filters.baseCurrency,
+                        filterCategoryAccountId = filters.selectedCategoryId,
+                        limit = 8,
+                        historicalRates = histRates
+                    )
+                    val accReport = inspectedAcc?.let { acc ->
+                        ReportAnalytics.computeAccountTimeSeries(
+                            account = acc,
+                            transactions = txns,
+                            accounts = accounts,
+                            period = filters.period,
+                            range = range,
+                            ratesMap = rates,
+                            baseCurrency = filters.baseCurrency,
+                            language = filters.language,
+                            historicalRates = histRates
+                        )
+                    }
+                    val movers = ReportAnalytics.computeAccountMovers(accounts, txns, range, rates, filters.baseCurrency, histRates)
+                    val currReport = ReportAnalytics.computeCurrencyAllocation(accounts, rates, filters.baseCurrency)
+
+                    ReportsDashboardState(
+                        isReady = true,
+                        period = filters.period,
+                        rangeStartMs = range.first,
+                        rangeEndMs = range.second,
+                        categoryMode = filters.categoryMode,
+                        selectedCategoryId = filters.selectedCategoryId,
+                        inspectedAccountId = resolvedInspectedId,
+                        inspectableAccounts = inspectable,
+                        cashFlow = cashFlow,
+                        netWorthSeries = netWorthSeries,
+                        monthlyFlow = monthlyFlow,
+                        categoryItems = categoryItems,
+                        topTransactions = topTxns,
+                        accountReport = accReport,
+                        accountMovers = movers,
+                        currencyReport = currReport,
+                        historicalRatesCount = histRates.size
+                    )
+                }.flowOn(Dispatchers.Default)
+            }
         }
-        val movers = ReportAnalytics.computeAccountMovers(accounts, txns, range, rates, filters.baseCurrency, histRates)
-        val currReport = ReportAnalytics.computeCurrencyAllocation(accounts, rates, filters.baseCurrency)
-
-        ReportsDashboardState(
-            isReady = true,
-            period = filters.period,
-            rangeStartMs = range.first,
-            rangeEndMs = range.second,
-            categoryMode = filters.categoryMode,
-            selectedCategoryId = filters.selectedCategoryId,
-            inspectedAccountId = resolvedInspectedId,
-            inspectableAccounts = inspectable,
-            cashFlow = cashFlow,
-            netWorthSeries = netWorthSeries,
-            monthlyFlow = monthlyFlow,
-            categoryItems = categoryItems,
-            topTransactions = topTxns,
-            accountReport = accReport,
-            accountMovers = movers,
-            currencyReport = currReport,
-            historicalRatesCount = histRates.size
-        )
-    }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ReportsDashboardState())
+
+    // Frequent/recent 2-split payee templates for 1-tap quick entry & autocomplete in TransactionEditorScreen
+    val quickTemplates: StateFlow<List<QuickTxnTemplate>> = combine(
+        allTransactions,
+        flatAccounts
+    ) { txns, accounts ->
+        val validIds = accounts.filter { !it.isPlaceholder && !it.isHidden }.mapTo(HashSet()) { it.id }
+        data class AccBucket(
+            val title: String,
+            val fromId: String,
+            val toId: String,
+            val currency: String,
+            val lastAmount: Long,
+            var count: Int
+        )
+        val buckets = LinkedHashMap<String, AccBucket>()
+        for (txn in txns.take(400)) {
+            val cleanTitle = txn.title.trim()
+            if (cleanTitle.isBlank() || txn.splits.size != 2) continue
+            val credit = txn.splits.firstOrNull { it.type == SplitType.CREDIT } ?: continue
+            val debit = txn.splits.firstOrNull { it.type == SplitType.DEBIT } ?: continue
+            if (credit.accountId !in validIds || debit.accountId !in validIds) continue
+            val key = cleanTitle.lowercase(Locale.ROOT)
+            val existing = buckets[key]
+            if (existing == null) {
+                buckets[key] = AccBucket(
+                    title = cleanTitle,
+                    fromId = credit.accountId,
+                    toId = debit.accountId,
+                    currency = txn.currencyCode,
+                    lastAmount = debit.amountCents,
+                    count = 1
+                )
+            } else {
+                existing.count++
+            }
+        }
+        buckets.values
+            .sortedWith(compareByDescending<AccBucket> { it.count })
+            .take(12)
+            .map {
+                QuickTxnTemplate(
+                    title = it.title,
+                    fromAccountId = it.fromId,
+                    toAccountId = it.toId,
+                    currencyCode = it.currency,
+                    lastAmountCents = it.lastAmount,
+                    usageCount = it.count
+                )
+            }
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Filtered Transactions
     val filteredTransactions: StateFlow<List<TransactionWithSplits>> = combine(
@@ -559,6 +665,38 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     val netWorth: StateFlow<Long> = combine(totalAssets, totalLiabilities) { assets, liabilities ->
         assets - liabilities
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    // Lightweight financial pulse for the Home screen header (Net Worth + Current Month Income/Expense)
+    val homeFinancialPulse: StateFlow<HomeFinancialPulse> = combine(
+        netWorth,
+        allTransactions,
+        flatAccounts,
+        ratesMap,
+        _baseCurrency
+    ) { nw, txns, accounts, rates, baseCurr ->
+        val monthRange = getPeriodTimeRange(ReportPeriod.THIS_MONTH)
+        val accMap = accounts.associateBy { it.id }
+        var income = 0L
+        var expense = 0L
+        for (txn in txns) {
+            if (txn.timestamp !in monthRange.first..monthRange.second) continue
+            for (split in txn.splits) {
+                val acc = accMap[split.accountId] ?: continue
+                when {
+                    acc.type == AccountType.INCOME && split.type == SplitType.CREDIT ->
+                        income += CurrencyUtils.convertCents(split.amountCents, split.currencyCode, baseCurr, rates)
+                    acc.type == AccountType.EXPENSE && split.type == SplitType.DEBIT ->
+                        expense += CurrencyUtils.convertCents(split.amountCents, split.currencyCode, baseCurr, rates)
+                }
+            }
+        }
+        HomeFinancialPulse(
+            netWorthBaseCents = nw,
+            monthIncomeBaseCents = income,
+            monthExpenseBaseCents = expense
+        )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeFinancialPulse())
 
     // Multi-currency Reports converted to Base Currency
     val categoryExpenses: StateFlow<List<CategoryExpense>> = combine(
@@ -755,6 +893,292 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     "Revert failed: ${e.localizedMessage ?: "error"}"
                 }
             }
+        }
+    }
+
+    /**
+     * 1-Tap Git Undo for Snackbars: reverts the most recent commit that contains actual ledger ops.
+     */
+    fun undoLatestCommit() {
+        val bookId = _activeBook.value.id
+        viewModelScope.launch {
+            val latestRevertible = withContext(Dispatchers.IO) {
+                gitStore.loadCommits(bookId, limit = 10)
+                    .firstOrNull { it.ops.isNotEmpty() && it.origin != CommitOrigin.REVERT }
+            }
+            if (latestRevertible != null) {
+                revertCommit(latestRevertible.hash)
+            }
+        }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        _themeMode.value = mode
+        sharedPrefs.edit().putString("app_theme_mode", mode.code).apply()
+    }
+
+    fun toggleHideBalances() {
+        val next = !_hideBalances.value
+        _hideBalances.value = next
+        sharedPrefs.edit().putBoolean("hide_balances", next).apply()
+    }
+
+    fun setBiometricEnabled(enabled: Boolean) {
+        _biometricEnabled.value = enabled
+        sharedPrefs.edit().putBoolean("biometric_enabled", enabled).apply()
+    }
+
+    fun unlockWithBiometric() {
+        _isLocked.value = false
+    }
+
+    /**
+     * Called when the app returns to foreground (`ON_RESUME`):
+     * 1. Retries any previously failed auto-sync (e.g., network/SMB came back online).
+     * 2. Silently checks the mounted file's SHA-256 and automatically 3-way merges external
+     *    desktop edits with ZERO clicks if conflict-free, or opens the per-item conflict sheet.
+     */
+    fun onAppForegrounded() {
+        val now = System.currentTimeMillis()
+        if (now - lastForegroundCheckMs < 4_500L) return
+        lastForegroundCheckMs = now
+
+        val book = _activeBook.value
+        val uriStr = book.linkedFileUri ?: return
+        if (!book.autoSyncEnabled) return
+        if (_isAutoSyncing.value || _driveSaveConflict.value != null || _reloadGuardPrompt.value != null) return
+        if (_ledgerImportState.value !is LedgerImportState.Idle || _ledgerExportState.value !is LedgerExportState.Idle) return
+
+        // If a previous sync failed while offline and we have unsynced edits, retry push immediately
+        if (!_autoSyncError.value.isNullOrBlank() && book.hasUnsyncedChanges) {
+            saveToLinkedDriveFile(forceOverwrite = false, silent = true)
+            return
+        }
+
+        val uri = Uri.parse(uriStr)
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            var permissionDenied = false
+            val remoteFingerprint = withContext(Dispatchers.IO) {
+                try {
+                    app.contentResolver.openInputStream(uri)?.use { stream ->
+                        LedgerBackupManager.computeStreamSha256(stream)
+                    }
+                } catch (_: SecurityException) {
+                    permissionDenied = true
+                    null
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (permissionDenied) {
+                _needsFilePermissionRelink.value = true
+                return@launch
+            }
+            _needsFilePermissionRelink.value = false
+            if (remoteFingerprint == null) return@launch
+            if (!book.linkedFileSha256.isNullOrBlank() && remoteFingerprint.first == book.linkedFileSha256) {
+                // Remote unchanged; if we have pending local edits, flush them now
+                if (book.hasUnsyncedChanges) {
+                    saveToLinkedDriveFile(forceOverwrite = false, silent = true)
+                }
+                return@launch
+            }
+
+            // Remote file changed externally! Perform silent 3-way merge pull
+            _isAutoSyncing.value = true
+            try {
+                val parsedRemote = withContext(Dispatchers.IO) {
+                    app.contentResolver.openInputStream(uri)?.use { stream ->
+                        GnuCashImporter.parseStream(
+                            inputStream = stream,
+                            fileName = book.linkedFileName,
+                            defaultCurrency = book.ledgerCurrency,
+                            totalBytesHint = remoteFingerprint.second,
+                            cacheDir = app.cacheDir
+                        )
+                    }
+                } ?: return@launch
+
+                val baseState = withContext(Dispatchers.IO) { gitStore.loadBaseState(book.id) }
+                val localState = repository.captureStateSnapshot()
+                val unpushed = withContext(Dispatchers.IO) { gitStore.loadUnpushedCommits(book.id) }
+
+                if (baseState == null && book.hasUnsyncedChanges) {
+                    _driveSaveConflict.value = DriveSaveConflict(
+                        bookId = book.id,
+                        fileName = book.linkedFileName ?: "ledger.gnucash",
+                        expectedSha256Short = book.linkedFileSha256.orEmpty().take(8),
+                        remoteSha256Short = remoteFingerprint.first.take(8),
+                        remoteSizeBytes = remoteFingerprint.second,
+                        localSizeBytes = book.linkedFileSize
+                    )
+                    return@launch
+                }
+
+                val mergeResult = withContext(Dispatchers.IO) {
+                    if (baseState != null) {
+                        LedgerThreeWayMerger.merge(
+                            base = baseState,
+                            local = localState,
+                            remote = LedgerStateSnapshot(
+                                accounts = parsedRemote.accounts,
+                                transactions = parsedRemote.transactions,
+                                splits = parsedRemote.splits
+                            ),
+                            localUnpushedCommits = unpushed,
+                            conflictStrategy = MergeConflictStrategy.KEEP_LOCAL
+                        )
+                    } else {
+                        // Clean local state with no base -> fast-forward directly to remote
+                        com.example.data.git.ThreeWayMergeResult(
+                            mergedAccounts = parsedRemote.accounts,
+                            mergedTransactions = parsedRemote.transactions,
+                            mergedSplits = parsedRemote.splits,
+                            remoteAddedCount = (parsedRemote.transactions.size - localState.transactions.size).coerceAtLeast(0),
+                            remoteUpdatedCount = 0,
+                            remoteDeletedCount = 0,
+                            localKeptCount = 0,
+                            localDeletesPreservedCount = 0,
+                            conflicts = emptyList()
+                        )
+                    }
+                }
+
+                if (mergeResult.hasConflicts) {
+                    _driveSaveConflict.value = DriveSaveConflict(
+                        bookId = book.id,
+                        fileName = book.linkedFileName ?: "ledger.gnucash",
+                        expectedSha256Short = book.linkedFileSha256.orEmpty().take(8),
+                        remoteSha256Short = remoteFingerprint.first.take(8),
+                        remoteSizeBytes = remoteFingerprint.second,
+                        localSizeBytes = book.linkedFileSize,
+                        threeWayConflicts = mergeResult.conflicts
+                    )
+                    return@launch
+                }
+
+                // Conflict-free auto-pull! Save a silent safety snapshot first, then apply merged ledger
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        LedgerBackupManager.createSnapshot(
+                            repository = repository,
+                            filesDir = app.filesDir,
+                            cacheDir = app.cacheDir,
+                            bookId = book.id,
+                            trigger = BackupTrigger.PRE_IMPORT
+                        )
+                    }
+                }
+                val mergedBook = ParsedGnuCashBook(
+                    formatLabel = "Auto-Pull 3-Way",
+                    accounts = mergeResult.mergedAccounts,
+                    transactions = mergeResult.mergedTransactions,
+                    splits = mergeResult.mergedSplits,
+                    detectedCurrencies = parsedRemote.detectedCurrencies + mergeResult.mergedAccounts.map { it.currency },
+                    historicalRates = parsedRemote.historicalRates,
+                    wasGzip = parsedRemote.wasGzip
+                )
+                repository.importParsedBook(
+                    book = mergedBook,
+                    mode = ImportMode.REPLACE_LEDGER,
+                    startedAtMs = System.currentTimeMillis()
+                )
+                val syncedAt = System.currentTimeMillis()
+                val updated = bookManager.updateBookLink(
+                    bookId = book.id,
+                    uriString = uriStr,
+                    fileName = book.linkedFileName,
+                    isGzip = book.linkedFileIsGzip,
+                    syncedAt = syncedAt,
+                    sha256 = remoteFingerprint.first,
+                    fileSize = remoteFingerprint.second
+                )
+                _books.value = updated
+                _activeBook.value = updated.firstOrNull { it.id == book.id } ?: book
+                withContext(Dispatchers.IO) {
+                    val snap = repository.captureStateSnapshot()
+                    gitStore.recordSyncBase(
+                        bookId = book.id,
+                        state = snap,
+                        fileSha256 = remoteFingerprint.first,
+                        commitMessage = "Auto-pull (+${mergeResult.remoteAddedCount} new, ~${mergeResult.remoteUpdatedCount} upd)",
+                        commitOrigin = CommitOrigin.SYNC_MERGE
+                    )
+                }
+                refreshParserGroundingCache()
+                refreshGitHistory()
+                refreshBackupsAndIntegrity(createDailyIfDue = false)
+
+                if (book.hasUnsyncedChanges) {
+                    // We merged local + remote; push converged ledger back to file silently
+                    _isAutoSyncing.value = false
+                    saveToLinkedDriveFile(forceOverwrite = false, silent = true)
+                } else {
+                    _fileSyncNotice.value = if (_language.value == AppLanguage.TURKISH) {
+                        "Bağlı dosyadaki değişiklikler otomatik alındı"
+                    } else {
+                        "External file changes synced automatically"
+                    }
+                }
+            } catch (e: Exception) {
+                AppDebugLog.w("FileMount", "Foreground auto-pull skipped: ${e.message}")
+            } finally {
+                _isAutoSyncing.value = false
+            }
+        }
+    }
+
+    /**
+     * Called when app moves to background (`ON_STOP`): immediately flushes any pending
+     * debounced auto-sync so edits are never stranded if the OS kills the process.
+     */
+    fun onAppBackgrounded() {
+        val book = _activeBook.value
+        if (
+            book.isLinkedToFile &&
+            book.autoSyncEnabled &&
+            book.hasUnsyncedChanges &&
+            !_isAutoSyncing.value &&
+            _driveSaveConflict.value == null
+        ) {
+            autoSyncJob?.cancel()
+            saveToLinkedDriveFile(forceOverwrite = false, silent = true)
+        }
+    }
+
+    /**
+     * Re-grants persistable SAF access to a mounted file when Android revokes permission
+     * (e.g. after reboot or provider update) WITHOUT wiping any local Room data.
+     */
+    fun relinkMountedFileWithoutDataLoss(uri: Uri) {
+        val book = _activeBook.value
+        takePersistableFilePermission(uri)
+        val displayName = getDisplayNameForUri(uri)
+        val isGzip = displayName.lowercase(Locale.US).let { it.endsWith(".gnucash") || it.endsWith(".gnca") || it.endsWith(".gz") }
+        val updated = bookManager.updateBookLink(
+            bookId = book.id,
+            uriString = uri.toString(),
+            fileName = displayName,
+            isGzip = isGzip,
+            syncedAt = book.lastSyncedAt,
+            sha256 = book.linkedFileSha256,
+            fileSize = book.linkedFileSize
+        )
+        _books.value = updated
+        _activeBook.value = updated.firstOrNull { it.id == book.id } ?: book
+        _needsFilePermissionRelink.value = false
+        _autoSyncError.value = null
+        _fileSyncNotice.value = if (_language.value == AppLanguage.TURKISH) {
+            "Dosya izni yenilendi: $displayName"
+        } else {
+            "File access restored: $displayName"
+        }
+        if (_activeBook.value.hasUnsyncedChanges) {
+            saveToLinkedDriveFile(forceOverwrite = false, silent = true)
+        } else {
+            lastForegroundCheckMs = 0L
+            onAppForegrounded()
         }
     }
 
@@ -1693,7 +2117,10 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
      * - Remote mounted `.gnucash` file
      * Preserves local deletions (no resurrection), pulls remote edits, and pushes converged result.
      */
-    fun mergeFromLinkedFile(strategy: MergeConflictStrategy = MergeConflictStrategy.KEEP_LOCAL) {
+    fun mergeFromLinkedFile(
+        strategy: MergeConflictStrategy = MergeConflictStrategy.KEEP_LOCAL,
+        perEntityStrategies: Map<String, MergeConflictStrategy> = emptyMap()
+    ) {
         val book = _activeBook.value
         val uriStr = book.linkedFileUri ?: return
         val uri = Uri.parse(uriStr)
@@ -1757,7 +2184,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         local = local,
                         remote = remote,
                         localUnpushedCommits = unpushed,
-                        conflictStrategy = strategy
+                        conflictStrategy = strategy,
+                        perEntityStrategies = perEntityStrategies
                     )
                 }
 
@@ -2043,6 +2471,16 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         outStream.use { out ->
                             LedgerBackupManager.copyFileToStream(staged.stagedFile, out)
                         }
+                        // Post-write readback verification to detect silent 0-byte writes on flaky SMB/Drive providers
+                        val postWriteBytes = runCatching {
+                            app.contentResolver.openInputStream(uri)?.use { checkIn ->
+                                val buf = ByteArray(1024)
+                                checkIn.read(buf)
+                            } ?: 0
+                        }.getOrDefault(1)
+                        if (postWriteBytes <= 0) {
+                            throw IllegalStateException("Write verification failed (destination file appears empty).")
+                        }
                         staged.summary to staged.verification
                     } finally {
                         runCatching { staged.stagedFile.delete() }
@@ -2060,6 +2498,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 _books.value = updated
                 _activeBook.value = updated.firstOrNull { it.id == book.id } ?: book
                 _autoSyncError.value = null
+                _needsFilePermissionRelink.value = false
                 withContext(Dispatchers.IO) {
                     runCatching {
                         val snap = repository.captureStateSnapshot()
@@ -2083,10 +2522,11 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 }
             } catch (e: SecurityException) {
                 AppDebugLog.w("FileMount", "Mounted file is read-only or permission expired: ${e.message}")
+                _needsFilePermissionRelink.value = true
                 val msg = if (_language.value == AppLanguage.TURKISH) {
-                    "Bağlı dosyaya doğrudan yazma izni yok (salt okunur sağlayıcı). Yeni bir kopya olarak kaydedip bağlayabilirsiniz."
+                    "Bağlı dosyaya yazma izni yok veya süresi dolmuş. Veriyi kaybetmeden 'Yeniden Bağla' ile izni yenileyebilirsiniz."
                 } else {
-                    "This mounted file is read-only or permission expired. Save a writable copy to re-link."
+                    "Write permission expired or read-only provider. Use 'Re-link' to restore access without losing data."
                 }
                 if (silent) {
                     _isAutoSyncing.value = false
