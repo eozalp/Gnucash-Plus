@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -8,12 +9,14 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -23,7 +26,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -143,15 +145,12 @@ private val OPERATOR_SPECS = listOf(
     OperatorChipSpec("<-", " <- ", "Ters", "Rev", false, OperatorTone.FLOW)
 )
 
-private enum class PreviewPickerMode { NONE, SOURCE, TARGET, DATE }
-
 /**
- * High-craft Floating Command Deck for GnuCash Pocket:
- *   - Borderless tonal hierarchy (Obsidian / Slate in dark mode, Porcelain in light mode)
- *   - Interactive Live Preview (1-tap From/To switchers, `⇄` direction swap, `^date`, inline math `=`, `/ desc`, `// note`)
+ * High-craft Smart Entry Workspace for Alvetak Ledger:
+ *   - Full-canvas upper Live Preview occupying 100% of available space above the command deck
  *   - Context-Guided Autosuggestion & Nested Path Autocomplete Strip
  *   - Color-Coded Shorthand Operator Ribbon
- *   - Real-Time Syntax-Highlighted Filled Input + Apple/Revolut-Grade Built-In Calculator Keyboard
+ *   - Real-Time Syntax-Highlighted Input + Built-In Calculator Keyboard
  */
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -159,13 +158,14 @@ fun SmartEntryDock(
     accountMap: Map<String, Account>,
     externalDraftText: String? = null,
     focusTrigger: Int = 0,
-    hasUpperContent: Boolean = false,
-    onDraftActiveChange: (Boolean) -> Unit = {},
+    pendingProposalsCount: Int = 0,
+    activeUndoBanner: (@Composable () -> Unit)? = null,
     onExternalDraftConsumed: () -> Unit = {},
     onPreviewParse: (String) -> SmartParseResult? = { null },
     onSuggest: (String, Int) -> SmartAutocompleteResult = { _, _ -> SmartAutocompleteResult() },
     onSubmitEntry: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    upperIdleContent: @Composable () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val isTurkish = strings.language == AppLanguage.TURKISH
@@ -194,7 +194,6 @@ fun SmartEntryDock(
     var autoSwitchKeyboard by rememberSaveable { mutableStateOf(true) }
     var userInteractedKeyboard by remember { mutableStateOf(false) }
     var keyboardSwitchNonce by remember { mutableIntStateOf(0) }
-    var previewExpanded by remember { mutableStateOf(false) }
     var activePickerMode by remember { mutableStateOf(PreviewPickerMode.NONE) }
     var showDatePickerDialog by remember { mutableStateOf(false) }
 
@@ -264,10 +263,8 @@ fun SmartEntryDock(
     }
 
     LaunchedEffect(currentText.isBlank()) {
-        onDraftActiveChange(currentText.isNotBlank())
         if (currentText.isBlank()) {
             activePickerMode = PreviewPickerMode.NONE
-            previewExpanded = false
         }
     }
 
@@ -365,7 +362,6 @@ fun SmartEntryDock(
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             onSubmitEntry(inputValue.text.trim())
             inputValue = TextFieldValue("")
-            previewExpanded = false
             activePickerMode = PreviewPickerMode.NONE
             if (showCalculator) {
                 userInteractedKeyboard = false
@@ -398,100 +394,99 @@ fun SmartEntryDock(
             .take(16)
     }
 
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("smart_entry_dock"),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant
-            )
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = if (showCalculator) 6.dp else 10.dp),
-                verticalArrangement = Arrangement.spacedBy(if (showCalculator) 5.dp else 8.dp)
-            ) {
-                // 1. Live Preview Slot — expands generously when screen above is clear so legs & notes never clip
-                val previewMaxHeight = when {
-                    !hasUpperContent && showCalculator -> 248.dp
-                    !hasUpperContent -> 340.dp
-                    showCalculator -> 148.dp
-                    else -> 220.dp
+    Column(modifier = modifier.fillMaxSize()) {
+        // FULL-CANVAS UPPER STAGE: 100% of available vertical space above the command deck
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            AnimatedContent(
+                targetState = currentText.isNotBlank(),
+                transitionSpec = {
+                    fadeIn(tween(140)) togetherWith fadeOut(tween(100))
+                },
+                label = "SmartUpperStageTransition",
+                modifier = Modifier.fillMaxSize()
+            ) { typing ->
+                if (typing) {
+                    SmartLivePreviewCanvas(
+                        preview = livePreview,
+                        rawInput = currentText,
+                        activeMath = activeMathAtCursor,
+                        accountMap = accountMap,
+                        quickSources = quickSourceAccounts,
+                        quickTargets = quickTargetAccounts,
+                        pickerMode = activePickerMode,
+                        isTurkish = isTurkish,
+                        pendingProposalsCount = pendingProposalsCount,
+                        topBanner = activeUndoBanner,
+                        onTogglePicker = { mode ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            activePickerMode = if (activePickerMode == mode) PreviewPickerMode.NONE else mode
+                        },
+                        onPickSourceAccount = { acc ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            setFullText(
+                                SmartSyntaxEditor.replaceSourceAccount(currentText, acc.name),
+                                maybeAutoSwitchAmount = true
+                            )
+                            activePickerMode = PreviewPickerMode.NONE
+                        },
+                        onPickTargetAccount = { acc ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            setFullText(
+                                SmartSyntaxEditor.replaceTargetAccount(currentText, acc.name),
+                                maybeAutoSwitchAmount = true
+                            )
+                            activePickerMode = PreviewPickerMode.NONE
+                        },
+                        onSwapFlow = { fromName, toName ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            setFullText(SmartSyntaxEditor.swapFlowDirection(currentText, fromName, toName))
+                            activePickerMode = PreviewPickerMode.NONE
+                        },
+                        onPickDateToken = { token ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            setFullText(SmartSyntaxEditor.setDateSigil(currentText, token))
+                            activePickerMode = PreviewPickerMode.NONE
+                        },
+                        onOpenCalendarPicker = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            activePickerMode = PreviewPickerMode.NONE
+                            showDatePickerDialog = true
+                        },
+                        onEvaluateMath = { evaluateActiveMathInline() }
+                    )
+                } else {
+                    upperIdleContent()
                 }
-                AnimatedVisibility(
-                    visible = currentText.trim().length >= 2 && (livePreview != null || activeMathAtCursor != null),
-                    enter = AlvetakMotion.panelExpandEnter(),
-                    exit = AlvetakMotion.panelExpandExit(),
-                    modifier = Modifier.weight(1f, fill = false)
+            }
+        }
+
+        // BOTTOM COMMAND DECK: Suggestions + Operators + Input + Built-In Calculator
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("smart_entry_dock"),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = if (showCalculator) 6.dp else 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (showCalculator) 5.dp else 8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = previewMaxHeight)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        LiveSmartPreviewCard(
-                            preview = livePreview,
-                            rawInput = currentText,
-                            activeMath = activeMathAtCursor,
-                            accountMap = accountMap,
-                            quickSources = quickSourceAccounts,
-                            quickTargets = quickTargetAccounts,
-                            pickerMode = activePickerMode,
-                            expanded = previewExpanded,
-                            compactMode = showCalculator && hasUpperContent,
-                            hasGenerousSpace = !hasUpperContent,
-                            isTurkish = isTurkish,
-                            onToggleExpand = { previewExpanded = !previewExpanded },
-                            onTogglePicker = { mode ->
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                activePickerMode = if (activePickerMode == mode) PreviewPickerMode.NONE else mode
-                            },
-                            onPickSourceAccount = { acc ->
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                setFullText(
-                                    SmartSyntaxEditor.replaceSourceAccount(currentText, acc.name),
-                                    maybeAutoSwitchAmount = true
-                                )
-                                activePickerMode = PreviewPickerMode.NONE
-                            },
-                            onPickTargetAccount = { acc ->
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                setFullText(
-                                    SmartSyntaxEditor.replaceTargetAccount(currentText, acc.name),
-                                    maybeAutoSwitchAmount = true
-                                )
-                                activePickerMode = PreviewPickerMode.NONE
-                            },
-                            onSwapFlow = { fromName, toName ->
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                setFullText(SmartSyntaxEditor.swapFlowDirection(currentText, fromName, toName))
-                                activePickerMode = PreviewPickerMode.NONE
-                            },
-                            onPickDateToken = { token ->
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                setFullText(SmartSyntaxEditor.setDateSigil(currentText, token))
-                                activePickerMode = PreviewPickerMode.NONE
-                            },
-                            onOpenCalendarPicker = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                activePickerMode = PreviewPickerMode.NONE
-                                showDatePickerDialog = true
-                            },
-                            onEvaluateMath = { evaluateActiveMathInline() }
-                        )
-                    }
-                }
-
-                // 2. Context-Guided Autosuggestion Strip — ALWAYS PINNED outside verticalScroll so it is never obstructed!
-                AnimatedVisibility(
-                    visible = autocompleteResult.suggestions.isNotEmpty(),
+                    // 1. Context-Guided Autosuggestion Strip
+                    AnimatedVisibility(
+                        visible = autocompleteResult.suggestions.isNotEmpty(),
                     enter = AlvetakMotion.panelExpandEnter(),
                     exit = AlvetakMotion.panelExpandExit()
                 ) {
@@ -750,7 +745,6 @@ fun SmartEntryDock(
                                             onClick = {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 inputValue = TextFieldValue("")
-                                                previewExpanded = false
                                                 activePickerMode = PreviewPickerMode.NONE
                                                 if (showCalculator) {
                                                     setKeyboardMode(SmartKeyboardMode.TEXT)
@@ -890,6 +884,7 @@ fun SmartEntryDock(
             }
         }
     }
+    }
 
     if (showDatePickerDialog) {
         val initialLocalMs = livePreview?.resolvedDate?.timestampMs ?: System.currentTimeMillis()
@@ -957,564 +952,6 @@ fun SmartEntryDock(
                 state = datePickerState,
                 colors = alvetakDatePickerColors()
             )
-        }
-    }
-}
-
-@Composable
-private fun LiveSmartPreviewCard(
-    preview: SmartParseResult?,
-    rawInput: String = "",
-    activeMath: InlineMathEvaluation?,
-    accountMap: Map<String, Account>,
-    quickSources: List<Account>,
-    quickTargets: List<Account>,
-    pickerMode: PreviewPickerMode,
-    expanded: Boolean,
-    compactMode: Boolean = false,
-    hasGenerousSpace: Boolean = false,
-    isTurkish: Boolean,
-    onToggleExpand: () -> Unit,
-    onTogglePicker: (PreviewPickerMode) -> Unit,
-    onPickSourceAccount: (Account) -> Unit,
-    onPickTargetAccount: (Account) -> Unit,
-    onSwapFlow: (String?, String?) -> Unit,
-    onPickDateToken: (String?) -> Unit,
-    onOpenCalendarPicker: () -> Unit,
-    onEvaluateMath: () -> Unit
-) {
-    val strings = LocalAppStrings.current
-    val hasValidParse = preview != null && preview.isSuccess
-    val mathList = preview?.mathEvaluations.orEmpty()
-    val shownMath = activeMath ?: mathList.lastOrNull()
-    val primaryAccent = IncomeGreen
-    val dateAccent = TransferBlue
-
-    val avgConfidence = if (hasValidParse) {
-        preview!!.proposals.map { it.confidence }.average().toFloat()
-    } else 0f
-    val highConfidence = avgConfidence >= 0.85f
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("live_parse_preview_pill")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = if (compactMode) 6.dp else 10.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compactMode) 4.dp else 8.dp)
-        ) {
-            if (hasValidParse) {
-                val proposals = preview!!.proposals
-                val totalsByCurrency = proposals
-                    .groupBy { it.currencyCode }
-                    .mapValues { (_, list) -> list.sumOf { it.amountCents } }
-                val totalText = totalsByCurrency.entries.joinToString(" + ") { (cur, cents) ->
-                    CurrencyUtils.formatCents(cents, cur, strings.language.locale)
-                }
-
-                if (proposals.size == 1) {
-                    val p = proposals.first()
-                    val fromName = accountMap[p.fromAccountId]?.name ?: "?"
-                    val toName = accountMap[p.toAccountId]?.name ?: "?"
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        // Interactive FROM Account Pill
-                        Surface(
-                            onClick = { onTogglePicker(PreviewPickerMode.SOURCE) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (pickerMode == PreviewPickerMode.SOURCE) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHighest
-                            },
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .widthIn(max = 128.dp)
-                                .testTag("preview_pick_source_pill")
-                        ) {
-                            Text(
-                                text = "@$fromName ▾",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (pickerMode == PreviewPickerMode.SOURCE) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                            )
-                        }
-
-                        // 1-Tap Swap Flow Direction Button
-                        Surface(
-                            onClick = { onSwapFlow(fromName, toName) },
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .size(28.dp)
-                                .testTag("preview_swap_direction_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.SwapHoriz,
-                                    contentDescription = if (isTurkish) "Yönü Değiştir" else "Swap Flow",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-
-                        // Interactive TO Account Pill
-                        Surface(
-                            onClick = { onTogglePicker(PreviewPickerMode.TARGET) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (pickerMode == PreviewPickerMode.TARGET) {
-                                IncomeGreen.copy(alpha = 0.25f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHighest
-                            },
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .widthIn(max = 128.dp)
-                                .testTag("preview_pick_target_pill")
-                        ) {
-                            Text(
-                                text = "#$toName ▾",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.weight(0.15f))
-
-                        Text(
-                            text = totalText,
-                            fontFamily = SpaceGroteskFontFamily,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = primaryAccent,
-                            maxLines = 1
-                        )
-                    }
-                } else {
-                    Surface(
-                        onClick = onToggleExpand,
-                        color = Color.Transparent,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Bolt,
-                                    contentDescription = null,
-                                    tint = primaryAccent,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                val countText = if (isTurkish) "${proposals.size} bölünmüş işlem" else "${proposals.size} split legs"
-                                Text(
-                                    text = countText,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1
-                                )
-                                val legsVisible = expanded || (hasGenerousSpace && proposals.size <= 4) || (!compactMode && proposals.size <= 3)
-                                Icon(
-                                    imageVector = if (legsVisible) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            Text(
-                                text = totalText,
-                                fontFamily = SpaceGroteskFontFamily,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = primaryAccent
-                            )
-                        }
-                    }
-                }
-
-                val (_, explicitDesc, _) = remember(rawInput) {
-                    SmartLedgerParser.extractDescriptionAndNote(rawInput)
-                }
-
-                // Meta Row: Confidence + Date + Math Collapse + Note
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val confPct = (avgConfidence * 100).toInt()
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (highConfidence) primaryAccent.copy(alpha = 0.16f) else GnuCashOrange.copy(alpha = 0.18f)
-                    ) {
-                        Text(
-                            text = if (highConfidence) "✓ $confPct%" else "⚠ $confPct%",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (highConfidence) primaryAccent else GnuCashOrange,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                        )
-                    }
-
-                    val dateText = preview.resolvedDate?.label(strings.language)
-                        ?: if (isTurkish) "Bugün" else "Today"
-                    Surface(
-                        onClick = { onTogglePicker(PreviewPickerMode.DATE) },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (preview.resolvedDate != null || pickerMode == PreviewPickerMode.DATE) {
-                            dateAccent.copy(alpha = 0.18f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
-                        },
-                        modifier = Modifier.testTag("preview_date_pill")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CalendarToday,
-                                contentDescription = null,
-                                tint = dateAccent,
-                                modifier = Modifier.size(10.dp)
-                            )
-                            Text(
-                                text = dateText,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-
-                    if (shownMath != null) {
-                        Surface(
-                            onClick = onEvaluateMath,
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.testTag("preview_math_collapse_pill")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Calculate,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                Text(
-                                    text = "${shownMath.expression} = ${shownMath.formattedResult}",
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
-                    }
-
-                    val firstProposal = proposals.firstOrNull()
-                    val firstTargetName = firstProposal?.toAccountId?.let { accountMap[it]?.name }
-                    val displayDesc = explicitDesc
-                        ?: firstProposal?.title?.takeIf {
-                            proposals.size == 1 &&
-                                it.isNotBlank() &&
-                                !it.equals(firstTargetName, ignoreCase = true) &&
-                                !it.contains('>') &&
-                                !it.contains("->") &&
-                                !it.contains("<-")
-                        }
-                    if (!displayDesc.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = GnuCashOrange.copy(alpha = 0.16f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Text(
-                                    text = "/",
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = GnuCashOrange
-                                )
-                                Text(
-                                    text = displayDesc,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 156.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    val noteText = firstProposal?.note.orEmpty()
-                    if (noteText.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest
-                        ) {
-                            Text(
-                                text = "// $noteText",
-                                fontSize = 10.sp,
-                                fontStyle = FontStyle.Italic,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .widthIn(max = 156.dp)
-                                    .padding(horizontal = 7.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Inline Quick Picker Drawer
-                AnimatedVisibility(visible = pickerMode != PreviewPickerMode.NONE) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        when (pickerMode) {
-                            PreviewPickerMode.SOURCE -> {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    quickSources.forEach { acc ->
-                                        Surface(
-                                            onClick = { onPickSourceAccount(acc) },
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = primaryAccent.copy(alpha = 0.14f),
-                                            modifier = Modifier.widthIn(max = 152.dp)
-                                        ) {
-                                            Text(
-                                                text = "@${acc.name}",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            PreviewPickerMode.TARGET -> {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    quickTargets.forEach { acc ->
-                                        Surface(
-                                            onClick = { onPickTargetAccount(acc) },
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = IncomeGreen.copy(alpha = 0.14f),
-                                            modifier = Modifier.widthIn(max = 152.dp)
-                                        ) {
-                                            Text(
-                                                text = "#${acc.name}",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            PreviewPickerMode.DATE -> {
-                                val presets = if (isTurkish) {
-                                    listOf(null to "Bugün", "^dün" to "Dün", "^-2g" to "-2 Gün", "^-3g" to "-3 Gün", "^-7g" to "-1 Hafta")
-                                } else {
-                                    listOf(null to "Today", "^yesterday" to "Yesterday", "^-2d" to "-2 Days", "^-3d" to "-3 Days", "^-7d" to "-1 Week")
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Surface(
-                                        onClick = onOpenCalendarPicker,
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = dateAccent.copy(alpha = 0.24f),
-                                        modifier = Modifier.testTag("preview_open_calendar_picker_button")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.DateRange,
-                                                contentDescription = null,
-                                                tint = dateAccent,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Text(
-                                                text = if (isTurkish) "Tarih Seç..." else "Pick Date...",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = dateAccent
-                                            )
-                                        }
-                                    }
-                                    presets.forEach { (tok, label) ->
-                                        Surface(
-                                            onClick = { onPickDateToken(tok) },
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = dateAccent.copy(alpha = 0.14f)
-                                        ) {
-                                            Text(
-                                                text = label,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            PreviewPickerMode.NONE -> Unit
-                        }
-                    }
-                }
-
-                // Multi-Split Legs Breakdown (auto-visible when upper space is free or expanded)
-                val showLegs = proposals.size >= 2 && (expanded || (hasGenerousSpace && proposals.size <= 4) || (!compactMode && proposals.size <= 3))
-                if (showLegs) {
-                    val grandSumCents = proposals.sumOf { it.amountCents }.coerceAtLeast(1L)
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        proposals.forEach { p ->
-                            val fromName = accountMap[p.fromAccountId]?.name ?: "?"
-                            val toName = accountMap[p.toAccountId]?.name ?: "?"
-                            val pct = ((p.amountCents * 100.0) / grandSumCents).toInt()
-                            val legCustomDesc = p.title.takeIf { title ->
-                                title.isNotBlank() &&
-                                    !title.equals(toName, ignoreCase = true) &&
-                                    !title.contains('>') &&
-                                    !title.contains("->") &&
-                                    !title.contains("<-") &&
-                                    !title.startsWith("@") &&
-                                    !title.startsWith("#")
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "$fromName ➔ $toName",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (!legCustomDesc.isNullOrBlank()) {
-                                        Text(
-                                            text = if (explicitDesc != null) "/ $legCustomDesc" else legCustomDesc,
-                                            fontSize = 10.sp,
-                                            color = if (explicitDesc != null) GnuCashOrange else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "$pct%",
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = CurrencyUtils.formatCents(p.amountCents, p.currencyCode, strings.language.locale),
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = primaryAccent
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = if (shownMath != null) Icons.Default.Calculate else Icons.Default.Bolt,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = when {
-                            shownMath != null -> "${shownMath.expression} = ${shownMath.formattedResult}"
-                            isTurkish -> "Tutar ekleyin (ör. 450, 3x150 veya ? kalan)"
-                            else -> "Add amount (e.g. 450, 3x150 or ? rest)"
-                        },
-                        fontFamily = if (shownMath != null) JetBrainsMonoFontFamily else null,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
         }
     }
 }

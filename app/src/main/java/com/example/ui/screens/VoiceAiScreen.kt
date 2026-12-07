@@ -118,7 +118,6 @@ fun VoiceAiScreen(
 
     var draftToInsert by remember { mutableStateOf<String?>(null) }
     var showSyntaxSheet by remember { mutableStateOf(false) }
-    var isDraftActive by remember { mutableStateOf(false) }
 
     val pendingMemosCount = remember(voiceMemos) {
         voiceMemos.count { it.status == VoiceMemoStatus.PENDING }
@@ -132,6 +131,83 @@ fun VoiceAiScreen(
     val hasUpperContent = lastAutoRecordedBanner != null ||
         pendingProposals.isNotEmpty() ||
         activeRetryMemos.isNotEmpty()
+
+    val activeUndoBannerSlot: (@Composable () -> Unit)? = lastAutoRecordedBanner?.let { banner ->
+        {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = GnuCashGreen.copy(alpha = 0.18f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("auto_recorded_undo_banner")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "⚡ ${strings.autoRecordedBannerPrefix} (${(banner.confidence * 100).toInt()}%)",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = IncomeGreen
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "${banner.title} · ${
+                                CurrencyUtils.formatCents(
+                                    banner.amountCents,
+                                    banner.currencyCode,
+                                    strings.language.locale
+                                )
+                            }",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (banner.fromAccountName.isNotBlank() && banner.toAccountName.isNotBlank()) {
+                            Text(
+                                text = "${banner.fromAccountName} ➔ ${banner.toAccountName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = onUndoLastAutoRecorded,
+                            modifier = Modifier.testTag("auto_record_undo_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Undo,
+                                contentDescription = strings.undoButton,
+                                tint = ExpenseRed,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(strings.undoButton, color = ExpenseRed, fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(
+                            onClick = onDismissAutoRecordedBanner,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = strings.close,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     // Placed before SmartEntryDock so SmartEntryDock's calculator BackHandler intercepts first when calc is open.
     BackHandler(enabled = !showSyntaxSheet) {
@@ -228,333 +304,252 @@ fun VoiceAiScreen(
             }
         }
     ) { innerPadding ->
-        Column(
+        SmartEntryDock(
+            accountMap = accountMap,
+            externalDraftText = draftToInsert,
+            focusTrigger = focusInputTrigger,
+            pendingProposalsCount = pendingProposals.size,
+            activeUndoBanner = activeUndoBannerSlot,
+            onExternalDraftConsumed = { draftToInsert = null },
+            onPreviewParse = onPreviewParse,
+            onSuggest = onSuggest,
+            onSubmitEntry = onAddVoiceMemo,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .consumeWindowInsets(innerPadding)
                 .imePadding()
         ) {
-            if (hasUpperContent || !isDraftActive) {
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    contentPadding = PaddingValues(top = 10.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // 1. Instant Auto-Record Undo Banner
-                    if (lastAutoRecordedBanner != null) {
-                        item(key = "auto_recorded_undo_banner") {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = GnuCashGreen.copy(alpha = 0.18f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .animateItem(placementSpec = AlvetakMotion.itemPlacementSpring())
-                                    .testTag("auto_recorded_undo_banner")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "⚡ ${strings.autoRecordedBannerPrefix} (${(lastAutoRecordedBanner.confidence * 100).toInt()}%)",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = IncomeGreen
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = "${lastAutoRecordedBanner.title} · ${
-                                                CurrencyUtils.formatCents(
-                                                    lastAutoRecordedBanner.amountCents,
-                                                    lastAutoRecordedBanner.currencyCode,
-                                                    strings.language.locale
-                                                )
-                                            }",
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (lastAutoRecordedBanner.fromAccountName.isNotBlank() && lastAutoRecordedBanner.toAccountName.isNotBlank()) {
-                                            Text(
-                                                text = "${lastAutoRecordedBanner.fromAccountName} ➔ ${lastAutoRecordedBanner.toAccountName}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        TextButton(
-                                            onClick = onUndoLastAutoRecorded,
-                                            modifier = Modifier.testTag("auto_record_undo_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.Undo,
-                                                contentDescription = strings.undoButton,
-                                                tint = ExpenseRed,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(strings.undoButton, color = ExpenseRed, fontWeight = FontWeight.Bold)
-                                        }
-                                        IconButton(
-                                            onClick = onDismissAutoRecordedBanner,
-                                            modifier = Modifier.size(32.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Close,
-                                                contentDescription = strings.close,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 2. CONFIRM PROPOSALS SECTION
-                    if (pendingProposals.isNotEmpty()) {
-                        item {
-                            SectionLabelRow(
-                                title = "${strings.confirmWidgetsHeader} (${pendingProposals.size})",
-                                accentColor = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        // Sleek Elevated Batch Summary Card
-                        item {
-                            val activeBatch = remember(pendingProposals) {
-                                val sel = pendingProposals.filter { it.isSelected }
-                                sel.ifEmpty { pendingProposals }
-                            }
-                            val selectedCount = pendingProposals.count { it.isSelected }
-                            val totalsByCurrency = remember(activeBatch) {
-                                activeBatch.groupBy { it.currencyCode }
-                                    .mapValues { (_, list) -> list.sumOf { it.amountCents } }
-                            }
-                            val totalSummaryText = remember(totalsByCurrency, strings.language) {
-                                totalsByCurrency.entries.joinToString(" + ") { (cur, cents) ->
-                                    CurrencyUtils.formatCents(cents, cur, strings.language.locale)
-                                }
-                            }
-                            val perSourceBreakdown = remember(activeBatch, accountMap, strings.language) {
-                                val grouped = activeBatch.groupBy { it.fromAccountId to it.currencyCode }
-                                if (grouped.size >= 2) {
-                                    grouped.entries.joinToString("  ·  ") { (key, list) ->
-                                        val (accId, cur) = key
-                                        val accName = accountMap[accId]?.name ?: accId
-                                        val sum = list.sumOf { it.amountCents }
-                                        "$accName: ${CurrencyUtils.formatCents(sum, cur, strings.language.locale)}"
-                                    }
-                                } else {
-                                    ""
-                                }
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("batch_total_summary_card")
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = if (isTurkish)
-                                                    "TOPLAM · ${activeBatch.size} İŞLEM"
-                                                else
-                                                    "TOTAL · ${activeBatch.size} ITEMS",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                letterSpacing = 0.8.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            if (perSourceBreakdown.isNotBlank()) {
-                                                Spacer(modifier = Modifier.height(3.dp))
-                                                Text(
-                                                    text = perSourceBreakdown,
-                                                    fontFamily = JetBrainsMonoFontFamily,
-                                                    fontSize = 11.sp,
-                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text(
-                                            text = totalSummaryText,
-                                            fontFamily = SpaceGroteskFontFamily,
-                                            fontSize = 21.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = IncomeGreen
-                                        )
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Button(
-                                            onClick = {
-                                                if (selectedCount in 1 until pendingProposals.size) onAcceptSelected()
-                                                else onAcceptAll()
-                                            },
-                                            shape = RoundedCornerShape(12.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = GnuCashGreen,
-                                                contentColor = Color.White
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                            modifier = Modifier
-                                                .weight(1.25f)
-                                                .height(48.dp)
-                                                .tactilePress(0.95f)
-                                                .testTag("batch_accept_button")
-                                        ) {
-                                            Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = if (selectedCount in 1 until pendingProposals.size)
-                                                    "${strings.acceptSelected} ($selectedCount)"
-                                                else
-                                                    "${strings.acceptAll} (${pendingProposals.size})",
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 13.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-
-                                        Surface(
-                                            onClick = {
-                                                if (selectedCount in 1 until pendingProposals.size) onDenySelected()
-                                                else onDenyAll()
-                                            },
-                                            shape = RoundedCornerShape(14.dp),
-                                            color = ExpenseRed.copy(alpha = 0.14f),
-                                            modifier = Modifier
-                                                .weight(0.95f)
-                                                .height(48.dp)
-                                                .tactilePress(0.95f)
-                                                .testTag("batch_deny_button")
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.Center,
-                                                modifier = Modifier.padding(horizontal = 10.dp)
-                                            ) {
-                                                Icon(
-                                                    Icons.Default.Close,
-                                                    contentDescription = null,
-                                                    tint = ExpenseRed,
-                                                    modifier = Modifier.size(17.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(5.dp))
-                                                Text(
-                                                    text = if (selectedCount in 1 until pendingProposals.size)
-                                                        "${strings.denySelected} ($selectedCount)"
-                                                    else
-                                                        strings.denyAll,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    fontSize = 13.sp,
-                                                    color = ExpenseRed,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        items(pendingProposals, key = { it.id }) { proposal ->
-                            ConfirmProposalWidget(
-                                proposal = proposal,
-                                usableAccounts = usableAccounts,
-                                accountMap = accountMap,
-                                ratesMap = ratesMap,
-                                baseCurrency = baseCurrency,
-                                onToggleSelect = { onToggleProposalSelection(proposal) },
-                                onUpdateProposal = onUpdateProposal,
-                                onAccept = { onAcceptProposal(proposal) },
-                                onDeny = { onDenyProposal(proposal.id) },
-                                modifier = Modifier.animateItem(placementSpec = AlvetakMotion.itemPlacementSpring())
-                            )
-                        }
-                    }
-
-                    // 3. ONLY ACTIVE FAILED/PENDING RETRY ITEMS
-                    if (activeRetryMemos.isNotEmpty()) {
-                        item {
-                            SectionLabelRow(
-                                title = if (pendingMemosCount > 0) {
-                                    "${strings.dailyVoiceQueueHeader} · ${String.format(strings.pendingCountFormat, pendingMemosCount)}"
-                                } else {
-                                    "${strings.dailyVoiceQueueHeader} (${activeRetryMemos.size})"
-                                },
-                                accentColor = ExpenseRed
-                            )
-                        }
-                        items(activeRetryMemos, key = { it.id }) { memo ->
-                            VoiceMemoQueueItem(
-                                memo = memo,
-                                onRetry = { onRetryFailedMemo(memo) },
-                                onDelete = { onDeleteVoiceMemo(memo.id) }
-                            )
-                        }
-                    } else if (!hasUpperContent) {
-                        item {
-                            VoiceStudioEmptyCard(
-                                title = strings.emptyVoiceQueueTitle,
-                                subtitle = strings.emptyVoiceQueueSubtitle,
-                                isTurkish = isTurkish,
-                                onOpenGuide = { showSyntaxSheet = true }
-                            )
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                contentPadding = PaddingValues(top = 10.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // 1. Instant Auto-Record Undo Banner
+                if (activeUndoBannerSlot != null) {
+                    item(key = "auto_recorded_undo_banner") {
+                        Box(modifier = Modifier.animateItem(placementSpec = AlvetakMotion.itemPlacementSpring())) {
+                            activeUndoBannerSlot()
                         }
                     }
                 }
-            } else {
-                // When user is actively typing and there are no upper cards, yield the entire canvas
-                // so SmartEntryDock's Live Preview can expand freely upward with zero clipping.
-                Spacer(modifier = Modifier.weight(1f))
-            }
 
-            // Pinned Floating Command Deck
-            SmartEntryDock(
-                accountMap = accountMap,
-                externalDraftText = draftToInsert,
-                focusTrigger = focusInputTrigger,
-                hasUpperContent = hasUpperContent,
-                onDraftActiveChange = { isDraftActive = it },
-                onExternalDraftConsumed = { draftToInsert = null },
-                onPreviewParse = onPreviewParse,
-                onSuggest = onSuggest,
-                onSubmitEntry = onAddVoiceMemo
-            )
+                // 2. CONFIRM PROPOSALS SECTION
+                if (pendingProposals.isNotEmpty()) {
+                    item {
+                        SectionLabelRow(
+                            title = "${strings.confirmWidgetsHeader} (${pendingProposals.size})",
+                            accentColor = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    // Sleek Elevated Batch Summary Card
+                    item {
+                        val activeBatch = remember(pendingProposals) {
+                            val sel = pendingProposals.filter { it.isSelected }
+                            sel.ifEmpty { pendingProposals }
+                        }
+                        val selectedCount = pendingProposals.count { it.isSelected }
+                        val totalsByCurrency = remember(activeBatch) {
+                            activeBatch.groupBy { it.currencyCode }
+                                .mapValues { (_, list) -> list.sumOf { it.amountCents } }
+                        }
+                        val totalSummaryText = remember(totalsByCurrency, strings.language) {
+                            totalsByCurrency.entries.joinToString(" + ") { (cur, cents) ->
+                                CurrencyUtils.formatCents(cents, cur, strings.language.locale)
+                            }
+                        }
+                        val perSourceBreakdown = remember(activeBatch, accountMap, strings.language) {
+                            val grouped = activeBatch.groupBy { it.fromAccountId to it.currencyCode }
+                            if (grouped.size >= 2) {
+                                grouped.entries.joinToString("  ·  ") { (key, list) ->
+                                    val (accId, cur) = key
+                                    val accName = accountMap[accId]?.name ?: accId
+                                    val sum = list.sumOf { it.amountCents }
+                                    "$accName: ${CurrencyUtils.formatCents(sum, cur, strings.language.locale)}"
+                                }
+                            } else {
+                                ""
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("batch_total_summary_card")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (isTurkish)
+                                                "TOPLAM · ${activeBatch.size} İŞLEM"
+                                            else
+                                                "TOTAL · ${activeBatch.size} ITEMS",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.8.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (perSourceBreakdown.isNotBlank()) {
+                                            Spacer(modifier = Modifier.height(3.dp))
+                                            Text(
+                                                text = perSourceBreakdown,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = totalSummaryText,
+                                        fontFamily = SpaceGroteskFontFamily,
+                                        fontSize = 21.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = IncomeGreen
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            if (selectedCount in 1 until pendingProposals.size) onAcceptSelected()
+                                            else onAcceptAll()
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = GnuCashGreen,
+                                            contentColor = Color.White
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                        modifier = Modifier
+                                            .weight(1.25f)
+                                            .height(48.dp)
+                                            .tactilePress(0.95f)
+                                            .testTag("batch_accept_button")
+                                    ) {
+                                        Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (selectedCount in 1 until pendingProposals.size)
+                                                "${strings.acceptSelected} ($selectedCount)"
+                                            else
+                                                "${strings.acceptAll} (${pendingProposals.size})",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    Surface(
+                                        onClick = {
+                                            if (selectedCount in 1 until pendingProposals.size) onDenySelected()
+                                            else onDenyAll()
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = ExpenseRed.copy(alpha = 0.14f),
+                                        modifier = Modifier
+                                            .weight(0.95f)
+                                            .height(48.dp)
+                                            .tactilePress(0.95f)
+                                            .testTag("batch_deny_button")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                            modifier = Modifier.padding(horizontal = 10.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = null,
+                                                tint = ExpenseRed,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = if (selectedCount in 1 until pendingProposals.size)
+                                                    "${strings.denySelected} ($selectedCount)"
+                                                else
+                                                    strings.denyAll,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 13.sp,
+                                                color = ExpenseRed,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    items(pendingProposals, key = { it.id }) { proposal ->
+                        ConfirmProposalWidget(
+                            proposal = proposal,
+                            usableAccounts = usableAccounts,
+                            accountMap = accountMap,
+                            ratesMap = ratesMap,
+                            baseCurrency = baseCurrency,
+                            onToggleSelect = { onToggleProposalSelection(proposal) },
+                            onUpdateProposal = onUpdateProposal,
+                            onAccept = { onAcceptProposal(proposal) },
+                            onDeny = { onDenyProposal(proposal.id) },
+                            modifier = Modifier.animateItem(placementSpec = AlvetakMotion.itemPlacementSpring())
+                        )
+                    }
+                }
+
+                // 3. ONLY ACTIVE FAILED/PENDING RETRY ITEMS
+                if (activeRetryMemos.isNotEmpty()) {
+                    item {
+                        SectionLabelRow(
+                            title = if (pendingMemosCount > 0) {
+                                "${strings.dailyVoiceQueueHeader} · ${String.format(strings.pendingCountFormat, pendingMemosCount)}"
+                            } else {
+                                "${strings.dailyVoiceQueueHeader} (${activeRetryMemos.size})"
+                            },
+                            accentColor = ExpenseRed
+                        )
+                    }
+                    items(activeRetryMemos, key = { it.id }) { memo ->
+                        VoiceMemoQueueItem(
+                            memo = memo,
+                            onRetry = { onRetryFailedMemo(memo) },
+                            onDelete = { onDeleteVoiceMemo(memo.id) }
+                        )
+                    }
+                } else if (!hasUpperContent) {
+                    item {
+                        VoiceStudioEmptyCard(
+                            title = strings.emptyVoiceQueueTitle,
+                            subtitle = strings.emptyVoiceQueueSubtitle,
+                            isTurkish = isTurkish,
+                            onOpenGuide = { showSyntaxSheet = true }
+                        )
+                    }
+                }
+            }
         }
     }
 
