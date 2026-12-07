@@ -11,6 +11,7 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import com.example.ai.InlineMathEvaluator
 import com.example.ai.SmartAutocompleteEngine
+import com.example.ai.SmartLedgerParser
 
 /**
  * Live syntax highlighter for the GnuCash Pocket shorthand composer.
@@ -21,6 +22,7 @@ class SmartSyntaxVisualTransformation(
     private val targetColor: Color,
     private val operatorColor: Color,
     private val dateColor: Color,
+    private val descriptionColor: Color,
     private val noteColor: Color
 ) : VisualTransformation {
 
@@ -28,8 +30,15 @@ class SmartSyntaxVisualTransformation(
         val raw = text.text
         if (raw.isEmpty()) return TransformedText(text, OffsetMapping.Identity)
 
-        val noteIdx = raw.indexOf("//")
-        val body = if (noteIdx >= 0) raw.substring(0, noteIdx) else raw
+        val noteIdx = SmartLedgerParser.findNoteDoubleSlashIndex(raw)
+        val descLimit = if (noteIdx >= 0) noteIdx else raw.length
+        val descIdx = SmartLedgerParser.findDescriptionSlashIndex(raw, descLimit)
+        val bodyEnd = when {
+            descIdx >= 0 -> descIdx
+            noteIdx >= 0 -> noteIdx
+            else -> raw.length
+        }
+        val body = raw.substring(0, bodyEnd)
 
         val highlighted = buildAnnotatedString {
             append(raw)
@@ -90,7 +99,16 @@ class SmartSyntaxVisualTransformation(
                 )
             }
 
-            // 6. `// memo note`
+            // 6. `/ description` (transaction title)
+            if (descIdx >= 0) {
+                addStyle(
+                    SpanStyle(color = descriptionColor, fontWeight = FontWeight.SemiBold),
+                    descIdx,
+                    descLimit
+                )
+            }
+
+            // 7. `// memo note`
             if (noteIdx >= 0) {
                 addStyle(
                     SpanStyle(color = noteColor, fontStyle = FontStyle.Italic),
@@ -264,7 +282,7 @@ object SmartSyntaxEditor {
     }
 
     private fun splitNote(text: String): Pair<String, String> {
-        val idx = text.indexOf("//")
+        val idx = SmartLedgerParser.findFirstSuffixIndex(text)
         return if (idx >= 0) text.substring(0, idx).trimEnd() to text.substring(idx) else text.trimEnd() to ""
     }
 

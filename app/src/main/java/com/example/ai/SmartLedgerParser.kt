@@ -96,27 +96,27 @@ object SmartLedgerParser {
             descEn = "Budget split: remaining (?) calculated automatically"
         ),
         SmartSyntaxExample(
-            syntax = "@banka -> 110 mal>yüzük 3x1250 ^dün // toptan",
-            descTr = "Alt hesap (>), çarpma (3x1250), tarih (^dün), not (//)",
-            descEn = "Sub-account (>), inline math (3x1250), date (^), note (//)"
+            syntax = "@banka -> 110 mal>yüzük 3x1250 ^dün / Toptan alış // Fiş #42",
+            descTr = "Alt hesap (>), çarpma, tarih (^), açıklama (/), not (//)",
+            descEn = "Sub-account (>), inline math, date (^), description (/), note (//)"
         ),
         SmartSyntaxExample(
-            syntax = "@nakit 1000-10% market + 3*450+80 giyim",
-            descTr = "Satır içi hesap makinesi (*, /, +, -, %, ())",
-            descEn = "Inline calculator math (*, /, +, -, %, ())"
+            syntax = "@nakit 1000-10% market / Haftalık market // İndirimli",
+            descTr = "Hesap makinesi (1000-10%), / açıklama ve // not",
+            descEn = "Inline calculator math, / description and // note"
         ),
         SmartSyntaxExample(
-            syntax = "+50000 maaş #banka ^bugün",
-            descTr = "Gelir girişi (+ ile) ve tarih etiketi (^)",
-            descEn = "Income entry (+ prefix) with date tag (^)"
+            syntax = "+50000 maaş #banka ^bugün / Aralık Maaşı",
+            descTr = "Gelir girişi (+), tarih (^) ve özel açıklama (/)",
+            descEn = "Income entry (+), date (^) and custom description (/)"
         )
     )
 
     val SYNTAX_EXAMPLES_EN: List<SmartSyntaxExample> = listOf(
         SmartSyntaxExample(
-            syntax = "@cash -> #groceries 85$",
-            descTr = "Tek işlem: @kaynak -> #hedef tutar",
-            descEn = "Single flow: @from -> #to amount"
+            syntax = "@cash -> #groceries 85$ / Weekly run // Trader Joe's",
+            descTr = "Tek işlem: @kaynak -> #hedef tutar / açıklama // not",
+            descEn = "Single flow: @from -> #to amount / description // note"
         ),
         SmartSyntaxExample(
             syntax = "@cash -> 40 groceries + 15 coffee",
@@ -134,9 +134,9 @@ object SmartLedgerParser {
             descEn = "Budget split: remaining (?) auto-calculated"
         ),
         SmartSyntaxExample(
-            syntax = "@card -> travel>flights 2x210 eur ^yesterday // Berlin",
-            descTr = "Alt hesap (>), çarpma, tarih (^), not (//)",
-            descEn = "Sub-account (>), inline math, date (^), note (//)"
+            syntax = "@card -> travel>flights 2x210 eur ^yesterday / Berlin trip // Window seat",
+            descTr = "Alt hesap (>), çarpma, tarih (^), açıklama (/), not (//)",
+            descEn = "Sub-account (>), inline math, date (^), description (/), note (//)"
         ),
         SmartSyntaxExample(
             syntax = "@cash 3*45+12 groceries + 500-10% gear",
@@ -144,9 +144,9 @@ object SmartLedgerParser {
             descEn = "Inline calculator math (*, /, +, -, %, ())"
         ),
         SmartSyntaxExample(
-            syntax = "+3500 salary #checking ^today",
-            descTr = "Gelir girişi (+ ile) ve tarih (^)",
-            descEn = "Income entry (+ prefix) with date tag (^)"
+            syntax = "+3500 salary #checking ^today / December Pay",
+            descTr = "Gelir girişi (+), tarih (^) ve açıklama (/)",
+            descEn = "Income entry (+), date (^) and custom description (/)"
         )
     )
 
@@ -181,6 +181,7 @@ object SmartLedgerParser {
         val explicitScope: FlowActionScope? = null,
         val note: String = "",
         val titleHint: String? = null,
+        val explicitDescription: String? = null,
         val isShorthand: Boolean = false
     )
 
@@ -256,13 +257,6 @@ object SmartLedgerParser {
             )
         }
 
-        // Extract global trailing memo note `// ...`, then optional `^date` sigil, then inline math
-        val (bodyWithoutGlobalNote, globalNote) = extractSlashNote(raw)
-        val (bodyWithoutDate, resolvedDate) = SmartDateParser.extractDateSigil(bodyWithoutGlobalNote, nowMs)
-        val mathPreprocessed = InlineMathEvaluator.preprocessInlineMath(bodyWithoutDate)
-        val effectiveBody = mathPreprocessed.resolvedText
-        val effectiveNowMs = resolvedDate?.timestampMs ?: nowMs
-
         // Pre-index the Chart of Accounts once (up to 12 levels deep!)
         val accountById = accounts.associateBy { it.id }
         val parentIds = accounts.mapNotNull { it.parentId }.toSet()
@@ -284,22 +278,59 @@ object SmartLedgerParser {
         }
         val indexById = index.associateBy { it.account.id }
 
-        // Split input into 1 or N normalized transaction clauses
-        val clauses = splitIntoClauses(effectiveBody, defaultCurrency, globalNote)
-        if (clauses.isEmpty()) {
+        // Extract `/ description` and `// note`, `^date`, and inline math (multi-line safe)
+        val majorLines = splitRespectingQuotes(raw, setOf('\n', ';')).map { it.trim() }.filter { it.isNotBlank() }
+        val allMathEvaluations = mutableListOf<InlineMathEvaluation>()
+        var primaryResolvedDate: ResolvedDateSigil? = null
+        val clausesWithTimestamps = mutableListOf<Pair<ParsedClause, Long>>()
+
+        if (majorLines.size >= 2) {
+            var inheritedSource: String? = null
+            for (line in majorLines) {
+                val (lineNoSuffix, lineDesc, lineNote) = extractDescriptionAndNote(line)
+                val (lineNoDate, lineDate) = SmartDateParser.extractDateSigil(lineNoSuffix, nowMs)
+                if (primaryResolvedDate == null && lineDate != null) primaryResolvedDate = lineDate
+                val lineMath = InlineMathEvaluator.preprocessInlineMath(lineNoDate)
+                allMathEvaluations.addAll(lineMath.evaluations)
+                val lineBody = lineMath.resolvedText
+                val lineTags = AT_TAG_REGEX.findAll(lineBody).map { matchTagValue(it) }.toList()
+                if (lineTags.isNotEmpty()) inheritedSource = lineTags.first()
+                val sub = splitSingleLineIntoClauses(lineBody, defaultCurrency, lineNote, inheritedSource)
+                    .map { cl ->
+                        if (!lineDesc.isNullOrBlank()) cl.copy(explicitDescription = lineDesc) else cl
+                    }
+                val lineTs = lineDate?.timestampMs ?: nowMs
+                sub.forEach { clausesWithTimestamps.add(it to lineTs) }
+            }
+        } else {
+            val (bodyWithoutSuffix, globalDesc, globalNote) = extractDescriptionAndNote(raw)
+            val (bodyWithoutDate, resolvedDate) = SmartDateParser.extractDateSigil(bodyWithoutSuffix, nowMs)
+            primaryResolvedDate = resolvedDate
+            val mathPreprocessed = InlineMathEvaluator.preprocessInlineMath(bodyWithoutDate)
+            allMathEvaluations.addAll(mathPreprocessed.evaluations)
+            val effectiveBody = mathPreprocessed.resolvedText
+            val effectiveTs = resolvedDate?.timestampMs ?: nowMs
+            val sub = splitSingleLineIntoClauses(effectiveBody, defaultCurrency, globalNote, inheritedSourceHint = null)
+                .map { cl ->
+                    if (!globalDesc.isNullOrBlank()) cl.copy(explicitDescription = globalDesc) else cl
+                }
+            sub.forEach { clausesWithTimestamps.add(it to effectiveTs) }
+        }
+
+        if (clausesWithTimestamps.isEmpty()) {
             return SmartParseResult(
                 proposals = emptyList(),
                 style = if (looksLikeShorthand(raw)) ParseInputStyle.SHORTHAND_SYNTAX else ParseInputStyle.NATURAL_SPEECH,
-                mathEvaluations = mathPreprocessed.evaluations,
-                resolvedDate = resolvedDate,
-                errorTr = "Geçerli bir tutar algılanamadı. Örnek: '@nakit -> #yemek 450' veya '@nakit 3x150 market'",
-                errorEn = "No valid amount detected. Example: '@cash -> #groceries 85' or '@cash 3x15 coffee'"
+                mathEvaluations = allMathEvaluations,
+                resolvedDate = primaryResolvedDate,
+                errorTr = "Geçerli bir tutar algılanamadı. Örnek: '@nakit -> #yemek 450 / Öğle // Fiş'",
+                errorEn = "No valid amount detected. Example: '@cash -> #groceries 85 / Lunch // Receipt'"
             )
         }
 
-        val anyShorthand = clauses.any { it.isShorthand } || looksLikeShorthand(raw)
+        val anyShorthand = clausesWithTimestamps.any { it.first.isShorthand } || looksLikeShorthand(raw)
 
-        val proposals = clauses.map { clause ->
+        val proposals = clausesWithTimestamps.map { (clause, clauseTs) ->
             resolveClauseToProposal(
                 memoId = memoId,
                 originalInput = raw,
@@ -312,15 +343,15 @@ object SmartLedgerParser {
                 usageCounts = accountUsageCounts,
                 historicalExamples = historicalExamples,
                 accountFlowRoles = accountFlowRoles,
-                nowMs = effectiveNowMs
+                nowMs = clauseTs
             )
         }
 
         return SmartParseResult(
             proposals = proposals,
             style = if (anyShorthand) ParseInputStyle.SHORTHAND_SYNTAX else ParseInputStyle.NATURAL_SPEECH,
-            mathEvaluations = mathPreprocessed.evaluations,
-            resolvedDate = resolvedDate
+            mathEvaluations = allMathEvaluations,
+            resolvedDate = primaryResolvedDate
         )
     }
 
@@ -340,50 +371,112 @@ object SmartLedgerParser {
     // 1. Clause Splitting (Shorthand + Multi-item + Split-Payment + Spoken)
     // -------------------------------------------------------------------------
 
+    private val PURE_MATH_DIVISOR_TOKEN = Regex("""^(?:\(+)?\d+(?:[.,]\d+)?%?(?:\)+)?(?:[+\-−*×÷]\d+(?:[.,]\d+)?%?)*$""")
+
+    /**
+     * Finds the first `//` note marker outside quotes and URLs (`http://`, `https://`).
+     */
+    fun findNoteDoubleSlashIndex(text: String): Int {
+        var inQuotes = false
+        var i = 0
+        while (i < text.length - 1) {
+            val ch = text[i]
+            if (ch == '"') {
+                inQuotes = !inQuotes
+            } else if (!inQuotes && ch == '/' && text[i + 1] == '/') {
+                if (i > 0 && text[i - 1] == ':') {
+                    i += 2
+                    continue
+                }
+                return i
+            }
+            i++
+        }
+        return -1
+    }
+
+    /**
+     * Finds the first single `/` description marker outside quotes, `//`, dates (`15/03`),
+     * tight division (`100/2`), and spaced numeric division (`100 / 2`).
+     */
+    fun findDescriptionSlashIndex(text: String, endExclusive: Int = text.length): Int {
+        val limit = endExclusive.coerceIn(0, text.length)
+        var inQuotes = false
+        var i = 0
+        while (i < limit) {
+            val ch = text[i]
+            if (ch == '"') {
+                inQuotes = !inQuotes
+            } else if (!inQuotes && ch == '/') {
+                if (i + 1 < limit && text[i + 1] == '/') {
+                    // Hit `//` note marker — stop scanning for description
+                    return -1
+                }
+                val precededByBoundary = i == 0 || text[i - 1].isWhitespace()
+                if (precededByBoundary) {
+                    // Guard spaced numeric division like `100 / 2` or `(500+100) / 3`
+                    var prevIdx = i - 1
+                    while (prevIdx >= 0 && text[prevIdx].isWhitespace()) prevIdx--
+                    val prevChar = if (prevIdx >= 0) text[prevIdx] else null
+                    val prevLooksNumeric = prevChar != null && (prevChar.isDigit() || prevChar == ')' || prevChar == '%')
+                    if (prevLooksNumeric) {
+                        val after = text.substring(i + 1, limit).trimStart()
+                        val nextTok = after.takeWhile { !it.isWhitespace() }
+                        if (nextTok.isNotEmpty() && PURE_MATH_DIVISOR_TOKEN.matches(nextTok)) {
+                            i++
+                            continue
+                        }
+                    }
+                    return i
+                }
+            }
+            i++
+        }
+        return -1
+    }
+
+    /**
+     * Returns the index where either `/ description` or `// note` begins, or `-1` if neither exists.
+     */
+    fun findFirstSuffixIndex(text: String): Int {
+        val noteIdx = findNoteDoubleSlashIndex(text)
+        val limit = if (noteIdx >= 0) noteIdx else text.length
+        val descIdx = findDescriptionSlashIndex(text, limit)
+        return when {
+            descIdx >= 0 -> descIdx
+            noteIdx >= 0 -> noteIdx
+            else -> -1
+        }
+    }
+
+    /**
+     * Splits an entry into `(body, explicitDescription, explicitNote)`.
+     * `/` starts the Description (Açıklama / transaction title), `//` starts the Note (Not / memo).
+     */
+    fun extractDescriptionAndNote(text: String): Triple<String, String?, String> {
+        val noteIdx = findNoteDoubleSlashIndex(text)
+        val beforeNote = if (noteIdx >= 0) text.substring(0, noteIdx) else text
+        val note = if (noteIdx >= 0) text.substring(noteIdx + 2).trim() else ""
+        val descIdx = findDescriptionSlashIndex(beforeNote)
+        return if (descIdx >= 0) {
+            val body = beforeNote.substring(0, descIdx).trim()
+            val desc = beforeNote.substring(descIdx + 1).trim().takeIf { it.isNotBlank() }
+            Triple(body, desc, note)
+        } else {
+            Triple(beforeNote.trim(), null, note)
+        }
+    }
+
     private fun looksLikeShorthand(raw: String): Boolean =
         FORWARD_ARROW_REGEX.containsMatchIn(raw) ||
             REVERSE_ARROW_REGEX.containsMatchIn(raw) ||
             AT_TAG_REGEX.containsMatchIn(raw) ||
             HASH_TAG_REGEX.containsMatchIn(raw) ||
-            raw.contains("//") ||
+            findNoteDoubleSlashIndex(raw) >= 0 ||
+            findDescriptionSlashIndex(raw) >= 0 ||
             raw.contains("^") ||
             raw.contains("?") ||
             raw.trimStart().startsWith("+")
-
-    private fun extractSlashNote(text: String): Pair<String, String> {
-        val idx = text.indexOf("//")
-        if (idx < 0) return text.trim() to ""
-        val body = text.substring(0, idx).trim()
-        val note = text.substring(idx + 2).trim()
-        return body to note
-    }
-
-    private fun splitIntoClauses(
-        body: String,
-        defaultCurrency: String,
-        globalNote: String
-    ): List<ParsedClause> {
-        val trimmed = body.trim()
-        if (trimmed.isBlank()) return emptyList()
-
-        // A. Multi-line or semicolon-separated statements -> parse each independently while inheriting active `@source`
-        val majorLines = trimmed.split(Regex("""[\n;]+""")).map { it.trim() }.filter { it.isNotBlank() }
-        if (majorLines.size >= 2) {
-            val out = mutableListOf<ParsedClause>()
-            var inheritedSource: String? = null
-            for (line in majorLines) {
-                val (lineBody, lineNote) = extractSlashNote(line)
-                val effectiveNote = lineNote.ifBlank { globalNote }
-                val lineTags = AT_TAG_REGEX.findAll(lineBody).map { matchTagValue(it) }.toList()
-                if (lineTags.isNotEmpty()) inheritedSource = lineTags.first()
-                val sub = splitSingleLineIntoClauses(lineBody, defaultCurrency, effectiveNote, inheritedSource)
-                out.addAll(sub)
-            }
-            return out
-        }
-
-        return splitSingleLineIntoClauses(trimmed, defaultCurrency, globalNote, inheritedSourceHint = null)
-    }
 
     private fun splitSingleLineIntoClauses(
         line: String,
@@ -1223,7 +1316,8 @@ object SmartLedgerParser {
             else -> 0.62f
         }
 
-        val rawTitle = clause.titleHint?.takeIf { it.isNotBlank() }
+        val rawTitle = clause.explicitDescription?.takeIf { it.isNotBlank() }
+            ?: clause.titleHint?.takeIf { it.isNotBlank() }
             ?: matchedRule?.displayTitle?.takeIf { it.isNotBlank() }
             ?: buildCleanTitle(clauseText, language)
         val finalTitle = rawTitle.ifBlank { finalTo.account.name }

@@ -48,9 +48,9 @@ object SmartDateParser {
     private val DATE_SIGIL_REGEX = Regex("""\^([^\s,;+/]+)""")
 
     fun extractDateSigil(input: String, nowMs: Long): Pair<String, ResolvedDateSigil?> {
-        val noteIdx = input.indexOf("//")
-        val body = if (noteIdx >= 0) input.substring(0, noteIdx) else input
-        val suffix = if (noteIdx >= 0) input.substring(noteIdx) else ""
+        val suffixIdx = SmartLedgerParser.findFirstSuffixIndex(input)
+        val body = if (suffixIdx >= 0) input.substring(0, suffixIdx) else input
+        val suffix = if (suffixIdx >= 0) input.substring(suffixIdx) else ""
 
         val match = DATE_SIGIL_REGEX.find(body) ?: return input to null
         val token = match.groupValues[1].trim()
@@ -193,9 +193,9 @@ object InlineMathEvaluator {
     fun preprocessInlineMath(input: String): InlineMathPreprocessResult {
         if (input.isBlank()) return InlineMathPreprocessResult(input, emptyList())
 
-        val noteIdx = input.indexOf("//")
-        val body = if (noteIdx >= 0) input.substring(0, noteIdx) else input
-        val suffix = if (noteIdx >= 0) input.substring(noteIdx) else ""
+        val suffixIdx = SmartLedgerParser.findFirstSuffixIndex(input)
+        val body = if (suffixIdx >= 0) input.substring(0, suffixIdx) else input
+        val suffix = if (suffixIdx >= 0) input.substring(suffixIdx) else ""
 
         val dateRanges = DATE_REGEX.findAll(body).map { it.range }.toList()
         val quotedRanges = findQuotedRanges(body)
@@ -524,8 +524,8 @@ object SmartAutocompleteEngine {
         val safeCursor = cursorPos.coerceIn(0, text.length)
         val beforeCursor = text.substring(0, safeCursor)
 
-        // Inside `//` note -> no suggestions
-        if (beforeCursor.contains("//")) return SmartAutocompleteResult()
+        // Inside `/ description` or `// note` -> no account autocomplete suggestions
+        if (SmartLedgerParser.findFirstSuffixIndex(beforeCursor) >= 0) return SmartAutocompleteResult()
 
         val accountById = accounts.associateBy { it.id }
         val childrenByParent = accounts.groupBy { it.parentId }

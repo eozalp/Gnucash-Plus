@@ -339,6 +339,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     val transactionEditorRequest: StateFlow<TransactionEditorRequest?> = _transactionEditorRequest.asStateFlow()
 
     private var screenBeforeEditor: AppScreen = AppScreen.ACCOUNTS
+    private var screenBeforeSmartInput: AppScreen = AppScreen.ACCOUNTS
 
     // Passcode security
     private val _isLocked = MutableStateFlow(false)
@@ -1425,10 +1426,27 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     // --- Navigation & Preferences ---
     fun navigateTo(screen: AppScreen) {
+        if (screen == AppScreen.VOICE_AI) {
+            val cur = _currentScreen.value
+            if (cur != AppScreen.VOICE_AI && cur != AppScreen.TRANSACTION_EDITOR) {
+                screenBeforeSmartInput = cur
+            }
+            _currentScreen.value = AppScreen.VOICE_AI
+            return
+        }
         if (screen != AppScreen.ACCOUNT_REGISTER) {
             _accountBackStack.value = emptyList()
         }
         _currentScreen.value = screen
+    }
+
+    fun closeSmartInput() {
+        val target = screenBeforeSmartInput
+        if (target == AppScreen.ACCOUNT_REGISTER && _selectedAccountId.value == null) {
+            _currentScreen.value = AppScreen.ACCOUNTS
+        } else {
+            _currentScreen.value = target
+        }
     }
 
     fun setAccountsTabIndex(index: Int) {

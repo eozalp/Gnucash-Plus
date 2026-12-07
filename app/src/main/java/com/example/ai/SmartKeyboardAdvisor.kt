@@ -87,8 +87,8 @@ object SmartKeyboardAdvisor {
         val safeCursor = newCursorPos.coerceIn(0, newText.length)
         val beforeCursor = newText.substring(0, safeCursor)
 
-        // Inside a `//` note -> always Text keyboard
-        if (beforeCursor.contains("//")) {
+        // Inside a `/ description` or `// note` -> always Text keyboard
+        if (SmartLedgerParser.findFirstSuffixIndex(beforeCursor) >= 0) {
             return SmartKeyboardMode.TEXT
         }
 
@@ -124,7 +124,7 @@ object SmartKeyboardAdvisor {
             SmartInputTrigger.INSERTED_OPERATOR -> {
                 when (operatorSymbol) {
                     "+" -> if (previousText.isNotBlank()) SmartKeyboardMode.CALCULATOR else currentMode
-                    "@", "#", "->", "<-", ">", "//", "?" -> SmartKeyboardMode.TEXT
+                    "@", "#", "->", "<-", ">", "/", "//", "?" -> SmartKeyboardMode.TEXT
                     // `^` shows date chips + calendar picker right above; don't bounce the keyboard!
                     "^" -> currentMode
                     else -> currentMode

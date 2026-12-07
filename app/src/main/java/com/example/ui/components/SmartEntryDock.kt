@@ -76,6 +76,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -90,6 +91,7 @@ import com.example.ai.SmartAutocompleteResult
 import com.example.ai.SmartInputTrigger
 import com.example.ai.SmartKeyboardAdvisor
 import com.example.ai.SmartKeyboardMode
+import com.example.ai.SmartLedgerParser
 import com.example.ai.SmartParseResult
 import com.example.ai.SmartSuggestion
 import com.example.ai.SuggestionKind
@@ -117,7 +119,7 @@ import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.TransferBlue
 import com.example.ui.util.CurrencyUtils
 
-private enum class OperatorTone { SOURCE, TARGET, FLOW, DATE, NOTE }
+private enum class OperatorTone { SOURCE, TARGET, FLOW, DATE, DESCRIPTION, NOTE }
 
 private data class OperatorChipSpec(
     val symbol: String,
@@ -136,6 +138,7 @@ private val OPERATOR_SPECS = listOf(
     OperatorChipSpec(">", ">", "Alt", "Path", false, OperatorTone.FLOW),
     OperatorChipSpec("?", "? ", "Kalan", "Rest", true, OperatorTone.FLOW),
     OperatorChipSpec("^", "^", "Tarih", "Date", true, OperatorTone.DATE),
+    OperatorChipSpec("/", " / ", "Açıklama", "Desc", false, OperatorTone.DESCRIPTION),
     OperatorChipSpec("//", " // ", "Not", "Note", false, OperatorTone.NOTE),
     OperatorChipSpec("<-", " <- ", "Ters", "Rev", false, OperatorTone.FLOW)
 )
@@ -145,7 +148,7 @@ private enum class PreviewPickerMode { NONE, SOURCE, TARGET, DATE }
 /**
  * High-craft Floating Command Deck for GnuCash Pocket:
  *   - Borderless tonal hierarchy (Obsidian / Slate in dark mode, Porcelain in light mode)
- *   - Interactive Live Preview (1-tap From/To switchers, `⇄` direction swap, `^date`, inline math `=`)
+ *   - Interactive Live Preview (1-tap From/To switchers, `⇄` direction swap, `^date`, inline math `=`, `/ desc`, `// note`)
  *   - Context-Guided Autosuggestion & Nested Path Autocomplete Strip
  *   - Color-Coded Shorthand Operator Ribbon
  *   - Real-Time Syntax-Highlighted Filled Input + Apple/Revolut-Grade Built-In Calculator Keyboard
@@ -156,6 +159,8 @@ fun SmartEntryDock(
     accountMap: Map<String, Account>,
     externalDraftText: String? = null,
     focusTrigger: Int = 0,
+    hasUpperContent: Boolean = false,
+    onDraftActiveChange: (Boolean) -> Unit = {},
     onExternalDraftConsumed: () -> Unit = {},
     onPreviewParse: (String) -> SmartParseResult? = { null },
     onSuggest: (String, Int) -> SmartAutocompleteResult = { _, _ -> SmartAutocompleteResult() },
@@ -171,13 +176,15 @@ fun SmartEntryDock(
     val sourceAccent = TransferBlue
     val primaryAccent = MaterialTheme.colorScheme.primary
     val dateAccent = TransferBlue
+    val descriptionAccent = GnuCashOrange
     val noteAccent = MaterialTheme.colorScheme.onSurfaceVariant
-    val syntaxVisualTransformation = remember(sourceAccent, primaryAccent, dateAccent, noteAccent) {
+    val syntaxVisualTransformation = remember(sourceAccent, primaryAccent, dateAccent, descriptionAccent, noteAccent) {
         SmartSyntaxVisualTransformation(
             sourceColor = sourceAccent,
             targetColor = IncomeGreen,
             operatorColor = primaryAccent,
             dateColor = dateAccent,
+            descriptionColor = descriptionAccent,
             noteColor = noteAccent
         )
     }
@@ -257,6 +264,7 @@ fun SmartEntryDock(
     }
 
     LaunchedEffect(currentText.isBlank()) {
+        onDraftActiveChange(currentText.isNotBlank())
         if (currentText.isBlank()) {
             activePickerMode = PreviewPickerMode.NONE
             previewExpanded = false
@@ -409,7 +417,13 @@ fun SmartEntryDock(
                     .padding(horizontal = 12.dp, vertical = if (showCalculator) 6.dp else 10.dp),
                 verticalArrangement = Arrangement.spacedBy(if (showCalculator) 5.dp else 8.dp)
             ) {
-                // 1. Live Preview Slot (compact & scrollable so it NEVER pushes Autosuggestions or Composer off-screen)
+                // 1. Live Preview Slot — expands generously when screen above is clear so legs & notes never clip
+                val previewMaxHeight = when {
+                    !hasUpperContent && showCalculator -> 248.dp
+                    !hasUpperContent -> 340.dp
+                    showCalculator -> 148.dp
+                    else -> 220.dp
+                }
                 AnimatedVisibility(
                     visible = currentText.trim().length >= 2 && (livePreview != null || activeMathAtCursor != null),
                     enter = AlvetakMotion.panelExpandEnter(),
@@ -419,18 +433,20 @@ fun SmartEntryDock(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = if (showCalculator) 84.dp else 172.dp)
+                            .heightIn(max = previewMaxHeight)
                             .verticalScroll(rememberScrollState())
                     ) {
                         LiveSmartPreviewCard(
                             preview = livePreview,
+                            rawInput = currentText,
                             activeMath = activeMathAtCursor,
                             accountMap = accountMap,
                             quickSources = quickSourceAccounts,
                             quickTargets = quickTargetAccounts,
                             pickerMode = activePickerMode,
                             expanded = previewExpanded,
-                            compactMode = showCalculator,
+                            compactMode = showCalculator && hasUpperContent,
+                            hasGenerousSpace = !hasUpperContent,
                             isTurkish = isTurkish,
                             onToggleExpand = { previewExpanded = !previewExpanded },
                             onTogglePicker = { mode ->
@@ -589,6 +605,7 @@ fun SmartEntryDock(
                             OperatorTone.TARGET -> IncomeGreen
                             OperatorTone.FLOW -> MaterialTheme.colorScheme.primary
                             OperatorTone.DATE -> dateAccent
+                            OperatorTone.DESCRIPTION -> descriptionAccent
                             OperatorTone.NOTE -> noteAccent
                         }
                         Surface(
@@ -762,7 +779,7 @@ fun SmartEntryDock(
                                     }
                                     .testTag("voice_manual_input"),
                                 shape = RoundedCornerShape(14.dp),
-                                maxLines = 2,
+                                maxLines = 3,
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 14.sp,
@@ -947,6 +964,7 @@ fun SmartEntryDock(
 @Composable
 private fun LiveSmartPreviewCard(
     preview: SmartParseResult?,
+    rawInput: String = "",
     activeMath: InlineMathEvaluation?,
     accountMap: Map<String, Account>,
     quickSources: List<Account>,
@@ -954,6 +972,7 @@ private fun LiveSmartPreviewCard(
     pickerMode: PreviewPickerMode,
     expanded: Boolean,
     compactMode: Boolean = false,
+    hasGenerousSpace: Boolean = false,
     isTurkish: Boolean,
     onToggleExpand: () -> Unit,
     onTogglePicker: (PreviewPickerMode) -> Unit,
@@ -1121,7 +1140,7 @@ private fun LiveSmartPreviewCard(
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1
                                 )
-                                val legsVisible = expanded || (!compactMode && proposals.size <= 3)
+                                val legsVisible = expanded || (hasGenerousSpace && proposals.size <= 4) || (!compactMode && proposals.size <= 3)
                                 Icon(
                                     imageVector = if (legsVisible) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                     contentDescription = null,
@@ -1224,15 +1243,63 @@ private fun LiveSmartPreviewCard(
                         }
                     }
 
-                    val noteText = proposals.firstOrNull()?.note.orEmpty()
+                    val (_, explicitDesc, _) = remember(rawInput) {
+                        SmartLedgerParser.extractDescriptionAndNote(rawInput)
+                    }
+                    val firstProposal = proposals.firstOrNull()
+                    val firstTargetName = firstProposal?.toAccountId?.let { accountMap[it]?.name }
+                    val displayDesc = explicitDesc
+                        ?: firstProposal?.title?.takeIf {
+                            proposals.size == 1 && it.isNotBlank() && !it.equals(firstTargetName, ignoreCase = true)
+                        }
+                    if (!displayDesc.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = GnuCashOrange.copy(alpha = 0.16f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "/",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = GnuCashOrange
+                                )
+                                Text(
+                                    text = displayDesc,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 156.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    val noteText = firstProposal?.note.orEmpty()
                     if (noteText.isNotBlank()) {
-                        Text(
-                            text = "// $noteText",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest
+                        ) {
+                            Text(
+                                text = "// $noteText",
+                                fontSize = 10.sp,
+                                fontStyle = FontStyle.Italic,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .widthIn(max = 156.dp)
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 }
 
@@ -1355,29 +1422,40 @@ private fun LiveSmartPreviewCard(
                     }
                 }
 
-                // Multi-Split Legs Breakdown (auto-collapsed while calculator keyboard is open unless tapped)
-                val showLegs = proposals.size >= 2 && (expanded || (!compactMode && proposals.size <= 3))
+                // Multi-Split Legs Breakdown (auto-visible when upper space is free or expanded)
+                val showLegs = proposals.size >= 2 && (expanded || (hasGenerousSpace && proposals.size <= 4) || (!compactMode && proposals.size <= 3))
                 if (showLegs) {
                     val grandSumCents = proposals.sumOf { it.amountCents }.coerceAtLeast(1L)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         proposals.forEach { p ->
                             val fromName = accountMap[p.fromAccountId]?.name ?: "?"
                             val toName = accountMap[p.toAccountId]?.name ?: "?"
                             val pct = ((p.amountCents * 100.0) / grandSumCents).toInt()
+                            val legCustomDesc = p.title.takeIf { it.isNotBlank() && !it.equals(toName, ignoreCase = true) }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "$fromName ➔ $toName",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "$fromName ➔ $toName",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (!legCustomDesc.isNullOrBlank()) {
+                                        Text(
+                                            text = "/ $legCustomDesc",
+                                            fontSize = 10.sp,
+                                            color = GnuCashOrange,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = "$pct%",

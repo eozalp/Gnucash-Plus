@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -417,10 +418,20 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
+                        var lastMainTabScreen by remember { mutableStateOf(AppScreen.ACCOUNTS) }
+                        if (currentScreen == AppScreen.ACCOUNTS || currentScreen == AppScreen.LEDGER || currentScreen == AppScreen.REPORTS) {
+                            lastMainTabScreen = currentScreen
+                        }
+                        var lastSecondaryScreen by remember { mutableStateOf(AppScreen.SETTINGS) }
+                        if (currentScreen == AppScreen.SCHEDULED || currentScreen == AppScreen.SETTINGS) {
+                            lastSecondaryScreen = currentScreen
+                        }
+
                         val activeBucket = when {
                             currentScreen == AppScreen.TRANSACTION_EDITOR && transactionEditorRequest != null -> NavBucket.EDITOR
+                            currentScreen == AppScreen.VOICE_AI -> NavBucket.SMART_INPUT
                             currentScreen == AppScreen.AI_DIAGNOSTICS -> NavBucket.AI_DIAGNOSTICS
-                            currentScreen == AppScreen.ACCOUNTS -> NavBucket.ACCOUNTS
+                            currentScreen == AppScreen.ACCOUNTS || currentScreen == AppScreen.LEDGER || currentScreen == AppScreen.REPORTS -> NavBucket.MAIN_TABS
                             currentScreen == AppScreen.ACCOUNT_REGISTER && selectedAccountId != null -> NavBucket.REGISTER
                             else -> NavBucket.SECONDARY
                         }
@@ -439,7 +450,7 @@ class MainActivity : ComponentActivity() {
                         Box(modifier = Modifier.fillMaxSize()) {
                             ModalNavigationDrawer(
                                 drawerState = drawerState,
-                                gesturesEnabled = activeBucket != NavBucket.EDITOR && activeBucket != NavBucket.AI_DIAGNOSTICS,
+                                gesturesEnabled = activeBucket != NavBucket.EDITOR && activeBucket != NavBucket.SMART_INPUT && activeBucket != NavBucket.AI_DIAGNOSTICS,
                                 drawerContent = {
                                     GnuCashDrawerSheet(
                                         books = books,
@@ -492,13 +503,13 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxSize(),
                                     transitionSpec = {
                                         when {
-                                            targetState.bucket == NavBucket.EDITOR -> AlvetakMotion.modalSlideUpTransition()
-                                            initialState.bucket == NavBucket.EDITOR -> AlvetakMotion.modalSlideDownTransition()
+                                            targetState.bucket == NavBucket.EDITOR || targetState.bucket == NavBucket.SMART_INPUT -> AlvetakMotion.modalSlideUpTransition()
+                                            initialState.bucket == NavBucket.EDITOR || initialState.bucket == NavBucket.SMART_INPUT -> AlvetakMotion.modalSlideDownTransition()
                                             targetState.bucket == NavBucket.AI_DIAGNOSTICS -> AlvetakMotion.drillInTransition()
                                             initialState.bucket == NavBucket.AI_DIAGNOSTICS -> AlvetakMotion.drillOutTransition()
-                                            initialState.bucket == NavBucket.ACCOUNTS && targetState.bucket == NavBucket.REGISTER ->
+                                            initialState.bucket == NavBucket.MAIN_TABS && targetState.bucket == NavBucket.REGISTER ->
                                                 AlvetakMotion.drillInTransition()
-                                            initialState.bucket == NavBucket.REGISTER && targetState.bucket == NavBucket.ACCOUNTS ->
+                                            initialState.bucket == NavBucket.REGISTER && targetState.bucket == NavBucket.MAIN_TABS ->
                                                 AlvetakMotion.drillOutTransition()
                                             initialState.bucket == NavBucket.REGISTER && targetState.bucket == NavBucket.REGISTER -> {
                                                 when {
@@ -556,6 +567,58 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
 
+                                        NavBucket.SMART_INPUT -> {
+                                            VoiceAiScreen(
+                                                merchantRulesCount = merchantRulesCount,
+                                                lastAutoRecordedBanner = lastAutoRecordedBanner,
+                                                onUndoLastAutoRecorded = {
+                                                    viewModel.undoLastAutoRecorded()
+                                                    showFeedback("Otomatik kayıt geri alındı", "Auto-recorded entry undone")
+                                                },
+                                                onDismissAutoRecordedBanner = { viewModel.dismissAutoRecordedBanner() },
+                                                onOpenParserSettings = { viewModel.navigateTo(AppScreen.AI_DIAGNOSTICS) },
+                                                onPreviewParse = { input -> viewModel.previewSmartInput(input) },
+                                                onSuggest = { text, cursor -> viewModel.suggestSmartInput(text, cursor) },
+                                                voiceMemos = voiceMemos,
+                                                pendingProposals = pendingProposals,
+                                                flatAccounts = flatAccounts,
+                                                ratesMap = ratesMap,
+                                                baseCurrency = baseCurrency,
+                                                onAddVoiceMemo = { viewModel.addVoiceMemo(it) },
+                                                onDeleteVoiceMemo = { viewModel.deleteVoiceMemo(it) },
+                                                onRetryFailedMemo = { viewModel.retryFailedMemo(it) },
+                                                onClearProcessedMemos = { viewModel.clearProcessedVoiceMemos() },
+                                                onUpdateProposal = { viewModel.updateProposal(it) },
+                                                onToggleProposalSelection = { viewModel.toggleProposalSelection(it) },
+                                                onAcceptProposal = {
+                                                    viewModel.acceptProposal(it)
+                                                    showFeedback("Deftere işlendi", "Posted to ledger", strongHaptic = true)
+                                                },
+                                                onDenyProposal = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    viewModel.denyProposal(it)
+                                                },
+                                                onAcceptSelected = {
+                                                    viewModel.acceptSelectedProposals()
+                                                    showFeedback("Seçilenler deftere işlendi", "Selected entries posted", strongHaptic = true)
+                                                },
+                                                onDenySelected = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    viewModel.denySelectedProposals()
+                                                },
+                                                onAcceptAll = {
+                                                    viewModel.acceptAllProposals()
+                                                    showFeedback("Tümü deftere işlendi", "All entries posted", strongHaptic = true)
+                                                },
+                                                onDenyAll = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    viewModel.denyAllProposals()
+                                                },
+                                                focusInputTrigger = focusInputTrigger.intValue,
+                                                onBack = { viewModel.closeSmartInput() }
+                                            )
+                                        }
+
                                         NavBucket.AI_DIAGNOSTICS -> {
                                             AiAndDiagnosticsScreen(
                                                 autoRecordHighConfidence = autoRecordHighConfidence,
@@ -575,72 +638,262 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
 
-                                        NavBucket.ACCOUNTS -> {
-                                            AccountsScreen(
-                                                accountsTree = accountsTree,
-                                                flatAccounts = flatAccounts,
-                                                accountLastUsedMap = accountLastUsedMap,
-                                                baseCurrency = baseCurrency,
-                                                ledgerCurrency = ledgerCurrency,
-                                                selectedTabIndex = accountsTabIndex,
-                                                onSelectTab = { viewModel.setAccountsTabIndex(it) },
-                                                searchQuery = accountSearchQuery,
-                                                onSearchQueryChange = { viewModel.setAccountSearchQuery(it) },
-                                                pendingProposalCount = pendingProposals.size,
-                                                onOpenDrawer = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    scope.launch { drawerState.open() }
-                                                },
-                                                onOpenSmartInput = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    viewModel.navigateTo(AppScreen.VOICE_AI)
-                                                },
-                                                onOpenAccountRegister = { viewModel.openAccountRegister(it) },
-                                                onQuickAddTransaction = { accId ->
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    viewModel.openTransactionEditor(contextAccountId = accId)
-                                                },
-                                                onToggleFavorite = { accId, fav ->
-                                                    viewModel.toggleAccountFavorite(accId, fav)
-                                                },
-                                                onSaveAccount = {
-                                                    viewModel.saveAccount(it)
-                                                    showFeedback("Hesap kaydedildi", "Account saved")
-                                                },
-                                                onDeleteAccount = {
-                                                    viewModel.deleteAccount(it)
-                                                    showFeedback("Hesap silindi", "Account deleted", allowUndo = true)
-                                                },
-                                                financialPulse = homeFinancialPulse,
-                                                activeBook = activeBook,
-                                                isAutoSyncing = isAutoSyncing,
-                                                autoSyncError = autoSyncError,
-                                                needsFilePermissionRelink = needsFilePermissionRelink,
-                                                gitStats = gitStats,
-                                                hideBalances = hideBalances,
-                                                onToggleHideBalances = { viewModel.toggleHideBalances() },
-                                                onOpenReports = { viewModel.navigateTo(AppScreen.REPORTS) },
-                                                onOpenSyncOrGit = {
-                                                    when {
-                                                        needsFilePermissionRelink -> relinkFileLauncher.launch(arrayOf("*/*"))
-                                                        activeBook.isLinkedToFile -> viewModel.navigateTo(AppScreen.SETTINGS)
-                                                        else -> {
-                                                            viewModel.refreshGitHistory()
-                                                            showGitHistorySheet = true
-                                                        }
-                                                    }
-                                                },
-                                                onOpenNewTransaction = {
-                                                    viewModel.openTransactionEditor(contextAccountId = null)
-                                                },
+                                        NavBucket.MAIN_TABS -> {
+                                            BackHandler(enabled = lastMainTabScreen != AppScreen.ACCOUNTS) {
+                                                viewModel.navigateTo(AppScreen.ACCOUNTS)
+                                            }
+
+                                            Scaffold(
+                                                modifier = Modifier.fillMaxSize(),
+                                                containerColor = MaterialTheme.colorScheme.background,
+                                                contentWindowInsets = WindowInsets(0, 0, 0, 0),
                                                 bottomBar = {
                                                     AlvetakBottomNavBar(
-                                                        currentScreen = AppScreen.ACCOUNTS,
+                                                        currentScreen = lastMainTabScreen,
                                                         pendingProposalCount = pendingProposals.size,
                                                         onSelectScreen = { viewModel.navigateTo(it) }
                                                     )
                                                 }
-                                            )
+                                            ) { mainTabPadding ->
+                                                AnimatedContent(
+                                                    targetState = lastMainTabScreen,
+                                                    transitionSpec = { AlvetakMotion.drawerDestinationTransition() },
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .padding(mainTabPadding)
+                                                        .consumeWindowInsets(mainTabPadding),
+                                                    label = "MainTabsTransition"
+                                                ) { tabScreen ->
+                                                    when (tabScreen) {
+                                                        AppScreen.ACCOUNTS -> {
+                                                            AccountsScreen(
+                                                                accountsTree = accountsTree,
+                                                                flatAccounts = flatAccounts,
+                                                                accountLastUsedMap = accountLastUsedMap,
+                                                                baseCurrency = baseCurrency,
+                                                                ledgerCurrency = ledgerCurrency,
+                                                                selectedTabIndex = accountsTabIndex,
+                                                                onSelectTab = { viewModel.setAccountsTabIndex(it) },
+                                                                searchQuery = accountSearchQuery,
+                                                                onSearchQueryChange = { viewModel.setAccountSearchQuery(it) },
+                                                                pendingProposalCount = pendingProposals.size,
+                                                                onOpenDrawer = {
+                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                    scope.launch { drawerState.open() }
+                                                                },
+                                                                onOpenSmartInput = {
+                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                    viewModel.navigateTo(AppScreen.VOICE_AI)
+                                                                },
+                                                                onOpenAccountRegister = { viewModel.openAccountRegister(it) },
+                                                                onQuickAddTransaction = { accId ->
+                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                    viewModel.openTransactionEditor(contextAccountId = accId)
+                                                                },
+                                                                onToggleFavorite = { accId, fav ->
+                                                                    viewModel.toggleAccountFavorite(accId, fav)
+                                                                },
+                                                                onSaveAccount = {
+                                                                    viewModel.saveAccount(it)
+                                                                    showFeedback("Hesap kaydedildi", "Account saved")
+                                                                },
+                                                                onDeleteAccount = {
+                                                                    viewModel.deleteAccount(it)
+                                                                    showFeedback("Hesap silindi", "Account deleted", allowUndo = true)
+                                                                },
+                                                                financialPulse = homeFinancialPulse,
+                                                                activeBook = activeBook,
+                                                                isAutoSyncing = isAutoSyncing,
+                                                                autoSyncError = autoSyncError,
+                                                                needsFilePermissionRelink = needsFilePermissionRelink,
+                                                                gitStats = gitStats,
+                                                                hideBalances = hideBalances,
+                                                                onToggleHideBalances = { viewModel.toggleHideBalances() },
+                                                                onOpenReports = { viewModel.navigateTo(AppScreen.REPORTS) },
+                                                                onOpenSyncOrGit = {
+                                                                    when {
+                                                                        needsFilePermissionRelink -> relinkFileLauncher.launch(arrayOf("*/*"))
+                                                                        activeBook.isLinkedToFile -> viewModel.navigateTo(AppScreen.SETTINGS)
+                                                                        else -> {
+                                                                            viewModel.refreshGitHistory()
+                                                                            showGitHistorySheet = true
+                                                                        }
+                                                                    }
+                                                                },
+                                                                onOpenNewTransaction = {
+                                                                    viewModel.openTransactionEditor(contextAccountId = null)
+                                                                },
+                                                                bottomBar = {}
+                                                            )
+                                                        }
+
+                                                        AppScreen.LEDGER, AppScreen.REPORTS -> {
+                                                            Scaffold(
+                                                                modifier = Modifier.fillMaxSize(),
+                                                                containerColor = MaterialTheme.colorScheme.background,
+                                                                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                                                                topBar = {
+                                                                    TopAppBar(
+                                                                        title = {
+                                                                            val titleText = if (tabScreen == AppScreen.LEDGER) {
+                                                                                if (isTr) "İşlem Arama" else "Search Transactions"
+                                                                            } else {
+                                                                                appStrings.titleReports
+                                                                            }
+                                                                            Text(
+                                                                                text = titleText,
+                                                                                color = Color.White,
+                                                                                fontSize = 20.sp,
+                                                                                fontWeight = FontWeight.Medium,
+                                                                                maxLines = 1,
+                                                                                overflow = TextOverflow.Ellipsis
+                                                                            )
+                                                                        },
+                                                                        navigationIcon = {
+                                                                            IconButton(
+                                                                                onClick = {
+                                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                                    scope.launch { drawerState.open() }
+                                                                                },
+                                                                                modifier = Modifier
+                                                                                    .tactilePress(0.90f)
+                                                                                    .testTag("secondary_drawer_button")
+                                                                            ) {
+                                                                                Icon(
+                                                                                    Icons.Default.Menu,
+                                                                                    contentDescription = "Menu",
+                                                                                    tint = Color.White
+                                                                                )
+                                                                            }
+                                                                        },
+                                                                        actions = {
+                                                                            IconButton(
+                                                                                onClick = {
+                                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                                    viewModel.navigateTo(AppScreen.VOICE_AI)
+                                                                                },
+                                                                                modifier = Modifier
+                                                                                    .tactilePress(0.90f)
+                                                                                    .testTag("topbar_smart_input_button")
+                                                                            ) {
+                                                                                if (pendingProposals.isNotEmpty()) {
+                                                                                    BadgedBox(
+                                                                                        badge = {
+                                                                                            Badge(
+                                                                                                containerColor = Color.White,
+                                                                                                contentColor = GnuCashGreen
+                                                                                            ) {
+                                                                                                Text(pendingProposals.size.toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                                                                            }
+                                                                                        }
+                                                                                    ) {
+                                                                                        Icon(Icons.Default.Bolt, contentDescription = appStrings.navVoiceAi, tint = Color.White)
+                                                                                    }
+                                                                                } else {
+                                                                                    Icon(Icons.Default.Bolt, contentDescription = appStrings.navVoiceAi, tint = Color.White)
+                                                                                }
+                                                                            }
+
+                                                                            if (!currentPin.isNullOrBlank()) {
+                                                                                IconButton(
+                                                                                    onClick = {
+                                                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                                        viewModel.lockApp()
+                                                                                    },
+                                                                                    modifier = Modifier
+                                                                                        .tactilePress(0.90f)
+                                                                                        .testTag("lock_app_button")
+                                                                                ) {
+                                                                                    Icon(Icons.Default.Lock, contentDescription = "Lock", tint = Color.White)
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        colors = TopAppBarDefaults.topAppBarColors(
+                                                                            containerColor = GnuCashGreen
+                                                                        )
+                                                                    )
+                                                                }
+                                                            ) { tabInnerPadding ->
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .fillMaxSize()
+                                                                        .padding(tabInnerPadding)
+                                                                        .consumeWindowInsets(tabInnerPadding)
+                                                                        .imePadding()
+                                                                ) {
+                                                                    when (tabScreen) {
+                                                                        AppScreen.LEDGER -> {
+                                                                            TransactionsScreen(
+                                                                                transactions = filteredTransactions,
+                                                                                flatAccounts = flatAccounts,
+                                                                                baseCurrency = baseCurrency,
+                                                                                inputCurrency = inputCurrency,
+                                                                                ratesMap = ratesMap,
+                                                                                searchQuery = txnSearchQuery,
+                                                                                onSearchQueryChange = { viewModel.setTxnSearchQuery(it) },
+                                                                                filterAccountId = txnFilterAccount,
+                                                                                onFilterAccountChange = { viewModel.setTxnFilterAccount(it) },
+                                                                                onSaveTransactionSimple = { title, time, note, fromAcc, toAcc, amt, curr, num ->
+                                                                                    viewModel.saveTransaction(
+                                                                                        title = title,
+                                                                                        timestamp = time,
+                                                                                        note = note,
+                                                                                        fromAccountId = fromAcc,
+                                                                                        toAccountId = toAcc,
+                                                                                        amountCents = amt,
+                                                                                        currencyCode = curr,
+                                                                                        transactionNumber = num
+                                                                                    )
+                                                                                    showFeedback("İşlem kaydedildi", "Transaction saved", strongHaptic = true, allowUndo = true)
+                                                                                },
+                                                                                onSaveTransactionSplits = { txn ->
+                                                                                    viewModel.saveMultiSplitTransaction(txn)
+                                                                                    showFeedback("İşlem kaydedildi", "Transaction saved", strongHaptic = true, allowUndo = true)
+                                                                                },
+                                                                                onDeleteTransaction = { id ->
+                                                                                    viewModel.deleteTransaction(id)
+                                                                                    showFeedback("İşlem silindi", "Transaction deleted", allowUndo = true)
+                                                                                },
+                                                                                onToggleReconciliation = { split ->
+                                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                                    viewModel.toggleReconciledState(split)
+                                                                                },
+                                                                                onOpenTransactionEditor = { ctxAccId, editTxn ->
+                                                                                    viewModel.openTransactionEditor(
+                                                                                        contextAccountId = ctxAccId,
+                                                                                        editingTransaction = editTxn
+                                                                                    )
+                                                                                }
+                                                                            )
+                                                                        }
+
+                                                                        AppScreen.REPORTS -> {
+                                                                            ReportsScreen(
+                                                                                dashboardState = reportsDashboardState,
+                                                                                currentPeriod = reportPeriod,
+                                                                                customRange = customReportRange,
+                                                                                onPeriodSelected = { viewModel.setReportPeriod(it) },
+                                                                                onCustomRangeSelected = { startMs, endMs ->
+                                                                                    viewModel.setCustomReportRange(startMs, endMs)
+                                                                                },
+                                                                                onCategoryModeChange = { viewModel.setReportCategoryMode(it) },
+                                                                                onSelectCategory = { viewModel.setReportSelectedCategory(it) },
+                                                                                onSelectInspectedAccount = { viewModel.setReportInspectedAccount(it) },
+                                                                                baseCurrency = baseCurrency,
+                                                                                onOpenAccountRegister = { viewModel.openAccountRegister(it) }
+                                                                            )
+                                                                        }
+
+                                                                        else -> Unit
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+
+                                                        else -> Unit
+                                                    }
+                                                }
+                                            }
                                         }
 
                                         NavBucket.REGISTER -> {
@@ -711,30 +964,14 @@ class MainActivity : ComponentActivity() {
                                                 viewModel.navigateTo(AppScreen.ACCOUNTS)
                                             }
 
-                                            val showBottomBar = currentScreen == AppScreen.LEDGER ||
-                                                currentScreen == AppScreen.VOICE_AI ||
-                                                currentScreen == AppScreen.REPORTS
-
                                             Scaffold(
                                                 modifier = Modifier.fillMaxSize(),
                                                 containerColor = MaterialTheme.colorScheme.background,
-                                                bottomBar = {
-                                                    if (showBottomBar) {
-                                                        AlvetakBottomNavBar(
-                                                            currentScreen = currentScreen,
-                                                            pendingProposalCount = pendingProposals.size,
-                                                            onSelectScreen = { viewModel.navigateTo(it) }
-                                                        )
-                                                    }
-                                                },
                                                 topBar = {
                                                     TopAppBar(
                                                         title = {
-                                                            val titleText = when (currentScreen) {
-                                                                AppScreen.VOICE_AI -> appStrings.titleVoiceAi
-                                                                AppScreen.LEDGER -> if (isTr) "İşlem Arama" else "Search Transactions"
+                                                            val titleText = when (lastSecondaryScreen) {
                                                                 AppScreen.SCHEDULED -> if (isTr) "Planlı İşlemler" else "Scheduled Actions"
-                                                                AppScreen.REPORTS -> appStrings.titleReports
                                                                 AppScreen.SETTINGS -> appStrings.titleSettings
                                                                 else -> appStrings.titleAccounts
                                                             }
@@ -771,32 +1008,30 @@ class MainActivity : ComponentActivity() {
                                                             }
                                                         },
                                                         actions = {
-                                                            if (currentScreen != AppScreen.VOICE_AI) {
-                                                                IconButton(
-                                                                    onClick = {
-                                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                        viewModel.navigateTo(AppScreen.VOICE_AI)
-                                                                    },
-                                                                    modifier = Modifier
-                                                                        .tactilePress(0.90f)
-                                                                        .testTag("topbar_smart_input_button")
-                                                                ) {
-                                                                    if (pendingProposals.isNotEmpty()) {
-                                                                        BadgedBox(
-                                                                            badge = {
-                                                                                Badge(
-                                                                                    containerColor = Color.White,
-                                                                                    contentColor = GnuCashGreen
-                                                                                ) {
-                                                                                    Text(pendingProposals.size.toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                                                                }
+                                                            IconButton(
+                                                                onClick = {
+                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                    viewModel.navigateTo(AppScreen.VOICE_AI)
+                                                                },
+                                                                modifier = Modifier
+                                                                    .tactilePress(0.90f)
+                                                                    .testTag("topbar_smart_input_button")
+                                                            ) {
+                                                                if (pendingProposals.isNotEmpty()) {
+                                                                    BadgedBox(
+                                                                        badge = {
+                                                                            Badge(
+                                                                                containerColor = Color.White,
+                                                                                contentColor = GnuCashGreen
+                                                                            ) {
+                                                                                Text(pendingProposals.size.toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                                                             }
-                                                                        ) {
-                                                                            Icon(Icons.Default.Bolt, contentDescription = appStrings.navVoiceAi, tint = Color.White)
                                                                         }
-                                                                    } else {
+                                                                    ) {
                                                                         Icon(Icons.Default.Bolt, contentDescription = appStrings.navVoiceAi, tint = Color.White)
                                                                     }
+                                                                } else {
+                                                                    Icon(Icons.Default.Bolt, contentDescription = appStrings.navVoiceAi, tint = Color.White)
                                                                 }
                                                             }
 
@@ -821,7 +1056,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             ) { innerPadding ->
                                                 AnimatedContent(
-                                                    targetState = currentScreen,
+                                                    targetState = lastSecondaryScreen,
                                                     transitionSpec = { AlvetakMotion.drawerDestinationTransition() },
                                                     modifier = Modifier
                                                         .fillMaxSize()
@@ -831,102 +1066,6 @@ class MainActivity : ComponentActivity() {
                                                     label = "SecondaryScreenTransition"
                                                 ) { screen ->
                                                     when (screen) {
-                                                        AppScreen.VOICE_AI -> {
-                                                            VoiceAiScreen(
-                                                                merchantRulesCount = merchantRulesCount,
-                                                                lastAutoRecordedBanner = lastAutoRecordedBanner,
-                                                                onUndoLastAutoRecorded = {
-                                                                    viewModel.undoLastAutoRecorded()
-                                                                    showFeedback("Otomatik kayıt geri alındı", "Auto-recorded entry undone")
-                                                                },
-                                                                onDismissAutoRecordedBanner = { viewModel.dismissAutoRecordedBanner() },
-                                                                onOpenParserSettings = { viewModel.navigateTo(AppScreen.AI_DIAGNOSTICS) },
-                                                                onPreviewParse = { input -> viewModel.previewSmartInput(input) },
-                                                                onSuggest = { text, cursor -> viewModel.suggestSmartInput(text, cursor) },
-                                                                voiceMemos = voiceMemos,
-                                                                pendingProposals = pendingProposals,
-                                                                flatAccounts = flatAccounts,
-                                                                ratesMap = ratesMap,
-                                                                baseCurrency = baseCurrency,
-                                                                onAddVoiceMemo = { viewModel.addVoiceMemo(it) },
-                                                                onDeleteVoiceMemo = { viewModel.deleteVoiceMemo(it) },
-                                                                onRetryFailedMemo = { viewModel.retryFailedMemo(it) },
-                                                                onClearProcessedMemos = { viewModel.clearProcessedVoiceMemos() },
-                                                                onUpdateProposal = { viewModel.updateProposal(it) },
-                                                                onToggleProposalSelection = { viewModel.toggleProposalSelection(it) },
-                                                                onAcceptProposal = {
-                                                                    viewModel.acceptProposal(it)
-                                                                    showFeedback("Deftere işlendi", "Posted to ledger", strongHaptic = true)
-                                                                },
-                                                                onDenyProposal = {
-                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                    viewModel.denyProposal(it)
-                                                                },
-                                                                onAcceptSelected = {
-                                                                    viewModel.acceptSelectedProposals()
-                                                                    showFeedback("Seçilenler deftere işlendi", "Selected entries posted", strongHaptic = true)
-                                                                },
-                                                                onDenySelected = {
-                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                    viewModel.denySelectedProposals()
-                                                                },
-                                                                onAcceptAll = {
-                                                                    viewModel.acceptAllProposals()
-                                                                    showFeedback("Tümü deftere işlendi", "All entries posted", strongHaptic = true)
-                                                                },
-                                                                onDenyAll = {
-                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                    viewModel.denyAllProposals()
-                                                                },
-                                                                focusInputTrigger = focusInputTrigger.intValue
-                                                            )
-                                                        }
-
-                                                        AppScreen.LEDGER -> {
-                                                            TransactionsScreen(
-                                                                transactions = filteredTransactions,
-                                                                flatAccounts = flatAccounts,
-                                                                baseCurrency = baseCurrency,
-                                                                inputCurrency = inputCurrency,
-                                                                ratesMap = ratesMap,
-                                                                searchQuery = txnSearchQuery,
-                                                                onSearchQueryChange = { viewModel.setTxnSearchQuery(it) },
-                                                                filterAccountId = txnFilterAccount,
-                                                                onFilterAccountChange = { viewModel.setTxnFilterAccount(it) },
-                                                                onSaveTransactionSimple = { title, time, note, fromAcc, toAcc, amt, curr, num ->
-                                                                    viewModel.saveTransaction(
-                                                                        title = title,
-                                                                        timestamp = time,
-                                                                        note = note,
-                                                                        fromAccountId = fromAcc,
-                                                                        toAccountId = toAcc,
-                                                                        amountCents = amt,
-                                                                        currencyCode = curr,
-                                                                        transactionNumber = num
-                                                                    )
-                                                                    showFeedback("İşlem kaydedildi", "Transaction saved", strongHaptic = true, allowUndo = true)
-                                                                },
-                                                                onSaveTransactionSplits = { txn ->
-                                                                    viewModel.saveMultiSplitTransaction(txn)
-                                                                    showFeedback("İşlem kaydedildi", "Transaction saved", strongHaptic = true, allowUndo = true)
-                                                                },
-                                                                onDeleteTransaction = { id ->
-                                                                    viewModel.deleteTransaction(id)
-                                                                    showFeedback("İşlem silindi", "Transaction deleted", allowUndo = true)
-                                                                },
-                                                                onToggleReconciliation = { split ->
-                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                    viewModel.toggleReconciledState(split)
-                                                                },
-                                                                onOpenTransactionEditor = { ctxAccId, editTxn ->
-                                                                    viewModel.openTransactionEditor(
-                                                                        contextAccountId = ctxAccId,
-                                                                        editingTransaction = editTxn
-                                                                    )
-                                                                }
-                                                            )
-                                                        }
-
                                                         AppScreen.SCHEDULED -> {
                                                             ScheduledScreen(
                                                                 scheduledTransactions = scheduledTransactions,
@@ -944,23 +1083,6 @@ class MainActivity : ComponentActivity() {
                                                                     viewModel.executeScheduledTransactionNow(id)
                                                                     showFeedback("Planlı işlem kaydedildi", "Scheduled transaction posted", strongHaptic = true)
                                                                 }
-                                                            )
-                                                        }
-
-                                                        AppScreen.REPORTS -> {
-                                                            ReportsScreen(
-                                                                dashboardState = reportsDashboardState,
-                                                                currentPeriod = reportPeriod,
-                                                                customRange = customReportRange,
-                                                                onPeriodSelected = { viewModel.setReportPeriod(it) },
-                                                                onCustomRangeSelected = { startMs, endMs ->
-                                                                    viewModel.setCustomReportRange(startMs, endMs)
-                                                                },
-                                                                onCategoryModeChange = { viewModel.setReportCategoryMode(it) },
-                                                                onSelectCategory = { viewModel.setReportSelectedCategory(it) },
-                                                                onSelectInspectedAccount = { viewModel.setReportInspectedAccount(it) },
-                                                                baseCurrency = baseCurrency,
-                                                                onOpenAccountRegister = { viewModel.openAccountRegister(it) }
                                                             )
                                                         }
 
@@ -1044,8 +1166,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            val hasBottomBarVisible = activeBucket == NavBucket.ACCOUNTS ||
-                                (activeBucket == NavBucket.SECONDARY && (currentScreen == AppScreen.LEDGER || currentScreen == AppScreen.VOICE_AI || currentScreen == AppScreen.REPORTS))
+                            val hasBottomBarVisible = activeBucket == NavBucket.MAIN_TABS
                             AlvetakSnackbarHost(
                                 hostState = snackbarHostState,
                                 modifier = Modifier
@@ -1225,10 +1346,11 @@ private object CreateExportDocumentContract : ActivityResultContract<Pair<String
 }
 
 private enum class NavBucket {
-    ACCOUNTS,
+    MAIN_TABS,
     REGISTER,
     SECONDARY,
     EDITOR,
+    SMART_INPUT,
     AI_DIAGNOSTICS
 }
 
