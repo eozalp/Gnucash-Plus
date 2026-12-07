@@ -51,6 +51,7 @@ import com.example.ai.SmartLedgerParser
 import com.example.ai.SmartParseResult
 import com.example.model.Account
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.GnuCashOrange
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -84,6 +85,7 @@ internal fun SmartLivePreviewCanvas(
     onPickDateToken: (String?) -> Unit,
     onOpenCalendarPicker: () -> Unit,
     onEvaluateMath: () -> Unit,
+    onAppendBudgetRemainder: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -278,6 +280,54 @@ internal fun SmartLivePreviewCanvas(
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
+
+                        val budgetRem = preview.budgetRemainder
+                        if (budgetRem != null && budgetRem.remainingCents != 0L) {
+                            if (budgetRem.remainingCents > 0L) {
+                                Surface(
+                                    onClick = onAppendBudgetRemainder,
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = GnuCashOrange.copy(alpha = 0.20f),
+                                    modifier = Modifier.testTag("preview_budget_remainder_chip")
+                                ) {
+                                    Text(
+                                        text = "+ ? ${if (isTurkish) "Kalan" else "Rest"} ${
+                                            CurrencyUtils.formatCents(
+                                                budgetRem.remainingCents,
+                                                budgetRem.currencyCode,
+                                                strings.language.locale
+                                            )
+                                        }",
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = GnuCashOrange,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                    )
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = ExpenseRed.copy(alpha = 0.18f),
+                                    modifier = Modifier.testTag("preview_budget_over_chip")
+                                ) {
+                                    Text(
+                                        text = "⚠ +${
+                                            CurrencyUtils.formatCents(
+                                                -budgetRem.remainingCents,
+                                                budgetRem.currencyCode,
+                                                strings.language.locale
+                                            )
+                                        } ${if (isTurkish) "fazla" else "over"}",
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ExpenseRed,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                                     )
                                 }
                             }
@@ -860,9 +910,9 @@ internal fun SmartLivePreviewCanvas(
                             )
                             Text(
                                 text = if (isTurkish) {
-                                    "Örn. 450, 3x150 veya ? kalan · + ile yeni kalem ekleyin"
+                                    "Örn. 450 #market · 2000 @banka -> 850 #elektrik + ? #kira · : yeni kaynak"
                                 } else {
-                                    "e.g. 450, 3x150 or ? rest · use + to add another leg"
+                                    "e.g. 450 #groceries · 2000 @bank -> 850 #power + ? #rent · : next source"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant

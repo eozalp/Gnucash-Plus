@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Calculate
@@ -73,6 +74,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -137,6 +143,7 @@ private val OPERATOR_SPECS = listOf(
     OperatorChipSpec("->", " -> ", "Akış", "Flow", false, OperatorTone.FLOW),
     OperatorChipSpec("#", "#", "Hedef", "To", true, OperatorTone.TARGET),
     OperatorChipSpec("+", " + ", "Böl", "Split", false, OperatorTone.FLOW),
+    OperatorChipSpec(":", " : ", "Yeni Kaynak", "Source", false, OperatorTone.SOURCE),
     OperatorChipSpec(">", ">", "Alt", "Path", false, OperatorTone.FLOW),
     OperatorChipSpec("?", "? ", "Kalan", "Rest", true, OperatorTone.FLOW),
     OperatorChipSpec("^", "^", "Tarih", "Date", true, OperatorTone.DATE),
@@ -261,6 +268,7 @@ fun SmartEntryDock(
     val autocompleteResult = remember(currentText, cursorPos, accountMap) {
         onSuggest(currentText, cursorPos)
     }
+    val enterArmedSuggestion = autocompleteResult.suggestions.firstOrNull()
 
     LaunchedEffect(currentText.isBlank()) {
         if (currentText.isBlank()) {
@@ -357,6 +365,30 @@ fun SmartEntryDock(
         applyAutoSwitchIfEnabled(updated, SmartInputTrigger.CALC_EVALUATE)
     }
 
+    fun applySuggestion(sug: SmartSuggestion) {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (sug.id == SmartAutocompleteEngine.DATE_CALENDAR_PICKER_ID) {
+            activePickerMode = PreviewPickerMode.NONE
+            showDatePickerDialog = true
+        } else {
+            val prevText = inputValue.text
+            val prevCursor = inputValue.selection.end
+            val updated = replaceRangeAtCursor(
+                start = sug.replaceRange.first,
+                end = sug.replaceRange.last + 1,
+                insertion = sug.insertText
+            )
+            applyAutoSwitchIfEnabled(
+                newValue = updated,
+                trigger = SmartInputTrigger.PICKED_SUGGESTION,
+                previousText = prevText,
+                previousCursorPos = prevCursor,
+                suggestionKind = sug.kind,
+                insertedText = sug.insertText
+            )
+        }
+    }
+
     fun submitCurrent() {
         if (inputValue.text.isNotBlank()) {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -368,6 +400,15 @@ fun SmartEntryDock(
                 showCalculator = false
             }
             keyboardController?.hide()
+        }
+    }
+
+    fun handleEnterKey() {
+        val primary = enterArmedSuggestion
+        if (primary != null) {
+            applySuggestion(primary)
+        } else {
+            submitCurrent()
         }
     }
 
@@ -456,7 +497,25 @@ fun SmartEntryDock(
                             activePickerMode = PreviewPickerMode.NONE
                             showDatePickerDialog = true
                         },
-                        onEvaluateMath = { evaluateActiveMathInline() }
+                        onEvaluateMath = { evaluateActiveMathInline() },
+                        onAppendBudgetRemainder = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val base = inputValue.text.trimEnd()
+                            val suffixIdx = SmartLedgerParser.findFirstSuffixIndex(base)
+                            val updated = if (suffixIdx >= 0) {
+                                val body = base.substring(0, suffixIdx).trimEnd()
+                                val tail = base.substring(suffixIdx)
+                                val joined = "$body + ?  $tail"
+                                TextFieldValue(text = joined, selection = TextRange(body.length + 5))
+                            } else {
+                                val joined = "$base + ? "
+                                TextFieldValue(text = joined, selection = TextRange(joined.length))
+                            }
+                            inputValue = updated
+                            if (autoSwitchKeyboard) {
+                                setKeyboardMode(SmartKeyboardMode.TEXT)
+                            }
+                        }
                     )
                 } else {
                     upperIdleContent()
@@ -510,34 +569,13 @@ fun SmartEntryDock(
                             )
                         }
 
-                        autocompleteResult.suggestions.forEach { sug ->
+                        autocompleteResult.suggestions.forEachIndexed { idx, sug ->
                             SuggestionChipItem(
                                 suggestion = sug,
                                 primaryAccent = sourceAccent,
                                 dateAccent = dateAccent,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (sug.id == SmartAutocompleteEngine.DATE_CALENDAR_PICKER_ID) {
-                                        activePickerMode = PreviewPickerMode.NONE
-                                        showDatePickerDialog = true
-                                    } else {
-                                        val prevText = inputValue.text
-                                        val prevCursor = inputValue.selection.end
-                                        val updated = replaceRangeAtCursor(
-                                            start = sug.replaceRange.first,
-                                            end = sug.replaceRange.last + 1,
-                                            insertion = sug.insertText
-                                        )
-                                        applyAutoSwitchIfEnabled(
-                                            newValue = updated,
-                                            trigger = SmartInputTrigger.PICKED_SUGGESTION,
-                                            previousText = prevText,
-                                            previousCursorPos = prevCursor,
-                                            suggestionKind = sug.kind,
-                                            insertedText = sug.insertText
-                                        )
-                                    }
-                                }
+                                isEnterPrimary = idx == 0,
+                                onClick = { applySuggestion(sug) }
                             )
                         }
                     }
@@ -711,6 +749,14 @@ fun SmartEntryDock(
                                     val prevText = inputValue.text
                                     val prevSelection = inputValue.selection
                                     val prevCursor = prevSelection.end
+                                    // Swallow a newly inserted Enter newline when a primary suggestion is armed
+                                    if (enterArmedSuggestion != null &&
+                                        newVal.text.length == prevText.length + 1 &&
+                                        newVal.text.count { it == '\n' } == prevText.count { it == '\n' } + 1
+                                    ) {
+                                        applySuggestion(enterArmedSuggestion)
+                                        return@OutlinedTextField
+                                    }
                                     inputValue = newVal
                                     val trigger = when {
                                         newVal.text == prevText && newVal.selection != prevSelection ->
@@ -771,6 +817,16 @@ fun SmartEntryDock(
                                             keyboardController?.hide()
                                         }
                                     }
+                                    .onPreviewKeyEvent { keyEvent ->
+                                        if (keyEvent.type == KeyEventType.KeyDown &&
+                                            (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter)
+                                        ) {
+                                            handleEnterKey()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
                                     .testTag("voice_manual_input"),
                                 shape = RoundedCornerShape(14.dp),
                                 maxLines = 3,
@@ -790,7 +846,12 @@ fun SmartEntryDock(
                                     keyboardType = KeyboardType.Text,
                                     imeAction = ImeAction.Send
                                 ),
-                                keyboardActions = KeyboardActions(onSend = { submitCurrent() })
+                                keyboardActions = KeyboardActions(
+                                    onSend = { handleEnterKey() },
+                                    onDone = { handleEnterKey() },
+                                    onGo = { handleEnterKey() },
+                                    onNext = { handleEnterKey() }
+                                )
                             )
                         }
                     }
@@ -838,6 +899,7 @@ fun SmartEntryDock(
                 ) {
                     InlineCalculatorKeyboard(
                         activeMath = activeMathAtCursor,
+                        hasPrimarySuggestion = enterArmedSuggestion != null,
                         isTurkish = isTurkish,
                         onKey = { key ->
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -878,7 +940,8 @@ fun SmartEntryDock(
                                 inputValue = TextFieldValue("")
                             }
                         },
-                        onEvaluate = { evaluateActiveMathInline() }
+                        onEvaluate = { evaluateActiveMathInline() },
+                        onAcceptPrimarySuggestion = { enterArmedSuggestion?.let(::applySuggestion) }
                     )
                 }
             }
@@ -961,6 +1024,7 @@ private fun SuggestionChipItem(
     suggestion: SmartSuggestion,
     primaryAccent: Color,
     dateAccent: Color,
+    isEnterPrimary: Boolean = false,
     onClick: () -> Unit
 ) {
     val accent = when (suggestion.kind) {
@@ -972,13 +1036,22 @@ private fun SuggestionChipItem(
         SuggestionKind.ACTION_HINT -> MaterialTheme.colorScheme.primary
     }
 
+    val containerColor = if (isEnterPrimary) GnuCashOrange else accent.copy(alpha = 0.15f)
+    val labelColor = if (isEnterPrimary) Color.White else MaterialTheme.colorScheme.onSurface
+    val subtitleColor = if (isEnterPrimary) Color.White.copy(alpha = 0.84f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val iconTint = if (isEnterPrimary) Color.White else when (suggestion.kind) {
+        SuggestionKind.DATE_SHORTCUT -> dateAccent
+        else -> MaterialTheme.colorScheme.primary
+    }
+
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(10.dp),
-        color = accent.copy(alpha = 0.15f),
+        color = containerColor,
         modifier = Modifier
             .heightIn(min = 36.dp)
-            .widthIn(max = 164.dp)
+            .widthIn(max = if (isEnterPrimary) 196.dp else 164.dp)
+            .tactilePress(0.95f)
             .testTag("suggestion_${suggestion.id}")
     ) {
         Row(
@@ -990,23 +1063,23 @@ private fun SuggestionChipItem(
                 SuggestionKind.FOLDER_DRILLDOWN -> Icon(
                     imageVector = Icons.Default.Folder,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = iconTint,
                     modifier = Modifier.size(14.dp)
                 )
                 SuggestionKind.DATE_SHORTCUT -> Icon(
                     imageVector = Icons.Default.CalendarToday,
                     contentDescription = null,
-                    tint = dateAccent,
+                    tint = iconTint,
                     modifier = Modifier.size(13.dp)
                 )
                 else -> Unit
             }
-            Column {
+            Column(modifier = Modifier.weight(1f, fill = false)) {
                 Text(
                     text = suggestion.label,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = if (isEnterPrimary) FontWeight.Bold else FontWeight.SemiBold,
+                    color = labelColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1015,10 +1088,29 @@ private fun SuggestionChipItem(
                         text = suggestion.subtitle,
                         fontSize = 9.sp,
                         fontFamily = JetBrainsMonoFontFamily,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = subtitleColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+            if (isEnterPrimary) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color.White.copy(alpha = 0.24f),
+                    modifier = Modifier.testTag("primary_enter_badge")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardReturn,
+                            contentDescription = "Enter",
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1028,13 +1120,15 @@ private fun SuggestionChipItem(
 @Composable
 private fun InlineCalculatorKeyboard(
     activeMath: InlineMathEvaluation?,
+    hasPrimarySuggestion: Boolean,
     isTurkish: Boolean,
     onKey: (String) -> Unit,
     onSwitchToText: () -> Unit,
     onSmartParen: () -> Unit,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
-    onEvaluate: () -> Unit
+    onEvaluate: () -> Unit,
+    onAcceptPrimarySuggestion: () -> Unit
 ) {
     val quickCurrencies = remember(isTurkish) {
         if (isTurkish) {
@@ -1058,7 +1152,7 @@ private fun InlineCalculatorKeyboard(
                 .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // Top Utility Strip: [ABC] + Currencies + Space + GnuCash Olive-Gold `= Result` Pill
+            // Top Utility Strip: [ABC] + Currencies + Space + `= Result` or Enter-accept `↵` Pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1127,27 +1221,46 @@ private fun InlineCalculatorKeyboard(
                     }
                 }
 
+                val showAcceptSuggestion = activeMath == null && hasPrimarySuggestion
                 Surface(
-                    onClick = { if (activeMath != null) onEvaluate() },
-                    enabled = activeMath != null,
+                    onClick = {
+                        when {
+                            activeMath != null -> onEvaluate()
+                            hasPrimarySuggestion -> onAcceptPrimarySuggestion()
+                        }
+                    },
+                    enabled = activeMath != null || hasPrimarySuggestion,
                     shape = RoundedCornerShape(50),
-                    color = if (activeMath != null) GnuCashCalcEquals else GnuCashCalcNumber,
+                    color = when {
+                        activeMath != null -> GnuCashCalcEquals
+                        showAcceptSuggestion -> GnuCashOrange
+                        else -> GnuCashCalcNumber
+                    },
                     modifier = Modifier
                         .height(32.dp)
-                        .testTag("calc_eval_button")
+                        .testTag(if (showAcceptSuggestion) "calc_accept_suggestion_button" else "calc_eval_button")
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier.padding(horizontal = 12.dp)
                     ) {
-                        Text(
-                            text = if (activeMath != null) "= ${activeMath.formattedResult}" else "=",
-                            fontFamily = SpaceGroteskFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = if (activeMath != null) Color.White else Color.White.copy(alpha = 0.35f),
-                            maxLines = 1
-                        )
+                        if (showAcceptSuggestion) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardReturn,
+                                contentDescription = if (isTurkish) "İlk öneriyi ekle" else "Insert top suggestion",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            Text(
+                                text = if (activeMath != null) "= ${activeMath.formattedResult}" else "=",
+                                fontFamily = SpaceGroteskFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = if (activeMath != null) Color.White else Color.White.copy(alpha = 0.35f),
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }

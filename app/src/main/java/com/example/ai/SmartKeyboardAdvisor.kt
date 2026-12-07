@@ -64,12 +64,13 @@ enum class SmartInputTrigger {
  */
 object SmartKeyboardAdvisor {
 
-    private val DATE_SIGIL_REGEX = Regex("""\^[^\s,;+]*""")
+    private val DATE_SIGIL_REGEX = Regex("""\^[^\s,;+:]*""")
     private val QUOTED_TAG_REGEX = Regex("""[@#]"[^"]*"""")
-    private val UNQUOTED_TAG_REGEX = Regex("""[@#][^\s,;+]+""")
+    private val UNQUOTED_TAG_REGEX = Regex("""[@#][^\s,;+:]+""")
     private val STANDALONE_AMOUNT_REGEX = Regex("""(?<![\p{L}\p{N}@#^])(?:\d+(?:[.,]\d+)?|\?)""")
     private val UNAMBIGUOUS_MATH_TRIGGER_REGEX = Regex("""(?:\d|\))[*×÷+]$""")
     private val STANDALONE_CURRENCY_TRIGGER_REGEX = Regex("""(?:^|\s)[₺$€£]$""")
+    private val ARROW_SPACE_TRIGGER_REGEX = Regex("""(?:->|=>|➔)\s$""")
     private val NUMERIC_TOKEN_REGEX = Regex("""^[₺$€£]?\d[\d.,*×÷/\-+()%]*[₺$€£%]?$""")
     private val CURRENCY_CHARS = setOf('₺', '$', '€', '£')
 
@@ -123,8 +124,11 @@ object SmartKeyboardAdvisor {
 
             SmartInputTrigger.INSERTED_OPERATOR -> {
                 when (operatorSymbol) {
+                    // Standardized `val #target` flow: `->` and `+` are immediately followed by a target amount (`val`)
+                    "->" -> SmartKeyboardMode.CALCULATOR
                     "+" -> if (previousText.isNotBlank()) SmartKeyboardMode.CALCULATOR else currentMode
-                    "@", "#", "->", "<-", ">", "/", "//", "?" -> SmartKeyboardMode.TEXT
+                    // `:` starts a new `@source` block, so switch straight to TEXT for `@kaynak2`
+                    ":", "@", "#", "<-", ">", "/", "//", "?" -> SmartKeyboardMode.TEXT
                     // `^` shows date chips + calendar picker right above; don't bounce the keyboard!
                     "^" -> currentMode
                     else -> currentMode
@@ -137,10 +141,12 @@ object SmartKeyboardAdvisor {
                     // Picking a date chip should never unexpectedly jump keyboards
                     SuggestionKind.DATE_SHORTCUT -> currentMode
                     SuggestionKind.ACTION_HINT -> {
-                        if (insertedText.trim().startsWith("+")) {
-                            SmartKeyboardMode.CALCULATOR
-                        } else {
-                            SmartKeyboardMode.TEXT
+                        val trimmed = insertedText.trim()
+                        when {
+                            trimmed.startsWith("+ ?") -> SmartKeyboardMode.TEXT
+                            trimmed == "+" || trimmed == "->" -> SmartKeyboardMode.CALCULATOR
+                            trimmed == ":" -> SmartKeyboardMode.TEXT
+                            else -> SmartKeyboardMode.TEXT
                         }
                     }
                     SuggestionKind.SOURCE_ACCOUNT,
@@ -182,7 +188,14 @@ object SmartKeyboardAdvisor {
                     return SmartKeyboardMode.CALCULATOR
                 }
 
-                // 3. Explicit split leg separator ` + ` typed after a segment that already had an amount
+                // 3. Explicit forward flow arrow followed by space (`@banka -> `) -> ready for `val #target`!
+                if (!isCursorInsideQuotes(newText, safeCursor) &&
+                    ARROW_SPACE_TRIGGER_REGEX.containsMatchIn(beforeCursor)
+                ) {
+                    return SmartKeyboardMode.CALCULATOR
+                }
+
+                // 4. Explicit split leg separator ` + ` typed after a segment that already had an amount
                 if (Regex("""\S\s+\+\s$""").containsMatchIn(beforeCursor)) {
                     val beforePlus = beforeCursor.substringBeforeLast('+').trimEnd()
                     if (segmentHasAmount(extractActiveSplitSegment(beforePlus))) {
@@ -215,11 +228,11 @@ object SmartKeyboardAdvisor {
 
         // Identify the non-whitespace token touching the cursor
         var start = cursor
-        while (start > 0 && !text[start - 1].isWhitespace() && text[start - 1] != ',' && text[start - 1] != ';') {
+        while (start > 0 && !text[start - 1].isWhitespace() && text[start - 1] != ',' && text[start - 1] != ';' && text[start - 1] != ':') {
             start--
         }
         var end = cursor
-        while (end < text.length && !text[end].isWhitespace() && text[end] != ',' && text[end] != ';') {
+        while (end < text.length && !text[end].isWhitespace() && text[end] != ',' && text[end] != ';' && text[end] != ':') {
             end++
         }
         val token = text.substring(start, end)
@@ -254,6 +267,14 @@ object SmartKeyboardAdvisor {
             } else if (!inQuotes) {
                 if (ch == ',' || ch == ';' || ch == '\n') {
                     lastSplitBoundary = i + 1
+                } else if (ch == ':') {
+                    val prev = beforeCursor.getOrNull(i - 1)
+                    val next = beforeCursor.getOrNull(i + 1)
+                    val isTime = prev?.isDigit() == true && next?.isDigit() == true
+                    val isUrl = next == '/' && beforeCursor.getOrNull(i + 2) == '/'
+                    if (!isTime && !isUrl) {
+                        lastSplitBoundary = i + 1
+                    }
                 } else if (ch == '+') {
                     val prevIsSpace = i > 0 && beforeCursor[i - 1].isWhitespace()
                     val nextIsSpaceOrEnd = i + 1 >= beforeCursor.length || beforeCursor[i + 1].isWhitespace()

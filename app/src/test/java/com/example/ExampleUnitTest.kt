@@ -19,6 +19,7 @@ import com.example.ui.theme.maskIfPrivate
 import com.example.ui.util.CurrencyUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
@@ -1212,8 +1213,8 @@ class ExampleUnitTest {
         )
         assertEquals(com.example.ai.SmartKeyboardMode.CALCULATOR, afterSplitPlus)
 
-        // 7. Tapping text operators (`->`, `#`, `//`, `>`) switches back to TEXT; `^` preserves current mode
-        for (op in listOf("->", "#", "//", ">", "@", "?")) {
+        // 7. Tapping text operators (`:`, `#`, `//`, `>`, `@`, `?`) switches back to TEXT; `->` switches to CALCULATOR (`val #target` flow); `^` preserves current mode
+        for (op in listOf(":", "#", "//", ">", "@", "?")) {
             val mode = com.example.ai.SmartKeyboardAdvisor.recommendMode(
                 newText = "@nakit $op",
                 newCursorPos = 7 + op.length,
@@ -1223,6 +1224,14 @@ class ExampleUnitTest {
             )
             assertEquals("Operator $op should switch to TEXT", com.example.ai.SmartKeyboardMode.TEXT, mode)
         }
+        val arrowToCalc = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@nakit -> ",
+            newCursorPos = 10,
+            currentMode = com.example.ai.SmartKeyboardMode.TEXT,
+            trigger = com.example.ai.SmartInputTrigger.INSERTED_OPERATOR,
+            operatorSymbol = "->"
+        )
+        assertEquals("Operator -> should switch to CALCULATOR for val #target", com.example.ai.SmartKeyboardMode.CALCULATOR, arrowToCalc)
         val dateOpPreservesCalc = com.example.ai.SmartKeyboardAdvisor.recommendMode(
             newText = "@nakit 450 ^",
             newCursorPos = 12,
@@ -2815,6 +2824,131 @@ class ExampleUnitTest {
         assertEquals(listOf("a_cash", "a_ziraat"), nToOne.proposals.map { it.fromAccountId })
         assertEquals(listOf(300_000L, 200_000L), nToOne.proposals.map { it.amountCents })
         assertTrue(nToOne.proposals.all { it.toAccountId == "a_clothes" })
+    }
+
+    @Test
+    fun smartParser_standardizedValTargetColonGrammarAndAutocomplete() {
+        val accounts = listOf(
+            Account(id = "a_bank", name = "Banka", type = AccountType.ASSET, currency = "TRY"),
+            Account(id = "a_card", name = "Kredi Kartı", type = AccountType.LIABILITY, currency = "TRY"),
+            Account(id = "a_elec", name = "Elektrik", type = AccountType.EXPENSE, currency = "TRY"),
+            Account(id = "a_water", name = "Su", type = AccountType.EXPENSE, currency = "TRY"),
+            Account(id = "a_market", name = "Market", type = AccountType.EXPENSE, currency = "TRY"),
+            Account(id = "a_clothes", name = "Giysi", type = AccountType.EXPENSE, currency = "TRY")
+        )
+
+        // 1. Standardized `val @source -> val #target + ? #target : @source2 -> val #target + val #target`
+        val multiSource = SmartLedgerParser.parse(
+            memoId = "m_std_1",
+            text = """2000 @Banka -> 850 #Elektrik + ? #Su : @"Kredi Kartı" -> 450 #Market + 1200 #Giysi""",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(multiSource.isSuccess)
+        assertEquals(4, multiSource.proposals.size)
+        assertEquals(listOf("a_bank", "a_bank", "a_card", "a_card"), multiSource.proposals.map { it.fromAccountId })
+        assertEquals(listOf("a_elec", "a_water", "a_market", "a_clothes"), multiSource.proposals.map { it.toAccountId })
+        assertEquals(listOf(85_000L, 115_000L, 45_000L, 120_000L), multiSource.proposals.map { it.amountCents })
+
+        // 2. Live Budget Remainder before `?` is entered (positive remaining + over-budget)
+        val partialBudget = SmartLedgerParser.parse(
+            memoId = "m_std_2",
+            text = "2000 @Banka -> 850 #Elektrik",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(partialBudget.isSuccess)
+        assertNotNull(partialBudget.budgetRemainder)
+        assertEquals(200_000L, partialBudget.budgetRemainder!!.budgetCents)
+        assertEquals(85_000L, partialBudget.budgetRemainder!!.allocatedCents)
+        assertEquals(115_000L, partialBudget.budgetRemainder!!.remainingCents)
+
+        val overBudget = SmartLedgerParser.parse(
+            memoId = "m_std_3",
+            text = "1000 @Banka -> 850 #Elektrik + 400 #Su",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(overBudget.isSuccess)
+        assertNotNull(overBudget.budgetRemainder)
+        assertEquals(-25_000L, overBudget.budgetRemainder!!.remainingCents)
+
+        // 3. Per-leg `/ description` inside `+` splits
+        val perLegDesc = SmartLedgerParser.parse(
+            memoId = "m_std_4",
+            text = "@Banka -> 850 #Elektrik / Kasım faturası + 450 #Market / Migros // ev giderleri",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(perLegDesc.isSuccess)
+        assertEquals(2, perLegDesc.proposals.size)
+        assertEquals("Kasım faturası", perLegDesc.proposals[0].title)
+        assertEquals("Migros", perLegDesc.proposals[1].title)
+        assertEquals("ev giderleri", perLegDesc.proposals[0].note)
+        assertEquals("ev giderleri", perLegDesc.proposals[1].note)
+
+        // 4. Autocomplete rhythm: after `@Banka ` -> leftmost is `-> Akış`; after `2000 @Banka -> 850 ` -> `#target`; after `:` -> `@source`
+        val afterSource = SmartAutocompleteEngine.suggestWithContext(
+            text = "2000 @Banka ",
+            cursorPos = 12,
+            accounts = accounts,
+            language = AppLanguage.TURKISH
+        )
+        assertEquals("guide_arrow", afterSource.suggestions.first().id)
+        assertEquals("-> ", afterSource.suggestions.first().insertText)
+
+        val afterAmount = SmartAutocompleteEngine.suggestWithContext(
+            text = "2000 @Banka -> 850 ",
+            cursorPos = 19,
+            accounts = accounts,
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(afterAmount.suggestions.first().insertText.startsWith("#"))
+
+        val afterColon = SmartAutocompleteEngine.suggestWithContext(
+            text = "2000 @Banka -> 850 #Elektrik : ",
+            cursorPos = 31,
+            accounts = accounts,
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(afterColon.suggestions.isNotEmpty())
+        assertEquals(SuggestionKind.SOURCE_ACCOUNT, afterColon.suggestions.first().kind)
+        assertTrue(afterColon.suggestions.first().insertText.startsWith("@"))
+
+        // 5. Keyboard Advisor: typing `-> ` switches to CALCULATOR; picking `+ ? ` or `: ` switches to TEXT
+        val typedArrowSpace = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "2000 @Banka -> ",
+            newCursorPos = 15,
+            currentMode = com.example.ai.SmartKeyboardMode.TEXT,
+            trigger = com.example.ai.SmartInputTrigger.TYPED_TEXT,
+            previousText = "2000 @Banka ->",
+            previousCursorPos = 14
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.CALCULATOR, typedArrowSpace)
+
+        val pickedRemainder = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "2000 @Banka -> 850 #Elektrik + ? ",
+            newCursorPos = 33,
+            currentMode = com.example.ai.SmartKeyboardMode.CALCULATOR,
+            trigger = com.example.ai.SmartInputTrigger.PICKED_SUGGESTION,
+            suggestionKind = SuggestionKind.ACTION_HINT,
+            insertedText = "+ ? "
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.TEXT, pickedRemainder)
+
+        val pickedColon = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "2000 @Banka -> 850 #Elektrik : ",
+            newCursorPos = 31,
+            currentMode = com.example.ai.SmartKeyboardMode.CALCULATOR,
+            trigger = com.example.ai.SmartInputTrigger.PICKED_SUGGESTION,
+            suggestionKind = SuggestionKind.ACTION_HINT,
+            insertedText = ": "
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.TEXT, pickedColon)
     }
 }
 

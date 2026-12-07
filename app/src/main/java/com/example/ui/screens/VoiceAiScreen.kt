@@ -576,6 +576,7 @@ fun VoiceAiScreen(
                         Triple("->", "Akış", MaterialTheme.colorScheme.primary),
                         Triple("#", "Hedef", IncomeGreen),
                         Triple("+", "Böl", MaterialTheme.colorScheme.primary),
+                        Triple(":", "Yeni Kaynak", TransferBlue),
                         Triple(">", "Alt hesap", MaterialTheme.colorScheme.primary),
                         Triple("?", "Kalan", MaterialTheme.colorScheme.primary),
                         Triple("^", "Tarih", TransferBlue),
@@ -588,6 +589,7 @@ fun VoiceAiScreen(
                         Triple("->", "Flow", MaterialTheme.colorScheme.primary),
                         Triple("#", "To", IncomeGreen),
                         Triple("+", "Split", MaterialTheme.colorScheme.primary),
+                        Triple(":", "Next Source", TransferBlue),
                         Triple(">", "Path", MaterialTheme.colorScheme.primary),
                         Triple("?", "Rest", MaterialTheme.colorScheme.primary),
                         Triple("^", "Date", TransferBlue),
@@ -760,14 +762,16 @@ private fun VoiceStudioEmptyCard(
                     )
                     Text(
                         text = if (isTurkish) {
-                            "@kaynak #hedef 250 / açıklama // not"
+                            "2000 @kaynak -> 850 #hedef + ? #hedef2 : @kaynak2 -> 300 #hedef"
                         } else {
-                            "@from #to 250 / description // note"
+                            "2000 @from -> 850 #to + ? #to2 : @from2 -> 300 #to"
                         },
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

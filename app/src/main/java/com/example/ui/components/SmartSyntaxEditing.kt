@@ -89,11 +89,21 @@ class SmartSyntaxVisualTransformation(
                 )
             }
 
-            // 5. Flow arrows (`->`, `<-`, `=>`, `<=`), `?` remainder, nested `>`, and budget `:`
+            // 5. Flow arrows (`->`, `<-`, `=>`, `<=`), `?` remainder, and nested `>`
             for (m in OPERATOR_HIGHLIGHT_REGEX.findAll(body)) {
                 if (protectedTagRanges.any { pr -> m.range.first <= pr.last && m.range.last >= pr.first }) continue
                 addStyle(
                     SpanStyle(color = operatorColor, fontWeight = FontWeight.ExtraBold),
+                    m.range.first,
+                    m.range.last + 1
+                )
+            }
+
+            // 5b. Source-block separator `:` (highlighted in sourceColor; skips `14:30` times and `://` URLs)
+            for (m in COLON_SEPARATOR_REGEX.findAll(body)) {
+                if (protectedTagRanges.any { pr -> m.range.first <= pr.last && m.range.last >= pr.first }) continue
+                addStyle(
+                    SpanStyle(color = sourceColor, fontWeight = FontWeight.ExtraBold),
                     m.range.first,
                     m.range.last + 1
                 )
@@ -122,10 +132,11 @@ class SmartSyntaxVisualTransformation(
     }
 
     companion object {
-        private val AT_HIGHLIGHT_REGEX = Regex("""@(?:"[^"]*"?|[^\s,;+/]+)""")
-        private val HASH_HIGHLIGHT_REGEX = Regex("""#(?:"[^"]*"?|[^\s,;+/]+)""")
-        private val DATE_HIGHLIGHT_REGEX = Regex("""\^[^\s,;+/]*""")
+        private val AT_HIGHLIGHT_REGEX = Regex("""@(?:"[^"]*"?|[^\s,;+/:]+)""")
+        private val HASH_HIGHLIGHT_REGEX = Regex("""#(?:"[^"]*"?|[^\s,;+/:]+)""")
+        private val DATE_HIGHLIGHT_REGEX = Regex("""\^[^\s,;+/:]*""")
         private val OPERATOR_HIGHLIGHT_REGEX = Regex("""->|<-|=>|<=|➔|←|(?<=^|\s)\?(?=\s|$)|>""")
+        private val COLON_SEPARATOR_REGEX = Regex("""(?<![\d:]):(?![\d/])""")
     }
 }
 
@@ -135,9 +146,9 @@ class SmartSyntaxVisualTransformation(
  */
 object SmartSyntaxEditor {
 
-    private val AT_REGEX = Regex("""@(?:"[^"]+"|[^\s,;+/]+)""")
-    private val HASH_REGEX = Regex("""#(?:"[^"]+"|[^\s,;+/]+)""")
-    private val DATE_REGEX = Regex("""\^[^\s,;+/]*""")
+    private val AT_REGEX = Regex("""@(?:"[^"]+"|[^\s,;+/:]+)""")
+    private val HASH_REGEX = Regex("""#(?:"[^"]+"|[^\s,;+/:]+)""")
+    private val DATE_REGEX = Regex("""\^[^\s,;+/:]*""")
     private val FORWARD_ARROW = Regex("""\s*(?:->|=>|➔)\s*""")
     private val REVERSE_ARROW = Regex("""\s*(?:<-|<=|←)\s*""")
 

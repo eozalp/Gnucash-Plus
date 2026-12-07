@@ -45,7 +45,7 @@ data class ResolvedDateSigil(
  */
 object SmartDateParser {
 
-    private val DATE_SIGIL_REGEX = Regex("""\^([^\s,;+/]+)""")
+    private val DATE_SIGIL_REGEX = Regex("""\^([^\s,;+/:]+)""")
 
     fun extractDateSigil(input: String, nowMs: Long): Pair<String, ResolvedDateSigil?> {
         val suffixIdx = SmartLedgerParser.findFirstSuffixIndex(input)
@@ -507,7 +507,7 @@ data class SmartAutocompleteResult(
 
 object SmartAutocompleteEngine {
 
-    private val DELIMITERS = setOf(' ', '\n', ',', ';', '+')
+    private val DELIMITERS = setOf(' ', '\n', ',', ';', '+', ':')
 
     fun suggestWithContext(
         text: String,
@@ -621,8 +621,38 @@ object SmartAutocompleteEngine {
             return SmartAutocompleteResult(contextLabel = "$folderLabel ›", suggestions = list)
         }
 
+        // 5b. Right after `:` source-block separator (outside quotes and not inside a time like `14:30` or `5000:`)
+        if (beforeCursor.count { it == '"' } % 2 == 0) {
+            val afterColon = Regex("""(?<![\d:]):\s*(@?"?[^\s,+;:]*)$""").find(beforeCursor)
+            if (afterColon != null) {
+                val rawQ = afterColon.groupValues[1]
+                val hasAt = rawQ.startsWith("@")
+                val stripped = if (hasAt) rawQ.drop(1) else rawQ
+                val hasOpenQuote = stripped.startsWith("\"")
+                val query = stripped.trimStart('"').trimEnd('"')
+                val qStart = safeCursor - rawQ.length
+                val list = suggestForSourceTag(
+                    query = query,
+                    replaceRange = qStart until safeCursor,
+                    activeAccounts = activeAccounts,
+                    usableAccounts = usableAccounts,
+                    accountById = accountById,
+                    childrenByParent = childrenByParent,
+                    usageCounts = usageCounts,
+                    accountFlowRoles = accountFlowRoles,
+                    maxSuggestions = maxSuggestions,
+                    includeAtPrefix = true,
+                    preserveQuotes = hasOpenQuote
+                )
+                return SmartAutocompleteResult(
+                    contextLabel = if (isTr) "Kaynak :" else "From :",
+                    suggestions = list
+                )
+            }
+        }
+
         // 6. Right after `->` or `<-` arrow (even with 0 chars typed!)
-        val afterForwardArrow = Regex("""(?:->|=>|➔)\s*("?[^\s,+;]*)$""").find(beforeCursor)
+        val afterForwardArrow = Regex("""(?:->|=>|➔)\s*("?[^\s,+;:]*)$""").find(beforeCursor)
         if (afterForwardArrow != null) {
             val rawQ = afterForwardArrow.groupValues[1]
             val query = rawQ.trimStart('"')
@@ -630,7 +660,7 @@ object SmartAutocompleteEngine {
             val list = suggestForTargetTag(
                 query = query,
                 replaceRange = qStart until safeCursor,
-                prefix = "",
+                prefix = "#",
                 activeAccounts = activeAccounts,
                 usableAccounts = usableAccounts,
                 accountById = accountById,
@@ -644,7 +674,7 @@ object SmartAutocompleteEngine {
                 suggestions = list
             )
         }
-        val afterReverseArrow = Regex("""(?:<-|<=|←)\s*("?[^\s,+;]*)$""").find(beforeCursor)
+        val afterReverseArrow = Regex("""(?:<-|<=|←)\s*("?[^\s,+;:]*)$""").find(beforeCursor)
         if (afterReverseArrow != null) {
             val rawQ = afterReverseArrow.groupValues[1]
             val query = rawQ.trimStart('"')
@@ -845,6 +875,41 @@ object SmartAutocompleteEngine {
         return listOf(calendarPickSuggestion) + presetSuggestions
     }
 
+    private fun extractActiveColonBlock(text: String): String {
+        var inQuotes = false
+        var lastBoundary = 0
+        for (i in text.indices) {
+            val ch = text[i]
+            if (ch == '"') {
+                inQuotes = !inQuotes
+            } else if (!inQuotes) {
+                if (ch == '\n' || ch == ';') {
+                    lastBoundary = i + 1
+                } else if (ch == ':') {
+                    val prev = text.getOrNull(i - 1)
+                    val next = text.getOrNull(i + 1)
+                    val isTime = prev?.isDigit() == true && next?.isDigit() == true
+                    val isUrl = next == '/' && text.getOrNull(i + 2) == '/'
+                    val isLeadingBudget = prev?.isDigit() == true &&
+                        text.substring(lastBoundary, i).trim().matches(Regex("""^[₺$€£]?\d+(?:[.,]\d+)?$"""))
+                    if (!isTime && !isUrl && !isLeadingBudget) {
+                        lastBoundary = i + 1
+                    }
+                }
+            }
+        }
+        return text.substring(lastBoundary).trim()
+    }
+
+    private fun blockHasSourceBudgetWithoutWildcard(activeBlock: String): Boolean {
+        val arrowIdx = activeBlock.indexOf("->")
+        if (arrowIdx <= 0) return false
+        val lhs = activeBlock.substring(0, arrowIdx)
+        val rhs = activeBlock.substring(arrowIdx + 2)
+        if (Regex("""(?:^|\s)\?(?:\s|$)""").containsMatchIn(rhs)) return false
+        return SmartKeyboardAdvisor.segmentHasAmount(lhs)
+    }
+
     private fun buildGuidedNextStepSuggestions(
         trimmedBefore: String,
         cursorPos: Int,
@@ -857,14 +922,17 @@ object SmartAutocompleteEngine {
         isTr: Boolean,
         maxSuggestions: Int
     ): SmartAutocompleteResult {
-        val hasAmount = Regex("""\d""").containsMatchIn(trimmedBefore)
-        val hasArrow = trimmedBefore.contains("->") || trimmedBefore.contains("<-")
-        val hasAt = trimmedBefore.contains("@")
+        val activeBlock = extractActiveColonBlock(trimmedBefore)
+        val hasAmount = SmartKeyboardAdvisor.segmentHasAmount(activeBlock)
+        val hasArrow = activeBlock.contains("->") || activeBlock.contains("<-")
+        val hasAt = activeBlock.contains("@")
         val hasDate = trimmedBefore.contains("^")
+        val endsWithNumber = Regex("""(?:\d|\?)\s*$""").containsMatchIn(activeBlock)
         val insRange = cursorPos until cursorPos
 
-        // Case A: User picked `@Source ` only (no amount yet) -> guide them to `->` or pick target/folder
-        if (hasAt && !hasAmount && !hasArrow) {
+        // Case A: User picked `@Source ` (optionally preceded by a budget `val`, e.g. `2000 @banka `)
+        // and hasn't inserted `->` yet -> leftmost Enter-armed suggestion is `-> Akış`!
+        if (hasAt && !hasArrow && !endsWithNumber) {
             val actions = mutableListOf<SmartSuggestion>()
             actions.add(
                 SmartSuggestion(
@@ -879,7 +947,7 @@ object SmartAutocompleteEngine {
             val targets = suggestForTargetTag(
                 query = "",
                 replaceRange = insRange,
-                prefix = "",
+                prefix = "#",
                 activeAccounts = activeAccounts,
                 usableAccounts = usableAccounts,
                 accountById = accountById,
@@ -894,15 +962,15 @@ object SmartAutocompleteEngine {
             )
         }
 
-        // Case B: User typed an amount + space (e.g. `450 ` or `@nakit 450 `) -> suggest top targets & split helpers!
+        // Case B: Active block already has an amount or `?` wildcard
         if (hasAmount) {
             val list = mutableListOf<SmartSuggestion>()
-            val endsWithNumber = Regex("""(?:\d|\?)\s*$""").containsMatchIn(trimmedBefore)
             if (endsWithNumber) {
+                // Standardized `val #target` rhythm: suggest `#Target` accounts right after amount!
                 val targets = suggestForTargetTag(
                     query = "",
                     replaceRange = insRange,
-                    prefix = "",
+                    prefix = "#",
                     activeAccounts = activeAccounts,
                     usableAccounts = usableAccounts,
                     accountById = accountById,
@@ -911,15 +979,54 @@ object SmartAutocompleteEngine {
                     accountFlowRoles = accountFlowRoles,
                     maxSuggestions = 5
                 )
-                list.addAll(targets)
+                if (!hasAt && !hasArrow) {
+                    // User started with a budget/amount (`2000 `): offer top `#target`s AND `@ Kaynak` for `val @kaynak -> ...`
+                    list.addAll(targets.take(2))
+                    list.add(
+                        SmartSuggestion(
+                            id = "guide_at_src_budget",
+                            label = "@ ${if (isTr) "Kaynak" else "From"}",
+                            subtitle = if (isTr) "Bütçe kaynağı" else "Budget source",
+                            insertText = "@",
+                            replaceRange = insRange,
+                            kind = SuggestionKind.ACTION_HINT,
+                            keepCursorTight = true
+                        )
+                    )
+                    list.addAll(targets.drop(2))
+                } else {
+                    list.addAll(targets)
+                }
             } else {
-                // Likely has amount + item already -> offer split `+`, remainder `?`, arrow `->`, date `^`, note `//`
+                // Completed a `val #target` leg -> offer `+ Kalem`, `+ ? Kalan` (when budgeted), `: Kaynak`, `^dün`, `/`, `//`
                 list.add(
                     SmartSuggestion(
                         id = "guide_split_plus",
                         label = "+ ${if (isTr) "Kalem Ekle" else "Add Split"}",
-                        subtitle = if (isTr) "Çoklu işlem" else "Multi-item",
+                        subtitle = if (isTr) "Yeni tutar" else "Next leg",
                         insertText = "+ ",
+                        replaceRange = insRange,
+                        kind = SuggestionKind.ACTION_HINT
+                    )
+                )
+                if (blockHasSourceBudgetWithoutWildcard(activeBlock)) {
+                    list.add(
+                        SmartSuggestion(
+                            id = "guide_split_remainder",
+                            label = "+ ? ${if (isTr) "Kalan" else "Rest"}",
+                            subtitle = if (isTr) "Kalan tutarı aktar" else "Auto remainder",
+                            insertText = "+ ? ",
+                            replaceRange = insRange,
+                            kind = SuggestionKind.ACTION_HINT
+                        )
+                    )
+                }
+                list.add(
+                    SmartSuggestion(
+                        id = "guide_colon_source",
+                        label = ": ${if (isTr) "Yeni Kaynak" else "Next Source"}",
+                        subtitle = if (isTr) "Başka @hesap" else "Switch @source",
+                        insertText = ": ",
                         replaceRange = insRange,
                         kind = SuggestionKind.ACTION_HINT
                     )
@@ -934,18 +1041,6 @@ object SmartAutocompleteEngine {
                             replaceRange = insRange,
                             kind = SuggestionKind.ACTION_HINT,
                             keepCursorTight = true
-                        )
-                    )
-                }
-                if (!hasArrow) {
-                    list.add(
-                        SmartSuggestion(
-                            id = "guide_arrow_next",
-                            label = "-> ${if (isTr) "Hedef" else "Target"}",
-                            subtitle = if (isTr) "Akış yönü" else "Flow to",
-                            insertText = "-> ",
-                            replaceRange = insRange,
-                            kind = SuggestionKind.ACTION_HINT
                         )
                     )
                 }
@@ -1206,7 +1301,7 @@ object SmartAutocompleteEngine {
             val fullPathInsert = "$parentPathPart>${child.name}"
             val isSubFolder = child.isPlaceholder || hasGrandChildren
             val needsQuote = forceQuotes || fullPathInsert.any {
-                it.isWhitespace() || it == '#' || it == '@' || it == '+' || it == ',' || it == ';'
+                it.isWhitespace() || it == '#' || it == '@' || it == '+' || it == ',' || it == ';' || it == ':'
             }
             val insert = when {
                 isSubFolder && prefix.isNotEmpty() -> if (needsQuote) "$prefix\"$fullPathInsert>" else "$prefix$fullPathInsert>"
@@ -1308,7 +1403,7 @@ object SmartAutocompleteEngine {
     fun formatTagInsertion(prefix: String, value: String): String {
         val clean = value.trim()
         val needsQuotes = clean.any {
-            it.isWhitespace() || it == '#' || it == '@' || it == '+' || it == ',' || it == ';' || it.isDigit()
+            it.isWhitespace() || it == '#' || it == '@' || it == '+' || it == ',' || it == ';' || it == ':' || it.isDigit()
         }
         return if (needsQuotes) "$prefix\"$clean\"" else "$prefix$clean"
     }
@@ -1316,7 +1411,7 @@ object SmartAutocompleteEngine {
     private fun formatOpenPathTag(prefix: String, folderName: String): String {
         val clean = folderName.trim()
         val needsQuotes = clean.any {
-            it.isWhitespace() || it == '#' || it == '@' || it == '+' || it == ',' || it == ';'
+            it.isWhitespace() || it == '#' || it == '@' || it == '+' || it == ',' || it == ';' || it == ':'
         }
         return if (needsQuotes) "$prefix\"$clean>" else "$prefix$clean>"
     }
@@ -1324,7 +1419,7 @@ object SmartAutocompleteEngine {
     private fun formatPathPrefix(folderName: String): String {
         val clean = folderName.trim()
         val needsQuotes = clean.any {
-            it.isWhitespace() || it == '#' || it == '@' || it == '+' || it == ',' || it == ';'
+            it.isWhitespace() || it == '#' || it == '@' || it == '+' || it == ',' || it == ';' || it == ':'
         }
         return if (needsQuotes) "\"$clean>" else "$clean>"
     }
@@ -1332,7 +1427,7 @@ object SmartAutocompleteEngine {
     private fun formatBareAccountInsertion(accountName: String): String {
         val clean = accountName.trim()
         val needsQuotes = clean.startsWith("#") || clean.startsWith("@") ||
-            clean.any { it == '+' || it == ',' || it == ';' }
+            clean.any { it == '+' || it == ',' || it == ';' || it == ':' }
         return if (needsQuotes) "\"$clean\"" else clean
     }
 
