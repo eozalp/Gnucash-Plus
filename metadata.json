@@ -1,6 +1,6 @@
 {
-  "name": "Alvetak Ledger",
-  "description": "Double-entry accounting companion with hierarchical accounts, split transactions, inline calculator entry, and financial reports.",
+  "name": "GnuCash Pocket Plus",
+  "description": "Open-source, GnuCash-compatible double-entry Android ledger with 0ms shorthand smart entry, multi-currency books, Git-style 3-way sync, and financial reports.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -1448,17 +1448,17 @@ private fun GnuCashDrawerSheet(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.alvetak_logo_1796477002680),
+                        painter = painterResource(id = R.drawable.pocket_plus_logo_1796747988605),
                         contentDescription = strings.appTitle,
                         modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
                     )
                     Text(
-                        text = "Alvetak Ledger",
+                        text = strings.appTitle,
                         color = Color.White,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

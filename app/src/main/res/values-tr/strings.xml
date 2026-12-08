@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Alvetak Ledger</string>
+    <string name="app_name">GnuCash Pocket Plus</string>
     <string name="voice_ai_tab">Sesli AI</string>
     <string name="accounts_tab">Hesaplar</string>
     <string name="transactions_tab">Defter</string>

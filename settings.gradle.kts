@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Alvetak Ledger"
+rootProject.name = "GnuCash Pocket Plus"
 
 include(":app")

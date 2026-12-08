@@ -83,7 +83,7 @@ enum class ExportFormat(
 
     fun defaultFileName(): String {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-        return "alvetak_ledger_$stamp.$extension"
+        return "gnucash_pocket_plus_$stamp.$extension"
     }
 
     fun suggestedFileName(linkedFileName: String?, incremental: Boolean = false): String {
@@ -94,7 +94,7 @@ enum class ExportFormat(
                 ""
             )
             .trim()
-            .ifEmpty { "alvetak_ledger" }
+            .ifEmpty { "gnucash_pocket_plus" }
         return "$base.$extension"
     }
 }

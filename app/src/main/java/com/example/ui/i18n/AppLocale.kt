@@ -403,7 +403,7 @@ interface AppStrings {
 @Immutable
 object TurkishStrings : AppStrings {
     override val language = AppLanguage.TURKISH
-    override val appTitle = "Alvetak Ledger"
+    override val appTitle = "GnuCash Pocket Plus"
     override val navVoiceAi = "Akıllı Giriş"
     override val navAccounts = "Hesaplar"
     override val navLedger = "Defter"
@@ -580,7 +580,7 @@ object TurkishStrings : AppStrings {
     override val resetLedgerTitle = "Örnek Defteri Sıfırla"
     override val resetLedgerDesc = "Türkiye (TRY + USD/EUR) varsayılan hesap planını yükle"
     override val resetButton = "Sıfırla"
-    override val aboutTitle = "Alvetak Ledger Hakkında"
+    override val aboutTitle = "GnuCash Pocket Plus Hakkında"
     override val aboutBody = "Çift taraflı muhasebe, çoklu para birimi, Türkçe/İngilizce destek, satır içi hesap makinesi ve 0ms akıllı yazım sözdizimi sunan GnuCash uyumlu mobil defter."
     override val copyToClipboard = "Panoya Kopyala"
     override val copiedToast = "panoya kopyalandı!"
@@ -740,7 +740,7 @@ object TurkishStrings : AppStrings {
 @Immutable
 object EnglishStrings : AppStrings {
     override val language = AppLanguage.ENGLISH
-    override val appTitle = "Alvetak Ledger"
+    override val appTitle = "GnuCash Pocket Plus"
     override val navVoiceAi = "Smart Entry"
     override val navAccounts = "Accounts"
     override val navLedger = "Ledger"
@@ -917,7 +917,7 @@ object EnglishStrings : AppStrings {
     override val resetLedgerTitle = "Reset Ledger"
     override val resetLedgerDesc = "Restore default Türkiye multi-currency Chart of Accounts"
     override val resetButton = "Reset"
-    override val aboutTitle = "About Alvetak Ledger"
+    override val aboutTitle = "About GnuCash Pocket Plus"
     override val aboutBody = "GnuCash-compatible double-entry accounting ledger with multi-currency support, Turkish & English localization, inline calculator math, and instant 0ms shorthand entry."
     override val copyToClipboard = "Copy to Clipboard"
     override val copiedToast = "copied to clipboard!"

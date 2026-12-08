@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/alvetak_logo_1796477002680"
+        android:drawable="@drawable/pocket_plus_logo_1796747988605"
         android:gravity="center" />
 </layer-list>

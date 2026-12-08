@@ -86,7 +86,7 @@ class BookManager(private val prefs: SharedPreferences) {
         const val DEFAULT_BOOK_ID = "default_book"
     }
 
-    fun getBooks(defaultName: String = "Alvetak Ledger"): List<LedgerBook> {
+    fun getBooks(defaultName: String = "GnuCash Pocket Plus"): List<LedgerBook> {
         val raw = prefs.getString(KEY_BOOKS_JSON, null)
         val list = mutableListOf<LedgerBook>()
         if (!raw.isNullOrBlank()) {
@@ -152,7 +152,7 @@ class BookManager(private val prefs: SharedPreferences) {
         return list
     }
 
-    fun getActiveBook(defaultName: String = "Alvetak Ledger"): LedgerBook {
+    fun getActiveBook(defaultName: String = "GnuCash Pocket Plus"): LedgerBook {
         val books = getBooks(defaultName)
         val activeId = prefs.getString(KEY_ACTIVE_BOOK_ID, DEFAULT_BOOK_ID)
         return books.firstOrNull { it.id == activeId } ?: books.first()
