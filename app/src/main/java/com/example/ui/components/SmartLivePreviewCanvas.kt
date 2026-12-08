@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +58,7 @@ import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.TransferBlue
+import com.example.ui.theme.accountTypeChipAccent
 import com.example.ui.util.CurrencyUtils
 
 internal enum class PreviewPickerMode { NONE, SOURCE, TARGET, DATE }
@@ -133,8 +135,8 @@ internal fun SmartLivePreviewCanvas(
                 if (grouped.size >= 2) {
                     grouped.entries.map { (key, list) ->
                         val (accId, cur) = key
-                        val accName = accountMap[accId]?.name ?: "?"
-                        Triple(accName, list.sumOf { it.amountCents }, cur)
+                        val acc = accountMap[accId]
+                        Triple(acc, list.sumOf { it.amountCents }, cur)
                     }
                 } else {
                     emptyList()
@@ -404,10 +406,12 @@ internal fun SmartLivePreviewCanvas(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            sourceSubtotals.forEach { (sourceName, sumCents, cur) ->
+                            sourceSubtotals.forEach { (sourceAcc, sumCents, cur) ->
+                                val sourceColor = sourceAcc?.let { accountTypeChipAccent(it.type) } ?: dateAccent
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = dateAccent.copy(alpha = 0.12f)
+                                    color = sourceColor.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, sourceColor.copy(alpha = 0.30f))
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -418,10 +422,10 @@ internal fun SmartLivePreviewCanvas(
                                             modifier = Modifier
                                                 .size(6.dp)
                                                 .clip(CircleShape)
-                                                .background(dateAccent)
+                                                .background(sourceColor)
                                         )
                                         Text(
-                                            text = sourceName,
+                                            text = sourceAcc?.name ?: "?",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface,
@@ -434,7 +438,7 @@ internal fun SmartLivePreviewCanvas(
                                             fontFamily = JetBrainsMonoFontFamily,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = dateAccent
+                                            color = sourceColor
                                         )
                                     }
                                 }
@@ -455,21 +459,34 @@ internal fun SmartLivePreviewCanvas(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         quickSources.forEach { acc ->
+                                            val typeColor = accountTypeChipAccent(acc.type)
                                             Surface(
                                                 onClick = { onPickSourceAccount(acc) },
                                                 shape = RoundedCornerShape(10.dp),
-                                                color = dateAccent.copy(alpha = 0.15f),
-                                                modifier = Modifier.widthIn(max = 160.dp)
+                                                color = typeColor.copy(alpha = 0.16f),
+                                                border = BorderStroke(1.dp, typeColor.copy(alpha = 0.36f)),
+                                                modifier = Modifier.widthIn(max = 172.dp)
                                             ) {
-                                                Text(
-                                                    text = "@${acc.name}",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                                )
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(7.dp)
+                                                            .clip(CircleShape)
+                                                            .background(typeColor)
+                                                    )
+                                                    Text(
+                                                        text = "@${acc.name}",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -482,21 +499,34 @@ internal fun SmartLivePreviewCanvas(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         quickTargets.forEach { acc ->
+                                            val typeColor = accountTypeChipAccent(acc.type)
                                             Surface(
                                                 onClick = { onPickTargetAccount(acc) },
                                                 shape = RoundedCornerShape(10.dp),
-                                                color = IncomeGreen.copy(alpha = 0.15f),
-                                                modifier = Modifier.widthIn(max = 160.dp)
+                                                color = typeColor.copy(alpha = 0.16f),
+                                                border = BorderStroke(1.dp, typeColor.copy(alpha = 0.36f)),
+                                                modifier = Modifier.widthIn(max = 172.dp)
                                             ) {
-                                                Text(
-                                                    text = "#${acc.name}",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                                )
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(7.dp)
+                                                            .clip(CircleShape)
+                                                            .background(typeColor)
+                                                    )
+                                                    Text(
+                                                        text = "#${acc.name}",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -614,14 +644,19 @@ internal fun SmartLivePreviewCanvas(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             // Interactive FROM Account Card
+                            val fromTypeColor = fromAcc?.let { accountTypeChipAccent(it.type) } ?: dateAccent
                             Surface(
                                 onClick = { onTogglePicker(PreviewPickerMode.SOURCE) },
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (pickerMode == PreviewPickerMode.SOURCE) {
-                                    dateAccent.copy(alpha = 0.22f)
+                                    fromTypeColor.copy(alpha = 0.22f)
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceContainer
+                                    fromTypeColor.copy(alpha = 0.10f)
                                 },
+                                border = BorderStroke(
+                                    width = if (pickerMode == PreviewPickerMode.SOURCE) 1.5.dp else 1.dp,
+                                    color = fromTypeColor.copy(alpha = if (pickerMode == PreviewPickerMode.SOURCE) 0.65f else 0.30f)
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 52.dp)
@@ -631,13 +666,24 @@ internal fun SmartLivePreviewCanvas(
                                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
                                     verticalArrangement = Arrangement.Center
                                 ) {
-                                    Text(
-                                        text = if (isTurkish) "@ KAYNAK ▾" else "@ FROM ▾",
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.6.sp,
-                                        color = dateAccent
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(fromTypeColor)
+                                        )
+                                        Text(
+                                            text = if (isTurkish) "@ KAYNAK ▾" else "@ FROM ▾",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.6.sp,
+                                            color = fromTypeColor
+                                        )
+                                    }
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = fromName,
@@ -678,14 +724,19 @@ internal fun SmartLivePreviewCanvas(
                             }
 
                             // Interactive TO Account Card
+                            val toTypeColor = toAcc?.let { accountTypeChipAccent(it.type) } ?: IncomeGreen
                             Surface(
                                 onClick = { onTogglePicker(PreviewPickerMode.TARGET) },
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (pickerMode == PreviewPickerMode.TARGET) {
-                                    IncomeGreen.copy(alpha = 0.22f)
+                                    toTypeColor.copy(alpha = 0.22f)
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceContainer
+                                    toTypeColor.copy(alpha = 0.10f)
                                 },
+                                border = BorderStroke(
+                                    width = if (pickerMode == PreviewPickerMode.TARGET) 1.5.dp else 1.dp,
+                                    color = toTypeColor.copy(alpha = if (pickerMode == PreviewPickerMode.TARGET) 0.65f else 0.30f)
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 52.dp)
@@ -695,13 +746,24 @@ internal fun SmartLivePreviewCanvas(
                                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
                                     verticalArrangement = Arrangement.Center
                                 ) {
-                                    Text(
-                                        text = if (isTurkish) "# HEDEF ▾" else "# TO ▾",
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.6.sp,
-                                        color = IncomeGreen
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(toTypeColor)
+                                        )
+                                        Text(
+                                            text = if (isTurkish) "# HEDEF ▾" else "# TO ▾",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.6.sp,
+                                            color = toTypeColor
+                                        )
+                                    }
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = toName,
@@ -729,8 +791,12 @@ internal fun SmartLivePreviewCanvas(
                 val grandSumCents = proposals.sumOf { it.amountCents }.coerceAtLeast(1L)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     proposals.forEachIndexed { index, p ->
-                        val fromName = accountMap[p.fromAccountId]?.name ?: "?"
-                        val toName = accountMap[p.toAccountId]?.name ?: "?"
+                        val fromAcc = accountMap[p.fromAccountId]
+                        val toAcc = accountMap[p.toAccountId]
+                        val fromName = fromAcc?.name ?: "?"
+                        val toName = toAcc?.name ?: "?"
+                        val legFromColor = fromAcc?.let { accountTypeChipAccent(it.type) } ?: dateAccent
+                        val legToColor = toAcc?.let { accountTypeChipAccent(it.type) } ?: MaterialTheme.colorScheme.onSurface
                         val shareFraction = (p.amountCents.toFloat() / grandSumCents.toFloat()).coerceIn(0f, 1f)
                         val pct = (shareFraction * 100f).toInt()
                         val legCustomDesc = p.title.takeIf { title ->
@@ -780,7 +846,7 @@ internal fun SmartLivePreviewCanvas(
                                             text = buildAnnotatedString {
                                                 withStyle(
                                                     SpanStyle(
-                                                        color = dateAccent,
+                                                        color = legFromColor,
                                                         fontWeight = FontWeight.SemiBold
                                                     )
                                                 ) {
@@ -795,7 +861,7 @@ internal fun SmartLivePreviewCanvas(
                                                 }
                                                 withStyle(
                                                     SpanStyle(
-                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        color = legToColor,
                                                         fontWeight = FontWeight.Bold
                                                     )
                                                 ) {

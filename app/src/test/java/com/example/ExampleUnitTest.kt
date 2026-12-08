@@ -19,7 +19,9 @@ import com.example.ui.theme.maskIfPrivate
 import com.example.ui.util.CurrencyUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
@@ -1133,7 +1135,8 @@ class ExampleUnitTest {
 
     @Test
     fun smartKeyboardAdvisor_autoSwitchesBetweenTextAndCalculatorWithoutFighting() {
-        // 1. Picking a numbered GnuCash source account (`@"121 Nakit" `) switches to CALCULATOR
+        // 1. Picking a source account (`@"121 Nakit" `) stays calmly in TEXT so user can accept `-> Akış`
+        //    without premature keyboard bounce; then `->` opens CALCULATOR.
         val afterSource = com.example.ai.SmartKeyboardAdvisor.recommendMode(
             newText = "@\"121 Nakit\" ",
             newCursorPos = 13,
@@ -1144,7 +1147,7 @@ class ExampleUnitTest {
             suggestionKind = SuggestionKind.SOURCE_ACCOUNT,
             insertedText = "@\"121 Nakit\" "
         )
-        assertEquals(com.example.ai.SmartKeyboardMode.CALCULATOR, afterSource)
+        assertEquals(com.example.ai.SmartKeyboardMode.TEXT, afterSource)
 
         // 2. Typing digits & math on calculator stays in CALCULATOR
         val duringCalc = com.example.ai.SmartKeyboardAdvisor.recommendMode(
@@ -1304,15 +1307,14 @@ class ExampleUnitTest {
             com.example.ui.components.SmartSyntaxEditor.setDateSigil("@nakit 450 ^", "^15.11")
         )
 
-        // 12. Moving cursor onto a text word while CALCULATOR is open hands off to TEXT,
-        //     and moving cursor onto a standalone number while TEXT is open hands off to CALCULATOR
+        // 12. Cursor repositioning NEVER hijacks keyboard mode unless moving inside `/ desc` or `// note`
         val cursorOnWordFromCalc = com.example.ai.SmartKeyboardAdvisor.recommendMode(
             newText = "@nakit 850 Yemek",
             newCursorPos = 13, // inside "Yemek"
             currentMode = com.example.ai.SmartKeyboardMode.CALCULATOR,
             trigger = com.example.ai.SmartInputTrigger.CURSOR_MOVED
         )
-        assertEquals(com.example.ai.SmartKeyboardMode.TEXT, cursorOnWordFromCalc)
+        assertEquals(com.example.ai.SmartKeyboardMode.CALCULATOR, cursorOnWordFromCalc)
 
         val cursorOnAmountFromText = com.example.ai.SmartKeyboardAdvisor.recommendMode(
             newText = "@nakit 850 Yemek",
@@ -1320,9 +1322,17 @@ class ExampleUnitTest {
             currentMode = com.example.ai.SmartKeyboardMode.TEXT,
             trigger = com.example.ai.SmartInputTrigger.CURSOR_MOVED
         )
-        assertEquals(com.example.ai.SmartKeyboardMode.CALCULATOR, cursorOnAmountFromText)
+        assertEquals(com.example.ai.SmartKeyboardMode.TEXT, cursorOnAmountFromText)
 
-        // 13. Tight inline addition (`450+`) and standalone currency prefix (`@nakit ₺`) open CALCULATOR
+        val cursorIntoNoteFromCalc = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = "@nakit -> 850 #Yemek // Fiş",
+            newCursorPos = 25, // inside "// Fiş"
+            currentMode = com.example.ai.SmartKeyboardMode.CALCULATOR,
+            trigger = com.example.ai.SmartInputTrigger.CURSOR_MOVED
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.TEXT, cursorIntoNoteFromCalc)
+
+        // 13. Tight inline addition (`450+`) opens CALCULATOR; standalone currency does NOT force numpad
         val tightInlinePlus = com.example.ai.SmartKeyboardAdvisor.recommendMode(
             newText = "@nakit 450+",
             newCursorPos = 11,
@@ -1337,7 +1347,7 @@ class ExampleUnitTest {
             currentMode = com.example.ai.SmartKeyboardMode.TEXT,
             trigger = com.example.ai.SmartInputTrigger.TYPED_TEXT
         )
-        assertEquals(com.example.ai.SmartKeyboardMode.CALCULATOR, standaloneCurrency)
+        assertEquals(com.example.ai.SmartKeyboardMode.TEXT, standaloneCurrency)
 
         // 14. Picking a target chip directly from CALCULATOR when amount already exists hands off to TEXT
         val pickTargetFromCalcAfterAmount = com.example.ai.SmartKeyboardAdvisor.recommendMode(
@@ -1351,6 +1361,19 @@ class ExampleUnitTest {
             insertedText = "#Yemek "
         )
         assertEquals(com.example.ai.SmartKeyboardMode.TEXT, pickTargetFromCalcAfterAmount)
+
+        // 15. AC numeric token range finder targets only the number at cursor, never accounts or full draft
+        val numRange = com.example.ai.SmartKeyboardAdvisor.findNumericTokenRangeAtCursor(
+            text = "@Banka -> 850 #Elektrik + 1250",
+            cursorPos = 30
+        )
+        assertEquals(26..29, numRange)
+        assertNull(
+            com.example.ai.SmartKeyboardAdvisor.findNumericTokenRangeAtCursor(
+                text = "@\"121 Nakit\" -> #Market",
+                cursorPos = 5
+            )
+        )
     }
 
     @Test
@@ -3015,7 +3038,199 @@ class ExampleUnitTest {
         assertEquals("a_ring", res4.proposals[0].toAccountId)
         assertEquals(70_000L, res4.proposals[0].amountCents)
     }
+
+    @Test
+    fun pinSecurityHelper_saltsAndVerifiesWithoutPlaintext() {
+        val hash1 = com.example.security.PinSecurityHelper.hashPin("4829")
+        val hash2 = com.example.security.PinSecurityHelper.hashPin("4829")
+        assertTrue(hash1.startsWith("pbkdf2_sha256\$"))
+        assertFalse(hash1.contains("4829"))
+        assertNotEquals("Each hash must use a unique random salt", hash1, hash2)
+        assertTrue(com.example.security.PinSecurityHelper.verifyPin("4829", hash1))
+        assertTrue(com.example.security.PinSecurityHelper.verifyPin("4829", hash2))
+        assertFalse(com.example.security.PinSecurityHelper.verifyPin("4828", hash1))
+        assertFalse(com.example.security.PinSecurityHelper.verifyPin("", hash1))
+        assertFalse(com.example.security.PinSecurityHelper.verifyPin("4829", "plaintext_4829"))
+        assertFalse(com.example.security.PinSecurityHelper.verifyPin("4829", null))
+    }
+
+    @Test
+    fun recurrenceFrequency_nextRunDateFrom_usesTrueCalendarArithmetic() {
+        // Jan 31, 2024 (leap year) + 1 month -> Feb 29, 2024
+        val calLeap = java.util.Calendar.getInstance().apply {
+            clear()
+            set(2024, java.util.Calendar.JANUARY, 31, 9, 0, 0)
+        }
+        val nextLeapMonth = java.util.Calendar.getInstance().apply {
+            timeInMillis = com.example.model.RecurrenceFrequency.MONTHLY.nextRunDateFrom(calLeap.timeInMillis)
+        }
+        assertEquals(2024, nextLeapMonth.get(java.util.Calendar.YEAR))
+        assertEquals(java.util.Calendar.FEBRUARY, nextLeapMonth.get(java.util.Calendar.MONTH))
+        assertEquals(29, nextLeapMonth.get(java.util.Calendar.DAY_OF_MONTH))
+
+        // Jan 31, 2025 (non-leap year) + 1 month -> Feb 28, 2025
+        val calNonLeap = java.util.Calendar.getInstance().apply {
+            clear()
+            set(2025, java.util.Calendar.JANUARY, 31, 9, 0, 0)
+        }
+        val nextNonLeapMonth = java.util.Calendar.getInstance().apply {
+            timeInMillis = com.example.model.RecurrenceFrequency.MONTHLY.nextRunDateFrom(calNonLeap.timeInMillis)
+        }
+        assertEquals(2025, nextNonLeapMonth.get(java.util.Calendar.YEAR))
+        assertEquals(java.util.Calendar.FEBRUARY, nextNonLeapMonth.get(java.util.Calendar.MONTH))
+        assertEquals(28, nextNonLeapMonth.get(java.util.Calendar.DAY_OF_MONTH))
+
+        // Feb 29, 2024 + 1 year -> Feb 28, 2025
+        val calLeapDay = java.util.Calendar.getInstance().apply {
+            clear()
+            set(2024, java.util.Calendar.FEBRUARY, 29, 9, 0, 0)
+        }
+        val nextYear = java.util.Calendar.getInstance().apply {
+            timeInMillis = com.example.model.RecurrenceFrequency.YEARLY.nextRunDateFrom(calLeapDay.timeInMillis)
+        }
+        assertEquals(2025, nextYear.get(java.util.Calendar.YEAR))
+        assertEquals(java.util.Calendar.FEBRUARY, nextYear.get(java.util.Calendar.MONTH))
+        assertEquals(28, nextYear.get(java.util.Calendar.DAY_OF_MONTH))
+    }
+
+    @Test
+    fun gnuCashImporter_qifMultiSplit_balancesAgainstPrimaryAccount() {
+        // Quicken-style multi-split bank expense (-50.00 split into -30.00 Food and -20.00 Transport)
+        val quickenQif = """
+            !Account
+            NVadesiz Banka
+            TBank
+            ^
+            !Type:Bank
+            D2026-12-05
+            PMigros & Ulaşım
+            T-50.00
+            SFood
+            EMarket
+            $-30.00
+            STransport
+            ETaksi
+            $-20.00
+            ^
+        """.trimIndent()
+        val parsed = com.example.data.importexport.GnuCashImporter.parseStream(
+            quickenQif.byteInputStream(),
+            "multi.qif",
+            "TRY"
+        )
+        assertEquals(1, parsed.transactions.size)
+        assertEquals(3, parsed.splits.size)
+        val debits = parsed.splits.filter { it.type == SplitType.DEBIT }.sumOf { it.amountCents }
+        val credits = parsed.splits.filter { it.type == SplitType.CREDIT }.sumOf { it.amountCents }
+        assertEquals("Multi-split QIF must be strictly balanced", debits, credits)
+        assertEquals(5_000L, debits)
+        val bankAcc = parsed.accounts.first { it.name == "Vadesiz Banka" }
+        val bankSplit = parsed.splits.first { it.accountId == bankAcc.id }
+        assertEquals(SplitType.CREDIT, bankSplit.type)
+        assertEquals(5_000L, bankSplit.amountCents)
+
+        // Alvetak self-balanced QIF export round-trip must NOT duplicate a third split
+        val selfBalancedQif = """
+            !Type:Bank
+            D2026-12-05
+            PKahve
+            T150.00
+            SGider:Kafe
+            $150.00
+            SVarlık:Cüzdan
+            $-150.00
+            ^
+        """.trimIndent()
+        val parsedRoundTrip = com.example.data.importexport.GnuCashImporter.parseStream(
+            selfBalancedQif.byteInputStream(),
+            "alvetak.qif",
+            "TRY"
+        )
+        assertEquals(1, parsedRoundTrip.transactions.size)
+        assertEquals(2, parsedRoundTrip.splits.size)
+        assertEquals(
+            parsedRoundTrip.splits.filter { it.type == SplitType.DEBIT }.sumOf { it.amountCents },
+            parsedRoundTrip.splits.filter { it.type == SplitType.CREDIT }.sumOf { it.amountCents }
+        )
+    }
+
+    @Test
+    fun gnuCashImporter_xmlPricedb_resolvesCrossCurrencyPairsToTry() {
+        val xml = """
+            <?xml version="1.0" encoding="utf-8" ?>
+            <gnc-v2 xmlns:gnc="http://www.gnucash.org/XML/gnc"
+                    xmlns:act="http://www.gnucash.org/XML/act"
+                    xmlns:cmdty="http://www.gnucash.org/XML/cmdty"
+                    xmlns:price="http://www.gnucash.org/XML/price"
+                    xmlns:ts="http://www.gnucash.org/XML/ts">
+              <gnc:book version="2.0.0">
+                <gnc:pricedb version="1">
+                  <price>
+                    <price:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></price:commodity>
+                    <price:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></price:currency>
+                    <price:time><ts:date>2026-12-01 00:00:00 +0000</ts:date></price:time>
+                    <price:value>3500/100</price:value>
+                  </price>
+                  <price>
+                    <price:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>EUR</cmdty:id></price:commodity>
+                    <price:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></price:currency>
+                    <price:time><ts:date>2026-12-01 00:00:00 +0000</ts:date></price:time>
+                    <price:value>110/100</price:value>
+                  </price>
+                </gnc:pricedb>
+                <gnc:account version="2.0.0">
+                  <act:name>Bank</act:name>
+                  <act:id type="guid">11111111111111111111111111111111</act:id>
+                  <act:type>BANK</act:type>
+                  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></act:commodity>
+                </gnc:account>
+              </gnc:book>
+            </gnc-v2>
+        """.trimIndent()
+        val parsed = com.example.data.importexport.GnuCashImporter.parseStream(
+            xml.byteInputStream(),
+            "prices.gnucash",
+            "TRY"
+        )
+        val usd = parsed.historicalRates.firstOrNull { it.currencyCode == "USD" && it.dateKey == "2026-12-01" }
+        val eur = parsed.historicalRates.firstOrNull { it.currencyCode == "EUR" && it.dateKey == "2026-12-01" }
+        assertNotNull(usd)
+        assertNotNull("Cross-currency EUR/USD should triangulate via USD/TRY", eur)
+        assertEquals(35.0, usd!!.rateToTry, 0.001)
+        assertEquals(38.5, eur!!.rateToTry, 0.001)
+    }
+
+    @Test
+    fun ledgerThreeWayMerger_dropsCorruptSingleSplitTransactions() {
+        val accA = com.example.data.local.AccountEntity("a1", "Nakit", AccountType.ASSET, null, "TRY", null)
+        val accB = com.example.data.local.AccountEntity("a2", "Market", AccountType.EXPENSE, null, "TRY", null)
+        val validTxn = com.example.data.local.TransactionEntity("t_ok", "Valid", 1_000L, "", "", "TRY")
+        val brokenTxn = com.example.data.local.TransactionEntity("t_bad", "Broken 1-split", 2_000L, "", "", "TRY")
+
+        val base = com.example.data.git.LedgerStateSnapshot(
+            accounts = listOf(accA, accB),
+            transactions = emptyList(),
+            splits = emptyList()
+        )
+        val local = base.copy(
+            transactions = listOf(validTxn),
+            splits = listOf(
+                com.example.data.local.SplitEntity("s1", "t_ok", "a2", 1000L, SplitType.DEBIT, "TRY"),
+                com.example.data.local.SplitEntity("s2", "t_ok", "a1", 1000L, SplitType.CREDIT, "TRY")
+            )
+        )
+        val remote = base.copy(
+            transactions = listOf(brokenTxn),
+            splits = listOf(
+                com.example.data.local.SplitEntity("s3", "t_bad", "a2", 500L, SplitType.DEBIT, "TRY")
+            )
+        )
+        val merged = com.example.data.git.LedgerThreeWayMerger.merge(base, local, remote)
+        assertEquals(listOf("t_ok"), merged.mergedTransactions.map { it.id })
+        assertEquals(2, merged.mergedSplits.size)
+    }
 }
+
 
 
 

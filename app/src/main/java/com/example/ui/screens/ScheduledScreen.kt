@@ -416,7 +416,7 @@ fun CreateScheduleDialog(
                                     templateTitle = title.trim(),
                                     frequency = frequency,
                                     startDate = now,
-                                    nextRunDate = now + (frequency.approxDays * 86400000L),
+                                    nextRunDate = frequency.nextRunDateFrom(now),
                                     fromAccountId = fromAccountId,
                                     toAccountId = toAccountId,
                                     amountCents = amt,

@@ -457,17 +457,13 @@ fun TransactionEditorScreen(
         }
 
         selectedRecurrence?.let { freq ->
-            val cal = Calendar.getInstance().apply {
-                timeInMillis = timestampMs
-                add(Calendar.DAY_OF_YEAR, freq.approxDays)
-            }
             onSaveSchedule(
                 ScheduledTransaction(
                     id = UUID.randomUUID().toString(),
                     templateTitle = cleanTitle,
                     frequency = freq,
                     startDate = timestampMs,
-                    nextRunDate = cal.timeInMillis,
+                    nextRunDate = freq.nextRunDateFrom(timestampMs),
                     fromAccountId = fromId,
                     toAccountId = toId,
                     amountCents = amountCents,
@@ -489,12 +485,7 @@ fun TransactionEditorScreen(
         }
     }
 
-    AnimatedContent(
-        targetState = isSplitEditorMode,
-        transitionSpec = { AlvetakMotion.tabSlideTransition(forward = targetState) },
-        label = "TransactionEditorModeTransition"
-    ) { splitMode ->
-    if (splitMode) {
+    if (isSplitEditorMode) {
         // =====================================================================
         // MODE 2: FULL-SCREEN SPLIT EDITOR + 5x4 PILL CALCULATOR (Screenshot 8)
         // =====================================================================
@@ -881,41 +872,7 @@ fun TransactionEditorScreen(
                         .background(MaterialTheme.colorScheme.surface)
                         .verticalScroll(rememberScrollState())
                 ) {
-                    // 0. 1-Tap Quick Payee Templates strip (for blazing-fast new entries)
-                    if (editingTransaction == null && quickTemplates.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Bolt,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            quickTemplates.take(8).forEachIndexed { idx, tpl ->
-                                AssistChip(
-                                    onClick = { applyQuickTemplate(tpl) },
-                                    label = {
-                                        Text(
-                                            text = tpl.title,
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("quick_template_chip_$idx")
-                                )
-                            }
-                        }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    }
-
-                    // 1. Description Row (Primary Emerald floating label + underline + Payee Autocomplete)
+                    // 1. Description Row (Clean native GnuCash floating label + crisp orange focus underline — zero distractions)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -923,7 +880,7 @@ fun TransactionEditorScreen(
                     ) {
                         Text(
                             text = if (isTr) "Açıklama" else "Description",
-                            color = if (descriptionFocused || description.isEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (descriptionFocused || description.isEmpty()) GnuCashOrange else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 13.sp
                         )
                         Spacer(modifier = Modifier.height(6.dp))
@@ -931,7 +888,7 @@ fun TransactionEditorScreen(
                             value = description,
                             onValueChange = { description = it },
                             singleLine = true,
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            cursorBrush = SolidColor(GnuCashOrange),
                             textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 18.sp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -943,71 +900,9 @@ fun TransactionEditorScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         HorizontalDivider(
-                            color = if (descriptionFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            color = if (descriptionFocused) GnuCashOrange else MaterialTheme.colorScheme.outline,
                             thickness = if (descriptionFocused) 2.dp else 1.dp
                         )
-
-                        AnimatedVisibility(visible = matchingPayees.isNotEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 8.dp)
-                            ) {
-                                Column {
-                                    matchingPayees.forEachIndexed { idx, tpl ->
-                                        if (idx > 0) {
-                                            HorizontalDivider(
-                                                thickness = 0.5.dp,
-                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                            )
-                                        }
-                                        val fromName = accountMap[tpl.fromAccountId]?.name.orEmpty()
-                                        val toName = accountMap[tpl.toAccountId]?.name.orEmpty()
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable { applyQuickTemplate(tpl) }
-                                                .padding(horizontal = 12.dp, vertical = 9.dp)
-                                                .testTag("payee_autocomplete_$idx"),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = tpl.title,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (fromName.isNotBlank() && toName.isNotBlank()) {
-                                                    Text(
-                                                        text = "$fromName → $toName",
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        fontSize = 11.sp,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                            if (tpl.lastAmountCents > 0L) {
-                                                Text(
-                                                    text = CurrencyUtils.formatCents(tpl.lastAmountCents, tpl.currencyCode, strings.language.locale),
-                                                    fontFamily = JetBrainsMonoFontFamily,
-                                                    fontSize = 12.sp,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -1392,7 +1287,6 @@ fun TransactionEditorScreen(
             }
         }
     }
-    }
 
     // Transfer Account Search Picker
     if (showTransferPicker) {
@@ -1559,7 +1453,7 @@ private fun GnuCashUnderlinedField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                cursorBrush = SolidColor(GnuCashOrange),
                 textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1571,7 +1465,7 @@ private fun GnuCashUnderlinedField(
         }
         Spacer(modifier = Modifier.height(6.dp))
         HorizontalDivider(
-            color = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+            color = if (focused) GnuCashOrange else MaterialTheme.colorScheme.outline,
             thickness = if (focused) 1.5.dp else 1.dp
         )
     }

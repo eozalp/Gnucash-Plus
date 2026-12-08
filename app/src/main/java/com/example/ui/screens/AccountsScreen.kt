@@ -87,8 +87,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -433,7 +435,7 @@ fun AccountsScreen(
                                 TabRowDefaults.SecondaryIndicator(
                                     modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTabIndex]),
                                     height = 3.dp,
-                                    color = Color.White
+                                    color = GnuCashOrange
                                 )
                             }
                         },
@@ -534,20 +536,18 @@ fun AccountsScreen(
                             )
                         }
 
-                        // 1-tap default primary FAB -> New Transaction (unified squircle Emerald FAB)
+                        // 1-tap default primary FAB -> New Transaction
                         FloatingActionButton(
                             onClick = {
                                 fabMenuExpanded = false
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onOpenNewTransaction()
                             },
-                            containerColor = GnuCashGreen,
+                            containerColor = GnuCashOrange,
                             contentColor = Color.White,
-                            shape = RoundedCornerShape(16.dp),
-                            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
-                            modifier = Modifier
-                                .tactilePress(0.92f)
-                                .testTag("add_transaction_fab")
+                            shape = CircleShape,
+                            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 3.dp),
+                            modifier = Modifier.testTag("add_transaction_fab")
                         ) {
                             Icon(
                                 Icons.Default.Add,
@@ -565,64 +565,52 @@ fun AccountsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            val contentTabKey = if (isSearchActive) -1 else selectedTabIndex
-            AnimatedContent(
-                targetState = contentTabKey,
-                transitionSpec = {
-                    if (initialState == -1 || targetState == -1) {
-                        AlvetakMotion.drawerDestinationTransition()
-                    } else {
-                        AlvetakMotion.tabSlideTransition(forward = targetState > initialState)
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-                label = "AccountsTabContentTransition"
-            ) { activeTab ->
-                if (displayedAccounts.isEmpty() && activeTab == -1) {
-                    EmptyAccountsState(activeTab = activeTab, isTr = isTr, noMatchingLabel = strings.noMatchingAccounts)
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 92.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (displayedAccounts.isEmpty()) {
-                            item(key = "empty_tab_state") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 48.dp)
-                                ) {
-                                    EmptyAccountsState(
-                                        activeTab = activeTab,
-                                        isTr = isTr,
-                                        noMatchingLabel = strings.noMatchingAccounts
-                                    )
-                                }
-                            }
-                        } else {
-                            items(displayedAccounts, key = { it.id }) { account ->
-                                val subCount = childCountMap[account.id] ?: account.subAccounts.size
-                                val showPathSubtitle = activeTab == -1 || activeTab == 0 || activeTab == 2
-                                val pathParent = if (showPathSubtitle) {
-                                    fullPathMap[account.id]?.substringBeforeLast(":", "")?.takeIf { it.isNotBlank() }
-                                } else null
-
-                                GnuCashAccountCard(
-                                    account = account,
-                                    subAccountCount = subCount,
-                                    parentPathSubtitle = pathParent,
-                                    baseCurrency = baseCurrency,
-                                    onClick = { onOpenAccountRegister(account.id) },
-                                    onToggleFavorite = { onToggleFavorite(account.id, !account.isFavorite) },
-                                    onQuickAddTransaction = { onQuickAddTransaction(account.id) },
-                                    onEdit = { accountToEdit = account },
-                                    onDelete = { accountToDelete = account },
-                                    modifier = Modifier.animateItem(
-                                        placementSpec = AlvetakMotion.itemPlacementSpring()
-                                    )
+            val activeTab = if (isSearchActive) -1 else selectedTabIndex
+            if (displayedAccounts.isEmpty() && activeTab == -1) {
+                EmptyAccountsState(activeTab = activeTab, isTr = isTr, noMatchingLabel = strings.noMatchingAccounts)
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 92.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (displayedAccounts.isEmpty()) {
+                        item(key = "empty_tab_state", contentType = "empty_state") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 48.dp)
+                            ) {
+                                EmptyAccountsState(
+                                    activeTab = activeTab,
+                                    isTr = isTr,
+                                    noMatchingLabel = strings.noMatchingAccounts
                                 )
                             }
+                        }
+                    } else {
+                        items(
+                            items = displayedAccounts,
+                            key = { it.id },
+                            contentType = { "account_card" }
+                        ) { account ->
+                            val subCount = childCountMap[account.id] ?: account.subAccounts.size
+                            val showPathSubtitle = activeTab == -1 || activeTab == 0 || activeTab == 2
+                            val pathParent = if (showPathSubtitle) {
+                                fullPathMap[account.id]?.substringBeforeLast(":", "")?.takeIf { it.isNotBlank() }
+                            } else null
+
+                            GnuCashAccountCard(
+                                account = account,
+                                subAccountCount = subCount,
+                                parentPathSubtitle = pathParent,
+                                baseCurrency = baseCurrency,
+                                onClick = { onOpenAccountRegister(account.id) },
+                                onToggleFavorite = { onToggleFavorite(account.id, !account.isFavorite) },
+                                onQuickAddTransaction = { onQuickAddTransaction(account.id) },
+                                onEdit = { accountToEdit = account },
+                                onDelete = { accountToDelete = account }
+                            )
                         }
                     }
                 }
@@ -657,6 +645,10 @@ fun AccountsScreen(
     }
 
     accountToDelete?.let { acc ->
+        val childCount = remember(flatAccounts, acc.id) {
+            flatAccounts.count { it.parentId == acc.id }
+        }
+        val hasChildren = childCount > 0
         AlvetakBottomSheet(
             onDismissRequest = { accountToDelete = null },
             title = if (isTr) "Hesabı Sil" else "Delete Account",
@@ -676,6 +668,7 @@ fun AccountsScreen(
                             onDeleteAccount(acc.id)
                             accountToDelete = null
                         },
+                        enabled = !hasChildren,
                         colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed, contentColor = Color.White),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
@@ -686,8 +679,12 @@ fun AccountsScreen(
             }
         ) {
             Text(
-                text = if (isTr) "\"${acc.name}\" hesabını silmek istediğinizden emin misiniz?"
-                else "Are you sure you want to delete \"${acc.name}\"?",
+                text = when {
+                    hasChildren && isTr -> "\"${acc.name}\" hesabının $childCount alt hesabı var. Çift kayıt düzenini korumak için önce alt hesapları silin veya başka bir yere taşıyın."
+                    hasChildren -> "\"${acc.name}\" has $childCount sub-account(s). Delete or move sub-accounts first before removing this account."
+                    isTr -> "\"${acc.name}\" hesabını silmek istediğinizden emin misiniz? Bu hesaba bağlı işlemler varsa çift kayıt dengesini korumak için tamamı atomik olarak silinir (Geri Al ile kurtarılabilir)."
+                    else -> "Are you sure you want to delete \"${acc.name}\"? Any transactions linked to this account will be removed cleanly as whole entries to preserve double-entry balance (recoverable via Undo)."
+                },
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 14.sp
             )
@@ -814,32 +811,25 @@ fun GnuCashAccountCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(4.dp))
             .clickable(onClick = onClick)
             .testTag("account_item_${account.id}"),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(4.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)),
         tonalElevation = 0.dp,
-        shadowElevation = 1.dp
+        shadowElevation = 0.dp
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(IntrinsicSize.Min)
+                .drawBehind {
+                    drawRect(
+                        color = stripColor,
+                        size = Size(4.5.dp.toPx(), size.height)
+                    )
+                }
+                .padding(start = 15.dp, end = 4.dp, top = 10.dp, bottom = 6.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .width(5.dp)
-                    .fillMaxHeight()
-                    .background(stripColor)
-            )
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 6.dp)
-            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.Top
@@ -980,7 +970,6 @@ fun GnuCashAccountCard(
             }
         }
     }
-}
 
 fun getAccountIcon(type: AccountType, isPlaceholder: Boolean): ImageVector {
     if (isPlaceholder) return Icons.Default.Folder

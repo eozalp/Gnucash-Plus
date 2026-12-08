@@ -381,9 +381,13 @@ object LedgerThreeWayMerger {
         }
 
         val validAccIds = mergedAccountsMap.keys
-        val finalSplits = mergedSplits.filter { it.accountId in validAccIds }
-        val validTxnIds = finalSplits.mapTo(HashSet()) { it.transactionId }
-        val finalTxns = mergedTxns.filter { it.id in validTxnIds }.sortedByDescending { it.timestamp }
+        val splitsByTxn = mergedSplits.filter { it.accountId in validAccIds }.groupBy { it.transactionId }
+        val balancedValidTxnIds = splitsByTxn.filterValues { it.size >= 2 }.keys
+        val finalSplits = splitsByTxn
+            .filterKeys { it in balancedValidTxnIds }
+            .values
+            .flatten()
+        val finalTxns = mergedTxns.filter { it.id in balancedValidTxnIds }.sortedByDescending { it.timestamp }
 
         return ThreeWayMergeResult(
             mergedAccounts = mergedAccountsMap.values.toList(),

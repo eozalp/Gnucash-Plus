@@ -44,6 +44,7 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -92,10 +93,12 @@ import com.example.ui.components.AlvetakMotion
 import com.example.ui.components.BouncyToggleIcon
 import com.example.ui.components.tactilePress
 import com.example.ui.dialogs.AccountDialog
+import com.example.ui.dialogs.AccountSearchPickerDialog
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.GnuCashGreen
+import com.example.ui.theme.GnuCashOrange
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalHideBalances
@@ -134,6 +137,7 @@ fun AccountRegisterScreen(
     onOpenTransactionEditor: (contextAccountId: String, editingTransaction: TransactionWithSplits?) -> Unit,
     onDeleteTransaction: (String) -> Unit,
     onDuplicateTransaction: (TransactionWithSplits) -> Unit,
+    onMoveTransaction: (TransactionWithSplits, fromAccountId: String, targetAccountId: String) -> Unit = { _, _, _ -> },
     onToggleReconciliation: (Split) -> Unit = {},
     onSaveAccount: (Account) -> Unit,
     onDeleteAccount: (String) -> Unit
@@ -148,6 +152,9 @@ fun AccountRegisterScreen(
     val accountMap = remember(flatAccounts) { flatAccounts.associateBy { it.id } }
     val fullPathMap = remember(flatAccounts) { AccountSearchUtils.buildFullPathMap(flatAccounts) }
     val childCountMap = remember(flatAccounts) { flatAccounts.groupingBy { it.parentId }.eachCount() }
+    val postableAccounts = remember(flatAccounts) {
+        flatAccounts.filter { !it.isPlaceholder && !it.isHidden }.sortedBy { (fullPathMap[it.id] ?: it.name).lowercase() }
+    }
 
     val account = accountMap[accountId]
     if (account == null) {
@@ -155,11 +162,7 @@ fun AccountRegisterScreen(
         return
     }
 
-    val headerColor by animateColorAsState(
-        targetValue = resolveAccountHeaderBarColor(account),
-        animationSpec = tween(260),
-        label = "registerHeaderColor"
-    )
+    val headerColor = resolveAccountHeaderBarColor(account)
     val fullColonPath = fullPathMap[account.id] ?: account.name
 
     val directChildren = remember(flatAccounts, accountId) {
@@ -237,6 +240,9 @@ fun AccountRegisterScreen(
     }
 
     var hideZeroSubAccounts by remember { mutableStateOf(false) }
+    var compactView by remember { mutableStateOf(false) }
+    var formatAbsoluteDate by remember { mutableStateOf(false) }
+    var showRegisterSearch by remember(accountId) { mutableStateOf(false) }
     var registerSearchQuery by remember(accountId) { mutableStateOf("") }
     var showBreadcrumbMenu by remember { mutableStateOf(false) }
     var showHeaderOverflow by remember { mutableStateOf(false) }
@@ -244,6 +250,7 @@ fun AccountRegisterScreen(
     var editingAccount by remember { mutableStateOf<Account?>(null) }
     var accountToDelete by remember { mutableStateOf<Account?>(null) }
     var txnToDelete by remember { mutableStateOf<TransactionWithSplits?>(null) }
+    var txnToMove by remember { mutableStateOf<TransactionWithSplits?>(null) }
 
     val displayedChildren = remember(directChildren, hideZeroSubAccounts, childCountMap) {
         if (hideZeroSubAccounts) {
@@ -415,6 +422,22 @@ fun AccountRegisterScreen(
                         }
                     } else {
                         IconButton(
+                            onClick = {
+                                showRegisterSearch = !showRegisterSearch
+                                if (!showRegisterSearch) registerSearchQuery = ""
+                            },
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (showRegisterSearch) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                                .testTag("register_search_toggle")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = if (isTr) "Ara" else "Search",
+                                tint = Color.White
+                            )
+                        }
+                        IconButton(
                             onClick = onOpenSmartInput,
                             modifier = Modifier.testTag("register_smart_input_button")
                         ) {
@@ -446,6 +469,35 @@ fun AccountRegisterScreen(
                             onDismissRequest = { showHeaderOverflow = false },
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
+                            if (showTransactionsTab) {
+                                DropdownMenuItem(
+                                    text = { Text(if (isTr) "Kompakt Görünüm" else "Compact View", color = MaterialTheme.colorScheme.onSurface) },
+                                    trailingIcon = {
+                                        Checkbox(
+                                            checked = compactView,
+                                            onCheckedChange = null
+                                        )
+                                    },
+                                    onClick = {
+                                        compactView = !compactView
+                                        showHeaderOverflow = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (isTr) "Tam Tarih Göster" else "Format absolute date", color = MaterialTheme.colorScheme.onSurface) },
+                                    trailingIcon = {
+                                        Checkbox(
+                                            checked = formatAbsoluteDate,
+                                            onCheckedChange = null
+                                        )
+                                    },
+                                    onClick = {
+                                        formatAbsoluteDate = !formatAbsoluteDate
+                                        showHeaderOverflow = false
+                                    }
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
                             DropdownMenuItem(
                                 text = { Text(if (isTr) "Hesabı Düzenle" else "Edit Account", color = MaterialTheme.colorScheme.onSurface) },
                                 onClick = {
@@ -474,7 +526,7 @@ fun AccountRegisterScreen(
                         TabRowDefaults.SecondaryIndicator(
                             modifier = Modifier.tabIndicatorOffset(tabPositions[idx]),
                             height = 3.dp,
-                            color = Color.White
+                            color = GnuCashOrange
                         )
                     },
                     divider = {}
@@ -516,13 +568,12 @@ fun AccountRegisterScreen(
                         onOpenTransactionEditor(account.id, null)
                     }
                 },
-                containerColor = GnuCashGreen,
+                containerColor = GnuCashOrange,
                 contentColor = Color.White,
-                shape = RoundedCornerShape(16.dp),
-                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
+                shape = CircleShape,
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 3.dp),
                 modifier = Modifier
                     .navigationBarsPadding()
-                    .tactilePress(0.92f)
                     .testTag("register_fab")
             ) {
                 Icon(
@@ -533,15 +584,12 @@ fun AccountRegisterScreen(
             }
         }
     ) { innerPadding ->
-        AnimatedContent(
-            targetState = selectedTab,
-            transitionSpec = { AlvetakMotion.tabSlideTransition(forward = targetState > initialState) },
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            label = "RegisterTabContentTransition"
-        ) { tab ->
-            if (tab == 0) {
+                .padding(innerPadding)
+        ) {
+            if (selectedTab == 0) {
                 if (displayedChildren.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -570,10 +618,14 @@ fun AccountRegisterScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 92.dp),
+                        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 92.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(displayedChildren, key = { it.id }) { child ->
+                        items(
+                            items = displayedChildren,
+                            key = { it.id },
+                            contentType = { "sub_account_card" }
+                        ) { child ->
                             GnuCashAccountCard(
                                 account = child,
                                 subAccountCount = childCountMap[child.id] ?: 0,
@@ -586,10 +638,7 @@ fun AccountRegisterScreen(
                                     editingAccount = child
                                     showAccountDialog = true
                                 },
-                                onDelete = { accountToDelete = child },
-                                modifier = Modifier.animateItem(
-                                    placementSpec = AlvetakMotion.itemPlacementSpring()
-                                )
+                                onDelete = { accountToDelete = child }
                             )
                         }
                     }
@@ -597,15 +646,11 @@ fun AccountRegisterScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 92.dp),
+                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 92.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // In-register search & reconcile filter strip
-                    item(key = "register_filter_bar") {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                    if (showRegisterSearch || registerSearchQuery.isNotEmpty()) {
+                        item(key = "register_filter_bar", contentType = "search_bar") {
                             OutlinedTextField(
                                 value = registerSearchQuery,
                                 onValueChange = { registerSearchQuery = it },
@@ -613,10 +658,11 @@ fun AccountRegisterScreen(
                                     Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                                 },
                                 trailingIcon = {
-                                    if (registerSearchQuery.isNotEmpty()) {
-                                        IconButton(onClick = { registerSearchQuery = "" }) {
-                                            Icon(Icons.Default.Clear, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        }
+                                    IconButton(onClick = {
+                                        registerSearchQuery = ""
+                                        showRegisterSearch = false
+                                    }) {
+                                        Icon(Icons.Default.Clear, contentDescription = null, modifier = Modifier.size(18.dp))
                                     }
                                 },
                                 placeholder = {
@@ -626,10 +672,11 @@ fun AccountRegisterScreen(
                                     )
                                 },
                                 singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(8.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    focusedBorderColor = GnuCashOrange,
                                     unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                                 ),
                                 modifier = Modifier
@@ -640,7 +687,7 @@ fun AccountRegisterScreen(
                     }
 
                     if (groupedRegisterDays.isEmpty()) {
-                        item(key = "register_empty_txns") {
+                        item(key = "register_empty_txns", contentType = "empty_txns") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -666,7 +713,7 @@ fun AccountRegisterScreen(
                         }
                     } else {
                         groupedRegisterDays.forEach { dayGroup ->
-                            item(key = "day_hdr_${dayGroup.dayKey}") {
+                            item(key = "day_hdr_${dayGroup.dayKey}", contentType = "day_header") {
                                 RegisterDateSectionHeader(
                                     label = dayGroup.label,
                                     dailyNetViewCents = dayGroup.dailyNetViewCents,
@@ -675,7 +722,11 @@ fun AccountRegisterScreen(
                                     locale = strings.language.locale
                                 )
                             }
-                            items(dayGroup.transactions, key = { it.id }) { txn ->
+                            items(
+                                items = dayGroup.transactions,
+                                key = { it.id },
+                                contentType = { "register_txn_card" }
+                            ) { txn ->
                                 val runningBal = runningBalanceViewMap[txn.id]
                                 GnuCashTransactionCard(
                                     transaction = txn,
@@ -684,14 +735,14 @@ fun AccountRegisterScreen(
                                     viewCurrency = baseCurrency,
                                     ratesMap = ratesMap,
                                     runningBalanceViewCents = runningBal,
+                                    compactView = compactView,
+                                    formatAbsoluteDate = formatAbsoluteDate,
                                     language = strings.language,
                                     onClick = { onOpenTransactionEditor(account.id, txn) },
                                     onEdit = { onOpenTransactionEditor(account.id, txn) },
+                                    onMove = { txnToMove = txn },
                                     onDuplicate = { onDuplicateTransaction(txn) },
-                                    onDelete = { txnToDelete = txn },
-                                    modifier = Modifier.animateItem(
-                                        placementSpec = AlvetakMotion.itemPlacementSpring()
-                                    )
+                                    onDelete = { txnToDelete = txn }
                                 )
                             }
                         }
@@ -721,6 +772,13 @@ fun AccountRegisterScreen(
     }
 
     accountToDelete?.let { acc ->
+        val childCount = remember(flatAccounts, acc.id) {
+            flatAccounts.count { it.parentId == acc.id }
+        }
+        val affectedTxnCount = remember(allTransactions, acc.id) {
+            allTransactions.count { txn -> txn.splits.any { it.accountId == acc.id } }
+        }
+        val hasChildren = childCount > 0
         AlvetakBottomSheet(
             onDismissRequest = { accountToDelete = null },
             title = if (isTr) "Hesabı Sil" else "Delete Account",
@@ -740,6 +798,7 @@ fun AccountRegisterScreen(
                             onDeleteAccount(acc.id)
                             accountToDelete = null
                         },
+                        enabled = !hasChildren,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = ExpenseRed,
                             contentColor = Color.White
@@ -753,8 +812,14 @@ fun AccountRegisterScreen(
             }
         ) {
             Text(
-                text = if (isTr) "\"${acc.name}\" hesabını silmek istediğinizden emin misiniz?"
-                else "Are you sure you want to delete \"${acc.name}\"?",
+                text = when {
+                    hasChildren && isTr -> "\"${acc.name}\" hesabının $childCount alt hesabı var. Önce alt hesapları silin veya taşıyın."
+                    hasChildren -> "\"${acc.name}\" has $childCount sub-account(s). Delete or move them first."
+                    affectedTxnCount > 0 && isTr -> "\"${acc.name}\" hesabına bağlı $affectedTxnCount işlem bulunuyor. Hesabı silerseniz çift kayıt dengesini korumak için bu $affectedTxnCount işlemin tamamı da silinecektir (Geri Al ile kurtarılabilir)."
+                    affectedTxnCount > 0 -> "\"${acc.name}\" has $affectedTxnCount linked transaction(s). Deleting it will also remove those $affectedTxnCount complete transactions to keep your ledger balanced (recoverable via Undo)."
+                    isTr -> "\"${acc.name}\" hesabını silmek istediğinizden emin misiniz?"
+                    else -> "Are you sure you want to delete \"${acc.name}\"?"
+                },
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 14.sp
             )
@@ -800,6 +865,22 @@ fun AccountRegisterScreen(
                 fontSize = 14.sp
             )
         }
+    }
+
+    txnToMove?.let { movingTxn ->
+        val eligibleTargets = remember(postableAccounts, account.id) {
+            postableAccounts.filter { it.id != account.id }
+        }
+        AccountSearchPickerDialog(
+            title = if (isTr) "İşlemi Taşı" else "Move transaction",
+            selectedAccountId = null,
+            accounts = eligibleTargets,
+            onDismiss = { txnToMove = null },
+            onAccountSelected = { targetId ->
+                onMoveTransaction(movingTxn, account.id, targetId)
+                txnToMove = null
+            }
+        )
     }
 }
 
@@ -857,9 +938,12 @@ private fun GnuCashTransactionCard(
     viewCurrency: String,
     ratesMap: Map<String, Double>,
     runningBalanceViewCents: Long?,
+    compactView: Boolean,
+    formatAbsoluteDate: Boolean,
     language: AppLanguage,
     onClick: () -> Unit,
     onEdit: () -> Unit,
+    onMove: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
@@ -868,11 +952,17 @@ private fun GnuCashTransactionCard(
     val hideBalances = LocalHideBalances.current
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val accountSplits = transaction.splits.filter { it.accountId == contextAccount.id }
-    val otherSplits = transaction.splits.filter { it.accountId != contextAccount.id }
+    val splitSummary = remember(transaction, contextAccount) {
+        val accSplits = transaction.splits.filter { it.accountId == contextAccount.id }
+        val otherSplits = transaction.splits.filter { it.accountId != contextAccount.id }
+        val signedCents = computeAccountRegisterDisplayCents(transaction, contextAccount)
+        val splitCurr = accSplits.firstOrNull()?.currencyCode ?: contextAccount.currency
+        Triple(otherSplits, signedCents, splitCurr)
+    }
+    val otherSplits = splitSummary.first
+    val signedDisplayCents = splitSummary.second
+    val splitCurrency = splitSummary.third
 
-    val signedDisplayCents = computeAccountRegisterDisplayCents(transaction, contextAccount)
-    val splitCurrency = accountSplits.firstOrNull()?.currencyCode ?: contextAccount.currency
     val convertedViewCents = remember(signedDisplayCents, splitCurrency, viewCurrency, ratesMap) {
         if (splitCurrency.equals(viewCurrency, ignoreCase = true)) {
             signedDisplayCents
@@ -896,8 +986,12 @@ private fun GnuCashTransactionCard(
         }
     }
 
-    val formattedDate = remember(transaction.timestamp, language) {
-        formatGnuCashRelativeDateTime(transaction.timestamp, language)
+    val formattedDate = remember(transaction.timestamp, language, formatAbsoluteDate) {
+        if (formatAbsoluteDate) {
+            formatGnuCashAbsoluteDateTime(transaction.timestamp, language)
+        } else {
+            formatGnuCashRelativeDateTime(transaction.timestamp, language)
+        }
     }
 
     val formattedAmount = remember(convertedViewCents, viewCurrency, language) {
@@ -923,19 +1017,23 @@ private fun GnuCashTransactionCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(4.dp))
             .clickable(onClick = onClick)
             .testTag("register_txn_card_${transaction.id}"),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(4.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         tonalElevation = 0.dp,
-        shadowElevation = 1.dp
+        shadowElevation = 0.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+                .padding(
+                    start = 14.dp,
+                    end = 4.dp,
+                    top = if (compactView) 6.dp else 8.dp,
+                    bottom = if (compactView) 6.dp else 8.dp
+                )
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -965,16 +1063,18 @@ private fun GnuCashTransactionCard(
                 }
             }
 
-            Text(
-                text = counterpartyText,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(end = 12.dp)
-            )
+            if (!compactView) {
+                Text(
+                    text = counterpartyText,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(end = 12.dp)
+                )
 
-            Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1007,7 +1107,7 @@ private fun GnuCashTransactionCard(
                             maxLines = 1
                         )
                     }
-                    if (runningBalanceText != null) {
+                    if (!compactView && runningBalanceText != null) {
                         Text(
                             text = (if (isTr) "Bak: " else "Bal: ") + runningBalanceText,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
@@ -1044,6 +1144,13 @@ private fun GnuCashTransactionCard(
                             onClick = {
                                 menuExpanded = false
                                 onEdit()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (isTr) "Taşı..." else "Move...", color = MaterialTheme.colorScheme.onSurface) },
+                            onClick = {
+                                menuExpanded = false
+                                onMove()
                             }
                         )
                         DropdownMenuItem(
@@ -1154,4 +1261,12 @@ private fun formatGnuCashRelativeDateTime(timestampMs: Long, language: AppLangua
         language.locale
     )
     return dateFmt.format(Date(timestampMs))
+}
+
+private fun formatGnuCashAbsoluteDateTime(timestampMs: Long, language: AppLanguage): String {
+    val fmt = SimpleDateFormat(
+        if (language == AppLanguage.TURKISH) "dd MMM yyyy, HH:mm" else "MMM d, yyyy, h:mm a",
+        language.locale
+    )
+    return fmt.format(Date(timestampMs))
 }

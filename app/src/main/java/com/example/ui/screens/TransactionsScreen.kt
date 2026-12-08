@@ -308,7 +308,7 @@ fun TransactionsScreen(
                 }
             } else {
                 groupedDays.forEach { dayGroup ->
-                    item(key = "ledger_day_${dayGroup.dayKey}") {
+                    item(key = "ledger_day_${dayGroup.dayKey}", contentType = "ledger_day_header") {
                         LedgerDateSectionHeader(
                             label = dayGroup.label,
                             dailyAmountViewCents = dayGroup.dailyAmountViewCents,
@@ -319,7 +319,7 @@ fun TransactionsScreen(
                         )
                     }
 
-                    items(dayGroup.transactions, key = { it.id }) { txn ->
+                    items(dayGroup.transactions, key = { it.id }, contentType = { "ledger_txn_card" }) { txn ->
                         val isExpanded = expandedTxns[txn.id] == true
 
                         LedgerTransactionCard(
@@ -360,10 +360,7 @@ fun TransactionsScreen(
                                 )
                                 onSaveTransactionSplits(duplicated)
                             },
-                            onDelete = { txnToDelete = txn },
-                            modifier = Modifier.animateItem(
-                                placementSpec = AlvetakMotion.itemPlacementSpring()
-                            )
+                            onDelete = { txnToDelete = txn }
                         )
                     }
                 }
@@ -646,14 +643,13 @@ private fun LedgerTransactionCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(4.dp))
             .clickable(onClick = onClick)
             .testTag("transaction_card_${transaction.id}"),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(4.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         tonalElevation = 0.dp,
-        shadowElevation = 1.dp
+        shadowElevation = 0.dp
     ) {
         Column(
             modifier = Modifier

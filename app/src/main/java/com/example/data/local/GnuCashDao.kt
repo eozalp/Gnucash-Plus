@@ -52,6 +52,9 @@ interface GnuCashDao {
     @Query("SELECT COUNT(*) FROM accounts")
     suspend fun getAccountCount(): Int
 
+    @Query("SELECT COUNT(*) FROM accounts WHERE parentId = :parentId")
+    suspend fun getChildAccountCount(parentId: String): Int
+
     // --- Transactions ---
     @Query("SELECT * FROM transactions ORDER BY timestamp DESC")
     fun getAllTransactionsFlow(): Flow<List<TransactionEntity>>
@@ -95,6 +98,9 @@ interface GnuCashDao {
 
     @Query("SELECT accountId, COUNT(*) AS usageCount FROM splits GROUP BY accountId")
     suspend fun getAccountUsageCounts(): List<AccountUsageCount>
+
+    @Query("SELECT DISTINCT transactionId FROM splits WHERE accountId = :accountId")
+    suspend fun getTransactionIdsForAccount(accountId: String): List<String>
 
     @Query(
         """
@@ -151,6 +157,9 @@ interface GnuCashDao {
 
     @Query("SELECT * FROM scheduled_transactions")
     suspend fun getAllScheduledTransactions(): List<ScheduledTransactionEntity>
+
+    @Query("SELECT * FROM scheduled_transactions WHERE isEnabled = 1 AND nextRunDate <= :nowMs ORDER BY nextRunDate ASC")
+    suspend fun getDueScheduledTransactions(nowMs: Long): List<ScheduledTransactionEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertScheduledTransaction(scheduled: ScheduledTransactionEntity)

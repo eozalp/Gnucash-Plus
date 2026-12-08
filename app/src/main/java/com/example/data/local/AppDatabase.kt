@@ -40,11 +40,16 @@ abstract class AppDatabase : RoomDatabase() {
                     CREATE TABLE IF NOT EXISTS `voice_memos` (
                         `id` TEXT NOT NULL,
                         `text` TEXT NOT NULL,
-                        `timestamp` INTEGER NOT NULL,
+                        `languageCode` TEXT NOT NULL DEFAULT 'tr',
+                        `createdAt` INTEGER NOT NULL,
                         `status` TEXT NOT NULL,
+                        `errorMessage` TEXT,
                         PRIMARY KEY(`id`)
                     )
                     """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_voice_memos_createdAt` ON `voice_memos` (`createdAt`)"
                 )
                 db.execSQL(
                     """
@@ -65,6 +70,9 @@ abstract class AppDatabase : RoomDatabase() {
                         PRIMARY KEY(`id`)
                     )
                     """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pending_ai_proposals_createdAt` ON `pending_ai_proposals` (`createdAt`)"
                 )
             }
         }

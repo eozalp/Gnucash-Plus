@@ -45,22 +45,22 @@ enum class SmartInputTrigger {
 /**
  * Deterministic, 0ms context-aware keyboard router for Alvetak Ledger's Smart Entry Dock.
  *
- * Smart & non-fighting transitions:
- * - Picking a source/target/merchant chip when the current split leg still lacks an amount -> [SmartKeyboardMode.CALCULATOR]
- * - Picking a source/target/merchant chip when the leg already has an amount -> [SmartKeyboardMode.TEXT]
- * - Tapping `+` split operator (or typing ` + ` after an amount) -> [SmartKeyboardMode.CALCULATOR]
- * - Typing `*`, `×`, `÷`, or tight `+` right after a digit/paren on system IME -> [SmartKeyboardMode.CALCULATOR]
- * - Typing a standalone currency symbol (`₺`, `$`, `€`, `£`) when leg lacks an amount -> [SmartKeyboardMode.CALCULATOR]
- * - Tapping Space on the calculator after an amount when the current leg still needs a target/label -> [SmartKeyboardMode.TEXT]
- * - Tapping text-oriented operators (`@`, `#`, `->`, `<-`, `>`, `//`, `?`) or folder drill-down -> [SmartKeyboardMode.TEXT]
- * - Moving cursor onto text/tag/note while Calculator is open -> [SmartKeyboardMode.TEXT]; moving cursor inside a standalone amount while Text is open -> [SmartKeyboardMode.CALCULATOR]
+ * Predictable, non-fighting transitions:
+ * - Forward flow `->` (operator chip, Enter suggestion, or typed `-> `) -> [SmartKeyboardMode.CALCULATOR] for `val #target`
+ * - Split `+` (operator chip, Enter suggestion, or typed ` + ` after an amount) -> [SmartKeyboardMode.CALCULATOR]
+ * - Picking a target/merchant chip when the active leg still lacks an amount -> [SmartKeyboardMode.CALCULATOR]
+ * - Picking a target/merchant chip when the leg already has an amount -> [SmartKeyboardMode.TEXT]
+ * - Picking a `@source` chip -> stays calmly in [SmartKeyboardMode.TEXT] so user can accept `->` without keyboard bounce
+ * - Typing unambiguous inline math (`3*`, `450×`, `1000÷`, `450+`) -> [SmartKeyboardMode.CALCULATOR]
+ * - Tapping Space on the calculator after an amount when the leg still needs a target -> [SmartKeyboardMode.TEXT]
+ * - Tapping text-oriented operators (`:`, `@`, `#`, `<-`, `>`, `/`, `//`, `?`) or folder drill-down -> [SmartKeyboardMode.TEXT]
  *
  * Never interrupts:
- * - Typing `-` (so `500 -> yemek` or `100-Varlıklar` never triggers calculator)
- * - Typing `/` (so `12/04` dates never trigger calculator)
- * - Picking dates or tapping `^` (lets the date strip + calendar picker work without keyboard bounce)
- * - Typing multi-word phrases or `@tag ` on the system keyboard
- * - Pressing Space on the calculator when the leg already has a target/item word
+ * - Cursor repositioning taps (`CURSOR_MOVED`, unless moving inside `/ desc` or `// note`)
+ * - Backspacing / deletions (`DELETED_TEXT`)
+ * - Typing `-` (so `->` never triggers calculator) or `/` (so dates/descriptions never trigger calculator)
+ * - Picking dates or tapping `^`
+ * - Manual `[ABC]` / `[Calc]` toggles
  */
 object SmartKeyboardAdvisor {
 
@@ -69,10 +69,8 @@ object SmartKeyboardAdvisor {
     private val UNQUOTED_TAG_REGEX = Regex("""[@#][^\s,;+:]+""")
     private val STANDALONE_AMOUNT_REGEX = Regex("""(?<![\p{L}\p{N}@#^])(?:\d+(?:[.,]\d+)?|\?)""")
     private val UNAMBIGUOUS_MATH_TRIGGER_REGEX = Regex("""(?:\d|\))[*×÷+]$""")
-    private val STANDALONE_CURRENCY_TRIGGER_REGEX = Regex("""(?:^|\s)[₺$€£]$""")
     private val ARROW_SPACE_TRIGGER_REGEX = Regex("""(?:->|=>|➔)\s$""")
-    private val NUMERIC_TOKEN_REGEX = Regex("""^[₺$€£]?\d[\d.,*×÷/\-+()%]*[₺$€£%]?$""")
-    private val CURRENCY_CHARS = setOf('₺', '$', '€', '£')
+    private val NUMERIC_TOKEN_REGEX = Regex("""^\d[\d.,*×÷/\-+()%]*$""")
 
     fun recommendMode(
         newText: String,
@@ -102,19 +100,17 @@ object SmartKeyboardAdvisor {
             SmartInputTrigger.CALC_KEY,
             SmartInputTrigger.CALC_EVALUATE -> SmartKeyboardMode.CALCULATOR
 
-            SmartInputTrigger.DELETED_TEXT -> currentMode
-
-            SmartInputTrigger.CURSOR_MOVED -> {
-                recommendForCursorPosition(newText, safeCursor, currentMode)
-            }
+            // Never yank keyboard mode when deleting characters or repositioning the cursor
+            SmartInputTrigger.DELETED_TEXT,
+            SmartInputTrigger.CURSOR_MOVED -> currentMode
 
             SmartInputTrigger.CALC_SPACE -> {
-                // Only flip to Text when the user just finished an amount AND this leg still needs
-                // a target account or item description (avoid popping IME on already-complete entries).
+                // Flip to Text only when the user just finished an amount AND this leg still needs
+                // a target account or description (avoid popping IME on already-complete entries).
                 val trimmedBefore = beforeCursor.trimEnd()
                 val lastChar = trimmedBefore.lastOrNull()
                 val endedWithNumber = lastChar != null &&
-                    (lastChar.isDigit() || lastChar == '%' || lastChar == ')' || lastChar in CURRENCY_CHARS)
+                    (lastChar.isDigit() || lastChar == '%' || lastChar == ')')
                 if (endedWithNumber && !segmentHasTargetOrDescription(extractActiveSplitSegment(trimmedBefore))) {
                     SmartKeyboardMode.TEXT
                 } else {
@@ -149,7 +145,11 @@ object SmartKeyboardAdvisor {
                             else -> SmartKeyboardMode.TEXT
                         }
                     }
-                    SuggestionKind.SOURCE_ACCOUNT,
+                    SuggestionKind.SOURCE_ACCOUNT -> {
+                        // Stay in TEXT after picking `@source` so the user can accept `-> Akış`
+                        // smoothly (which opens CALCULATOR for `val #target`) without keyboard bounce.
+                        SmartKeyboardMode.TEXT
+                    }
                     SuggestionKind.TARGET_ACCOUNT,
                     SuggestionKind.MERCHANT_RULE -> {
                         // Check whether the active split leg ALREADY had an amount BEFORE inserting
@@ -157,7 +157,7 @@ object SmartKeyboardAdvisor {
                         val prevBeforeCursor = previousText.substring(0, previousCursorPos.coerceIn(0, previousText.length))
                         val prevSegment = extractActiveSplitSegment(prevBeforeCursor)
                         if (segmentHasAmount(prevSegment)) {
-                            // Amount already exists — hand off to TEXT so user can add note/target/send cleanly
+                            // Amount already exists — hand off to TEXT so user can add note/desc/send cleanly
                             SmartKeyboardMode.TEXT
                         } else {
                             SmartKeyboardMode.CALCULATOR
@@ -172,7 +172,7 @@ object SmartKeyboardAdvisor {
                 val lastToken = beforeCursor.substringAfterLast(' ')
 
                 // 1. Explicit math right after a digit/paren (`3*`, `450×`, `1000÷`, `450+`)
-                //    Never triggers on `-` (breaks `->`) or `/` (breaks dates).
+                //    Never triggers on `-` (breaks `->`) or `/` (breaks dates/descriptions).
                 if (!lastToken.startsWith("^") &&
                     !isCursorInsideQuotes(newText, safeCursor) &&
                     UNAMBIGUOUS_MATH_TRIGGER_REGEX.containsMatchIn(beforeCursor)
@@ -180,22 +180,14 @@ object SmartKeyboardAdvisor {
                     return SmartKeyboardMode.CALCULATOR
                 }
 
-                // 2. Standalone currency symbol (`₺`, `$`, `€`, `£`) when leg doesn't have an amount yet
-                if (!isCursorInsideQuotes(newText, safeCursor) &&
-                    STANDALONE_CURRENCY_TRIGGER_REGEX.containsMatchIn(beforeCursor) &&
-                    !segmentHasAmount(extractActiveSplitSegment(beforeCursor))
-                ) {
-                    return SmartKeyboardMode.CALCULATOR
-                }
-
-                // 3. Explicit forward flow arrow followed by space (`@banka -> `) -> ready for `val #target`!
+                // 2. Explicit forward flow arrow followed by space (`@banka -> `) -> ready for `val #target`!
                 if (!isCursorInsideQuotes(newText, safeCursor) &&
                     ARROW_SPACE_TRIGGER_REGEX.containsMatchIn(beforeCursor)
                 ) {
                     return SmartKeyboardMode.CALCULATOR
                 }
 
-                // 4. Explicit split leg separator ` + ` typed after a segment that already had an amount
+                // 3. Explicit split leg separator ` + ` typed after a segment that already had an amount
                 if (Regex("""\S\s+\+\s$""").containsMatchIn(beforeCursor)) {
                     val beforePlus = beforeCursor.substringBeforeLast('+').trimEnd()
                     if (segmentHasAmount(extractActiveSplitSegment(beforePlus))) {
@@ -208,6 +200,34 @@ object SmartKeyboardAdvisor {
         }
     }
 
+    /**
+     * Finds the inclusive range of a standalone numeric/math token touching [cursorPos],
+     * used by the numpad `AC` key so it clears only the current number rather than wiping
+     * an entire multi-split draft.
+     */
+    fun findNumericTokenRangeAtCursor(text: String, cursorPos: Int): IntRange? {
+        if (text.isEmpty()) return null
+        val safeCursor = cursorPos.coerceIn(0, text.length)
+        if (isCursorInsideQuotes(text, safeCursor)) return null
+
+        var start = safeCursor
+        while (start > 0 && !text[start - 1].isWhitespace() && text[start - 1] !in charArrayOf(',', ';', ':')) {
+            start--
+        }
+        var end = safeCursor
+        while (end < text.length && !text[end].isWhitespace() && text[end] !in charArrayOf(',', ';', ':')) {
+            end++
+        }
+        if (start >= end) return null
+        val token = text.substring(start, end)
+        if (token.startsWith("@") || token.startsWith("#") || token.startsWith("^")) return null
+        return if (NUMERIC_TOKEN_REGEX.matches(token) && token.any { it.isDigit() }) {
+            start until end
+        } else {
+            null
+        }
+    }
+
     private fun isCursorInsideQuotes(text: String, cursor: Int): Boolean {
         var inQuotes = false
         val limit = cursor.coerceIn(0, text.length)
@@ -215,42 +235,6 @@ object SmartKeyboardAdvisor {
             if (text[i] == '"') inQuotes = !inQuotes
         }
         return inQuotes
-    }
-
-    private fun recommendForCursorPosition(
-        text: String,
-        cursor: Int,
-        currentMode: SmartKeyboardMode
-    ): SmartKeyboardMode {
-        if (isCursorInsideQuotes(text, cursor)) {
-            return SmartKeyboardMode.TEXT
-        }
-
-        // Identify the non-whitespace token touching the cursor
-        var start = cursor
-        while (start > 0 && !text[start - 1].isWhitespace() && text[start - 1] != ',' && text[start - 1] != ';' && text[start - 1] != ':') {
-            start--
-        }
-        var end = cursor
-        while (end < text.length && !text[end].isWhitespace() && text[end] != ',' && text[end] != ';' && text[end] != ':') {
-            end++
-        }
-        val token = text.substring(start, end)
-        if (token.isEmpty()) return currentMode
-
-        // Tags, dates, arrows, or alphabetic words -> TEXT when calculator is open
-        if (token.startsWith("@") || token.startsWith("#") || token.startsWith("^") ||
-            token == "->" || token == "<-" || token.any { it.isLetter() }
-        ) {
-            return if (currentMode == SmartKeyboardMode.CALCULATOR) SmartKeyboardMode.TEXT else currentMode
-        }
-
-        // Pure standalone numeric/math token -> CALCULATOR when text keyboard is open
-        if (NUMERIC_TOKEN_REGEX.matches(token) && token.any { it.isDigit() }) {
-            return SmartKeyboardMode.CALCULATOR
-        }
-
-        return currentMode
     }
 
     /**

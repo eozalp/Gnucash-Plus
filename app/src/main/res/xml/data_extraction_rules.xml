@@ -3,11 +3,12 @@
     <cloud-backup>
         <include domain="database" path="." />
         <include domain="sharedpref" path="." />
-        <include domain="file" path="ledger_backups" />
+        <exclude domain="sharedpref" path="alvetak_security_prefs.xml" />
     </cloud-backup>
     <device-transfer>
         <include domain="database" path="." />
         <include domain="sharedpref" path="." />
         <include domain="file" path="ledger_backups" />
+        <exclude domain="sharedpref" path="alvetak_security_prefs.xml" />
     </device-transfer>
 </data-extraction-rules>

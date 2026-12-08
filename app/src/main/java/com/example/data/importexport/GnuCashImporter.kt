@@ -183,7 +183,7 @@ object GnuCashImporter {
         val accounts = ArrayList<AccountEntity>(128)
         val transactions = ArrayList<TransactionEntity>(512)
         val splits = ArrayList<SplitEntity>(1024)
-        val historicalRates = ArrayList<HistoricalRateEntity>(64)
+        val rawPrices = ArrayList<RawPriceEntry>(64)
         val rootAccountIds = HashSet<String>(8)
         val dateParser = FastDateParser()
         val isoDateFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -591,26 +591,14 @@ object GnuCashImporter {
                             raw.equals("price", ignoreCase = true) || raw.equals("gnc:price", ignoreCase = true) -> {
                                 val numericRate = parseGnuCashFractionToDouble(priceValueStr)
                                 if (numericRate > 0.0 && priceDateKey.length == 10 && priceCommodity.isNotBlank() && priceCurrency.isNotBlank()) {
-                                    when {
-                                        priceCurrency == "TRY" && priceCommodity != "TRY" -> {
-                                            historicalRates.add(
-                                                HistoricalRateEntity(
-                                                    dateKey = priceDateKey,
-                                                    currencyCode = priceCommodity,
-                                                    rateToTry = numericRate
-                                                )
-                                            )
-                                        }
-                                        priceCommodity == "TRY" && priceCurrency != "TRY" -> {
-                                            historicalRates.add(
-                                                HistoricalRateEntity(
-                                                    dateKey = priceDateKey,
-                                                    currencyCode = priceCurrency,
-                                                    rateToTry = 1.0 / numericRate
-                                                )
-                                            )
-                                        }
-                                    }
+                                    rawPrices.add(
+                                        RawPriceEntry(
+                                            dateKey = priceDateKey,
+                                            commodity = priceCommodity,
+                                            currency = priceCurrency,
+                                            rate = numericRate
+                                        )
+                                    )
                                 }
                                 inPrice = false
                                 inPriceCommodity = false
@@ -649,6 +637,8 @@ object GnuCashImporter {
         val validTxnIds = HashSet<String>(validSplits.size)
         for (s in validSplits) validTxnIds.add(s.transactionId)
         val validTransactions = transactions.filter { it.id in validTxnIds }
+
+        val historicalRates = resolveRawPricesToTry(rawPrices)
 
         val currencies = HashSet<String>()
         normalizedAccounts.forEach { currencies.add(it.currency) }
@@ -849,8 +839,8 @@ object GnuCashImporter {
                 }
             }
 
-            // 6. Historical prices
-            val historicalRates = ArrayList<HistoricalRateEntity>(64)
+            // 6. Historical prices (2-pass resolution including cross-currency pairs like EUR/USD)
+            val rawPrices = ArrayList<RawPriceEntry>(64)
             runCatching {
                 db.rawQuery(
                     "SELECT commodity_guid, currency_guid, date, value_num, value_denom FROM prices",
@@ -871,15 +861,18 @@ object GnuCashImporter {
                         if (den == 0.0) continue
                         val rate = abs(num / den)
                         if (rate <= 0.0) continue
-                        when {
-                            curr == "TRY" && cmdty != "TRY" ->
-                                historicalRates.add(HistoricalRateEntity(dateKey, cmdty, rate))
-                            cmdty == "TRY" && curr != "TRY" ->
-                                historicalRates.add(HistoricalRateEntity(dateKey, curr, 1.0 / rate))
-                        }
+                        rawPrices.add(
+                            RawPriceEntry(
+                                dateKey = dateKey,
+                                commodity = cmdty,
+                                currency = curr,
+                                rate = rate
+                            )
+                        )
                     }
                 }
             }
+            val historicalRates = resolveRawPricesToTry(rawPrices)
 
             val validTransactions = transactions.filter { it.id in validTxnIds }
             val currencies = HashSet<String>()
@@ -941,6 +934,72 @@ object GnuCashImporter {
     private fun sanitizeReconciledState(raw: String): String {
         val code = raw.trim().lowercase(Locale.US)
         return if (code in setOf("n", "c", "y", "f", "v")) code else "n"
+    }
+
+    private data class RawPriceEntry(
+        val dateKey: String,
+        val commodity: String,
+        val currency: String,
+        val rate: Double
+    )
+
+    /**
+     * Resolves GnuCash `pricedb` entries to TRY base rates in two passes:
+     * 1. Direct `X/TRY` and `TRY/X` pairs.
+     * 2. Cross-currency pairs (e.g. `EUR/USD`, `XAU/USD`) triangulated via same-day or latest
+     *    resolved rates (falling back to known ISO reference rates in [SupportedCurrencies]).
+     */
+    private fun resolveRawPricesToTry(rawPrices: List<RawPriceEntry>): List<HistoricalRateEntity> {
+        if (rawPrices.isEmpty()) return emptyList()
+        val sorted = rawPrices.sortedBy { it.dateKey }
+        val byDate = LinkedHashMap<String, MutableMap<String, Double>>()
+        val latest = HashMap<String, Double>()
+
+        fun record(dateKey: String, code: String, rateToTry: Double) {
+            if (code == "TRY" || !rateToTry.isFinite() || rateToTry <= 0.0) return
+            byDate.getOrPut(dateKey) { LinkedHashMap() }[code] = rateToTry
+            latest[code] = rateToTry
+        }
+
+        // Pass 1: Direct TRY quotes
+        for (p in sorted) {
+            when {
+                p.currency == "TRY" && p.commodity != "TRY" -> record(p.dateKey, p.commodity, p.rate)
+                p.commodity == "TRY" && p.currency != "TRY" -> record(p.dateKey, p.currency, 1.0 / p.rate)
+            }
+        }
+
+        // Pass 2: Cross-currency triangulation
+        fun lookupQuoteToTry(dateKey: String, code: String): Double? {
+            if (code == "TRY") return 1.0
+            return byDate[dateKey]?.get(code)
+                ?: latest[code]
+                ?: SupportedCurrencies.ALL.firstOrNull { it.code == code }?.defaultRateToTry
+        }
+
+        for (p in sorted) {
+            if (p.commodity == "TRY" || p.currency == "TRY" || p.commodity == p.currency) continue
+            val dayMap = byDate[p.dateKey]
+            if (dayMap?.containsKey(p.commodity) != true) {
+                val quoteToTry = lookupQuoteToTry(p.dateKey, p.currency)
+                if (quoteToTry != null && quoteToTry > 0.0) {
+                    record(p.dateKey, p.commodity, p.rate * quoteToTry)
+                }
+            } else if (dayMap.containsKey(p.currency) != true) {
+                val baseToTry = lookupQuoteToTry(p.dateKey, p.commodity)
+                if (baseToTry != null && baseToTry > 0.0 && p.rate > 0.0) {
+                    record(p.dateKey, p.currency, baseToTry / p.rate)
+                }
+            }
+        }
+
+        val out = ArrayList<HistoricalRateEntity>(rawPrices.size)
+        for ((dateKey, map) in byDate) {
+            for ((code, rateToTry) in map) {
+                out.add(HistoricalRateEntity(dateKey = dateKey, currencyCode = code, rateToTry = rateToTry))
+            }
+        }
+        return out
     }
 
     private fun parseGnuCashFractionToDouble(raw: String): Double {
@@ -1024,30 +1083,51 @@ object GnuCashImporter {
             val primaryAcc = getOrCreateAccount(currentAccountName, mapQifSectionType(currentSection))
 
             if (qifSplitEntries.isNotEmpty()) {
+                val netSplitSigned = qifSplitEntries.sumOf { it.third }
+                val isQuickenPrimaryPerspective = netSplitSigned != 0L &&
+                    totalSignedCents != 0L &&
+                    netSplitSigned == totalSignedCents
+
                 for ((sCat, sMemo, sSigned) in qifSplitEntries) {
-                    val splitAcc = getOrCreateAccount(sCat, if (sSigned >= 0) AccountType.EXPENSE else AccountType.ASSET)
+                    val splitType = if (isQuickenPrimaryPerspective) {
+                        if (sSigned < 0L) SplitType.DEBIT else SplitType.CREDIT
+                    } else {
+                        if (sSigned < 0L) SplitType.CREDIT else SplitType.DEBIT
+                    }
+                    val inferredAccType = if (splitType == SplitType.DEBIT) {
+                        AccountType.EXPENSE
+                    } else if (isQuickenPrimaryPerspective) {
+                        AccountType.INCOME
+                    } else {
+                        AccountType.ASSET
+                    }
+                    val splitAcc = getOrCreateAccount(sCat, inferredAccType)
                     splits.add(
                         SplitEntity(
                             id = UUID.randomUUID().toString(),
                             transactionId = txnId,
                             accountId = splitAcc.id,
                             amountCents = abs(sSigned),
-                            type = if (sSigned < 0L) SplitType.CREDIT else SplitType.DEBIT,
+                            type = splitType,
                             currencyCode = defaultCurrency,
                             memo = sMemo,
                             reconciledState = reconciled
                         )
                     )
                 }
-                if (qifSplitEntries.size == 1) {
-                    val only = qifSplitEntries.first()
+                if (netSplitSigned != 0L) {
+                    val primarySplitType = if (isQuickenPrimaryPerspective) {
+                        if (netSplitSigned < 0L) SplitType.CREDIT else SplitType.DEBIT
+                    } else {
+                        if (netSplitSigned < 0L) SplitType.DEBIT else SplitType.CREDIT
+                    }
                     splits.add(
                         SplitEntity(
                             id = UUID.randomUUID().toString(),
                             transactionId = txnId,
                             accountId = primaryAcc.id,
-                            amountCents = abs(only.third),
-                            type = if (only.third < 0L) SplitType.DEBIT else SplitType.CREDIT,
+                            amountCents = abs(netSplitSigned),
+                            type = primarySplitType,
                             currencyCode = defaultCurrency,
                             memo = memo,
                             reconciledState = reconciled

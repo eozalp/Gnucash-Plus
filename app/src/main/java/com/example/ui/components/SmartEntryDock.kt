@@ -10,6 +10,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -69,6 +72,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -125,6 +129,8 @@ import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.TransferBlue
+import com.example.ui.theme.accountTypeChipAccent
+import com.example.ui.theme.accountTypeChipPrimaryFill
 import com.example.ui.util.CurrencyUtils
 
 private enum class OperatorTone { SOURCE, TARGET, FLOW, DATE, DESCRIPTION, NOTE }
@@ -470,7 +476,7 @@ fun SmartEntryDock(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             setFullText(
                                 SmartSyntaxEditor.replaceSourceAccount(currentText, acc.name),
-                                maybeAutoSwitchAmount = true
+                                maybeAutoSwitchAmount = false
                             )
                             activePickerMode = PreviewPickerMode.NONE
                         },
@@ -478,7 +484,7 @@ fun SmartEntryDock(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             setFullText(
                                 SmartSyntaxEditor.replaceTargetAccount(currentText, acc.name),
-                                maybeAutoSwitchAmount = true
+                                maybeAutoSwitchAmount = false
                             )
                             activePickerMode = PreviewPickerMode.NONE
                         },
@@ -570,8 +576,10 @@ fun SmartEntryDock(
                         }
 
                         autocompleteResult.suggestions.forEachIndexed { idx, sug ->
+                            val matchedAccount = sug.accountId?.let { accountMap[it] }
                             SuggestionChipItem(
                                 suggestion = sug,
+                                account = matchedAccount,
                                 primaryAccent = sourceAccent,
                                 dateAccent = dateAccent,
                                 isEnterPrimary = idx == 0,
@@ -793,7 +801,10 @@ fun SmartEntryDock(
                                                 inputValue = TextFieldValue("")
                                                 activePickerMode = PreviewPickerMode.NONE
                                                 if (showCalculator) {
-                                                    setKeyboardMode(SmartKeyboardMode.TEXT)
+                                                    setKeyboardMode(
+                                                        SmartKeyboardMode.TEXT,
+                                                        requestFocusWhenText = false
+                                                    )
                                                 }
                                             },
                                             modifier = Modifier
@@ -934,10 +945,13 @@ fun SmartEntryDock(
                         onClear = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             val ev = activeMathAtCursor
-                            if (ev != null) {
-                                replaceRangeAtCursor(ev.range.first, ev.range.last + 1, "")
-                            } else {
-                                inputValue = TextFieldValue("")
+                            val numRange = SmartKeyboardAdvisor.findNumericTokenRangeAtCursor(currentText, cursorPos)
+                            when {
+                                ev != null -> replaceRangeAtCursor(ev.range.first, ev.range.last + 1, "")
+                                numRange != null -> replaceRangeAtCursor(numRange.first, numRange.last + 1, "")
+                                currentText.trim().all { it.isDigit() || it in ".+-*/×÷()% " } -> {
+                                    inputValue = TextFieldValue("")
+                                }
                             }
                         },
                         onEvaluate = { evaluateActiveMathInline() },
@@ -1022,12 +1036,14 @@ fun SmartEntryDock(
 @Composable
 private fun SuggestionChipItem(
     suggestion: SmartSuggestion,
+    account: Account?,
     primaryAccent: Color,
     dateAccent: Color,
     isEnterPrimary: Boolean = false,
     onClick: () -> Unit
 ) {
-    val accent = when (suggestion.kind) {
+    val accountTypeAccent = account?.let { accountTypeChipAccent(it.type) }
+    val accent = accountTypeAccent ?: when (suggestion.kind) {
         SuggestionKind.SOURCE_ACCOUNT -> primaryAccent
         SuggestionKind.TARGET_ACCOUNT -> IncomeGreen
         SuggestionKind.FOLDER_DRILLDOWN -> MaterialTheme.colorScheme.primary
@@ -1036,28 +1052,39 @@ private fun SuggestionChipItem(
         SuggestionKind.ACTION_HINT -> MaterialTheme.colorScheme.primary
     }
 
-    val containerColor = if (isEnterPrimary) GnuCashOrange else accent.copy(alpha = 0.15f)
-    val labelColor = if (isEnterPrimary) Color.White else MaterialTheme.colorScheme.onSurface
-    val subtitleColor = if (isEnterPrimary) Color.White.copy(alpha = 0.84f) else MaterialTheme.colorScheme.onSurfaceVariant
-    val iconTint = if (isEnterPrimary) Color.White else when (suggestion.kind) {
-        SuggestionKind.DATE_SHORTCUT -> dateAccent
-        else -> MaterialTheme.colorScheme.primary
+    val containerColor = if (isEnterPrimary) {
+        account?.let { accountTypeChipPrimaryFill(it.type) } ?: GnuCashOrange
+    } else {
+        accent.copy(alpha = 0.16f)
     }
+    val borderStroke = if (isEnterPrimary) {
+        BorderStroke(1.25.dp, Color.White.copy(alpha = 0.42f))
+    } else {
+        BorderStroke(1.dp, accent.copy(alpha = 0.36f))
+    }
+    val labelColor = if (isEnterPrimary) Color.White else MaterialTheme.colorScheme.onSurface
+    val subtitleColor = when {
+        isEnterPrimary -> Color.White.copy(alpha = 0.86f)
+        accountTypeAccent != null -> accountTypeAccent.copy(alpha = 0.92f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val iconTint = if (isEnterPrimary) Color.White else accent
 
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(10.dp),
         color = containerColor,
+        border = borderStroke,
         modifier = Modifier
             .heightIn(min = 36.dp)
-            .widthIn(max = if (isEnterPrimary) 196.dp else 164.dp)
+            .widthIn(max = if (isEnterPrimary) 204.dp else 172.dp)
             .tactilePress(0.95f)
             .testTag("suggestion_${suggestion.id}")
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             when (suggestion.kind) {
                 SuggestionKind.FOLDER_DRILLDOWN -> Icon(
@@ -1072,7 +1099,14 @@ private fun SuggestionChipItem(
                     tint = iconTint,
                     modifier = Modifier.size(13.dp)
                 )
-                else -> Unit
+                else -> if (accountTypeAccent != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (isEnterPrimary) Color.White.copy(alpha = 0.9f) else accountTypeAccent)
+                    )
+                }
             }
             Column(modifier = Modifier.weight(1f, fill = false)) {
                 Text(
@@ -1088,6 +1122,7 @@ private fun SuggestionChipItem(
                         text = suggestion.subtitle,
                         fontSize = 9.sp,
                         fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = if (accountTypeAccent != null) FontWeight.SemiBold else FontWeight.Normal,
                         color = subtitleColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1130,15 +1165,7 @@ private fun InlineCalculatorKeyboard(
     onEvaluate: () -> Unit,
     onAcceptPrimarySuggestion: () -> Unit
 ) {
-    val quickCurrencies = remember(isTurkish) {
-        if (isTurkish) {
-            listOf("₺" to "₺ ", "$" to "$ ", "€" to "€ ")
-        } else {
-            listOf("$" to "$ ", "€" to "€ ", "£" to "£ ")
-        }
-    }
-
-    // Unified GnuCash Pill Calculator Palette (matching TransactionEditorScreen)
+    // Simplified, currency-free pill numpad & inline math pad
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = GnuCashCalcBg,
@@ -1149,13 +1176,13 @@ private fun InlineCalculatorKeyboard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+                .padding(horizontal = 7.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Top Utility Strip: [ABC] + Currencies + Space + `= Result` or Enter-accept `↵` Pill
+            // Clean 3-Slot Top Bar: [ABC]  [   Space   ]  [= Result / ↵]
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -1163,42 +1190,20 @@ private fun InlineCalculatorKeyboard(
                     shape = RoundedCornerShape(50),
                     color = GnuCashGreen.copy(alpha = 0.28f),
                     modifier = Modifier
-                        .height(32.dp)
+                        .height(36.dp)
                         .testTag("calc_switch_text_button")
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     ) {
                         Text(
                             text = "ABC",
                             fontFamily = SpaceGroteskFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
+                            fontSize = 13.sp,
                             color = IncomeGreen
                         )
-                    }
-                }
-
-                quickCurrencies.forEach { (sym, ins) ->
-                    Surface(
-                        onClick = { onKey(ins) },
-                        shape = RoundedCornerShape(50),
-                        color = GnuCashCalcNumber,
-                        modifier = Modifier
-                            .height(32.dp)
-                            .width(36.dp)
-                            .testTag("calc_cur_$sym")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = sym,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = IncomeGreen
-                            )
-                        }
                     }
                 }
 
@@ -1207,16 +1212,20 @@ private fun InlineCalculatorKeyboard(
                     shape = RoundedCornerShape(50),
                     color = GnuCashCalcNumber,
                     modifier = Modifier
-                        .height(32.dp)
+                        .height(36.dp)
                         .weight(1f)
                         .testTag("calc_space_key")
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
                         Icon(
                             imageVector = Icons.Default.SpaceBar,
                             contentDescription = if (isTurkish) "Boşluk" else "Space",
                             tint = Color.White.copy(alpha = 0.78f),
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -1237,19 +1246,19 @@ private fun InlineCalculatorKeyboard(
                         else -> GnuCashCalcNumber
                     },
                     modifier = Modifier
-                        .height(32.dp)
+                        .height(36.dp)
                         .testTag(if (showAcceptSuggestion) "calc_accept_suggestion_button" else "calc_eval_button")
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     ) {
                         if (showAcceptSuggestion) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.KeyboardReturn,
                                 contentDescription = if (isTurkish) "İlk öneriyi ekle" else "Insert top suggestion",
                                 tint = Color.White,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         } else {
                             Text(
@@ -1265,7 +1274,7 @@ private fun InlineCalculatorKeyboard(
                 }
             }
 
-            // 4×5 Classic GnuCash Pill Keycap Grid (Compact 38.dp height so all 5 rows never clip)
+            // Clean 4×5 Pill Keycap Grid
             val rows = listOf(
                 listOf("AC", "()", "%", "÷"),
                 listOf("7", "8", "9", "×"),
@@ -1277,7 +1286,7 @@ private fun InlineCalculatorKeyboard(
             rows.forEach { rowKeys ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     rowKeys.forEach { key ->
                         val isOperator = key in setOf("÷", "×", "−", "+")
@@ -1306,7 +1315,7 @@ private fun InlineCalculatorKeyboard(
                             color = bg,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(38.dp)
+                                .height(40.dp)
                                 .tactilePress(0.92f)
                                 .testTag("calc_key_$key")
                         ) {

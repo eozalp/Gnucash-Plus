@@ -341,12 +341,13 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     private var screenBeforeEditor: AppScreen = AppScreen.ACCOUNTS
     private var screenBeforeSmartInput: AppScreen = AppScreen.ACCOUNTS
 
-    // Passcode security
+    // Passcode security (salted PBKDF2 hash persisted in backup-excluded security prefs; plaintext PIN never stored)
+    private val securityPrefs = application.getSharedPreferences("alvetak_security_prefs", Context.MODE_PRIVATE)
     private val _isLocked = MutableStateFlow(false)
     val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
 
-    private val _currentPin = MutableStateFlow<String?>(null)
-    val currentPin: StateFlow<String?> = _currentPin.asStateFlow()
+    private val _hasPin = MutableStateFlow(false)
+    val hasPin: StateFlow<Boolean> = _hasPin.asStateFlow()
 
     // Search & Filter
     private val _accountSearchQuery = MutableStateFlow("")
@@ -831,14 +832,31 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
-        val savedPin = sharedPrefs.getString("app_pin", null)
-        _currentPin.value = savedPin
-        if (!savedPin.isNullOrBlank()) {
+        // Transparently migrate any legacy plaintext PIN out of standard SharedPreferences into salted PBKDF2 hash
+        val legacyPlainPin = sharedPrefs.getString("app_pin", null)
+        if (!legacyPlainPin.isNullOrBlank()) {
+            val hashed = com.example.security.PinSecurityHelper.hashPin(legacyPlainPin)
+            securityPrefs.edit().putString("app_pin_hash", hashed).apply()
+            sharedPrefs.edit().remove("app_pin").apply()
+        }
+        val storedHash = securityPrefs.getString("app_pin_hash", null)
+        val pinConfigured = !storedHash.isNullOrBlank()
+        _hasPin.value = pinConfigured
+        if (pinConfigured) {
             _isLocked.value = true
         }
 
         viewModelScope.launch {
             repository.initializeIfNeeded(_language.value, _activeBook.value.ledgerCurrency)
+            val postedDue = runCatching { repository.processDueScheduledTransactions() }.getOrDefault(0)
+            if (postedDue > 0) {
+                markActiveBookDirty()
+                _fileSyncNotice.value = if (_language.value == AppLanguage.TURKISH) {
+                    "$postedDue vadesi gelen planlı işlem otomatik işlendi"
+                } else {
+                    "$postedDue due scheduled transaction(s) posted automatically"
+                }
+            }
             refreshParserGroundingCache()
             refreshBackupsAndIntegrity(createDailyIfDue = true)
             refreshGitHistory()
@@ -1365,6 +1383,15 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         _currentScreen.value = AppScreen.ACCOUNTS
         viewModelScope.launch {
             repository.initializeIfNeeded(_language.value, target.ledgerCurrency)
+            val postedDue = runCatching { repository.processDueScheduledTransactions() }.getOrDefault(0)
+            if (postedDue > 0) {
+                markActiveBookDirty()
+                _fileSyncNotice.value = if (_language.value == AppLanguage.TURKISH) {
+                    "$postedDue vadesi gelen planlı işlem otomatik işlendi"
+                } else {
+                    "$postedDue due scheduled transaction(s) posted automatically"
+                }
+            }
             refreshParserGroundingCache()
             refreshBackupsAndIntegrity(createDailyIfDue = true)
             refreshGitHistory()
@@ -1830,7 +1857,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     // --- Passcode Lock ---
     fun unlock(pin: String): Boolean {
-        if (pin == _currentPin.value) {
+        val storedHash = securityPrefs.getString("app_pin_hash", null)
+        if (com.example.security.PinSecurityHelper.verifyPin(pin, storedHash)) {
             _isLocked.value = false
             return true
         }
@@ -1838,15 +1866,21 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setPin(newPin: String?) {
-        _currentPin.value = newPin
-        sharedPrefs.edit().putString("app_pin", newPin).apply()
-        if (newPin == null) {
+        if (newPin.isNullOrBlank()) {
+            securityPrefs.edit().remove("app_pin_hash").apply()
+            sharedPrefs.edit().remove("app_pin").apply()
+            _hasPin.value = false
             _isLocked.value = false
+        } else {
+            val hashed = com.example.security.PinSecurityHelper.hashPin(newPin)
+            securityPrefs.edit().putString("app_pin_hash", hashed).apply()
+            sharedPrefs.edit().remove("app_pin").apply()
+            _hasPin.value = true
         }
     }
 
     fun lockApp() {
-        if (!_currentPin.value.isNullOrBlank()) {
+        if (_hasPin.value) {
             _isLocked.value = true
         }
     }
@@ -1924,18 +1958,25 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     ?: parsedBook.detectedCurrencies.firstOrNull()
                     ?: _activeBook.value.ledgerCurrency
 
+                val isSqliteSource = parsedBook.formatLabel.equals("GnuCash SQLite", ignoreCase = true)
+                val isWritableGnuCashXml = parsedBook.formatLabel.equals("GnuCash XML", ignoreCase = true)
+
                 val targetBook = if (openAsNewBook) {
-                    val existingLinked = bookManager.findBookByLinkedUri(uri.toString())
+                    val existingLinked = if (isWritableGnuCashXml) bookManager.findBookByLinkedUri(uri.toString()) else null
                     val chosen = existingLinked ?: bookManager.createBook(
                         name = deriveBookTitleFromFileName(fileName),
                         ledgerCurrency = detectedBookCurrency,
-                        linkedFileUri = uri.toString(),
-                        linkedFileName = fileName ?: getDisplayNameForUri(uri),
-                        linkedFileIsGzip = parsedBook.wasGzip ||
-                            (fileName?.lowercase(Locale.US)?.let { it.endsWith(".gnucash") || it.endsWith(".gnca") } == true),
-                        lastSyncedAt = System.currentTimeMillis(),
-                        linkedFileSha256 = sourceSha256,
-                        linkedFileSize = if (measuredSize > 0L) measuredSize else fileSize
+                        linkedFileUri = if (isWritableGnuCashXml) uri.toString() else null,
+                        linkedFileName = if (isWritableGnuCashXml) (fileName ?: getDisplayNameForUri(uri)) else null,
+                        linkedFileIsGzip = isWritableGnuCashXml && (
+                            parsedBook.wasGzip ||
+                                (fileName?.lowercase(Locale.US)?.let { it.endsWith(".gnucash") || it.endsWith(".gnca") } == true)
+                            ),
+                        lastSyncedAt = if (isWritableGnuCashXml) System.currentTimeMillis() else 0L,
+                        linkedFileSha256 = if (isWritableGnuCashXml) sourceSha256 else null,
+                        linkedFileSize = if (isWritableGnuCashXml) {
+                            if (measuredSize > 0L) measuredSize else fileSize
+                        } else 0L
                     )
                     bookManager.setActiveBookId(chosen.id)
                     _books.value = bookManager.getBooks()
@@ -1991,9 +2032,13 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 }
 
                 val lowerName = (fileName ?: "").lowercase(Locale.US)
-                val isGnuCashFile = parsedBook.formatLabel.startsWith("GnuCash") ||
-                    lowerName.endsWith(".gnucash") || lowerName.endsWith(".gnca") || lowerName.endsWith(".xml")
-                if (isGnuCashFile && (openAsNewBook || effectiveMode == ImportMode.REPLACE_LEDGER)) {
+                if (isSqliteSource) {
+                    _fileSyncNotice.value = if (_language.value == AppLanguage.TURKISH) {
+                        "GnuCash SQLite veritabanı salt okunur olarak içe aktarıldı (masaüstü dosyanız korunur)."
+                    } else {
+                        "GnuCash SQLite imported read-only to protect your original desktop database."
+                    }
+                } else if (isWritableGnuCashXml && (openAsNewBook || effectiveMode == ImportMode.REPLACE_LEDGER)) {
                     val isGzipFormat = parsedBook.wasGzip || lowerName.endsWith(".gnucash") || lowerName.endsWith(".gnca")
                     val updated = bookManager.updateBookLink(
                         bookId = targetBook.id,
@@ -2970,10 +3015,26 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun deleteAccount(accountId: String) {
+    fun deleteAccount(
+        accountId: String,
+        onResult: ((com.example.data.repository.AccountDeleteResult) -> Unit)? = null
+    ) {
         viewModelScope.launch {
-            repository.deleteAccount(accountId)
-            markActiveBookDirty()
+            val result = repository.deleteAccount(accountId)
+            when (result) {
+                is com.example.data.repository.AccountDeleteResult.Deleted -> {
+                    markActiveBookDirty()
+                }
+                is com.example.data.repository.AccountDeleteResult.BlockedHasChildren -> {
+                    _fileSyncNotice.value = if (_language.value == AppLanguage.TURKISH) {
+                        "\"${result.accountName}\" altında ${result.childCount} alt hesap var. Önce alt hesapları silin veya taşıyın."
+                    } else {
+                        "\"${result.accountName}\" has ${result.childCount} sub-account(s). Delete or move them first."
+                    }
+                }
+                com.example.data.repository.AccountDeleteResult.NotFound -> Unit
+            }
+            onResult?.invoke(result)
         }
     }
 
@@ -2989,25 +3050,43 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         transactionNumber: String = ""
     ) {
         viewModelScope.launch {
-            repository.saveSimpleTransfer(
-                id = id,
-                title = title,
-                timestamp = timestamp,
-                note = note,
-                fromAccountId = fromAccountId,
-                toAccountId = toAccountId,
-                amountCents = amountCents,
-                currencyCode = currencyCode,
-                transactionNumber = transactionNumber
-            )
-            markActiveBookDirty()
+            try {
+                repository.saveSimpleTransfer(
+                    id = id,
+                    title = title,
+                    timestamp = timestamp,
+                    note = note,
+                    fromAccountId = fromAccountId,
+                    toAccountId = toAccountId,
+                    amountCents = amountCents,
+                    currencyCode = currencyCode,
+                    transactionNumber = transactionNumber
+                )
+                markActiveBookDirty()
+            } catch (e: IllegalArgumentException) {
+                AppDebugLog.w("Ledger", "Rejected invalid transfer: ${e.message}")
+                _fileSyncNotice.value = if (_language.value == AppLanguage.TURKISH) {
+                    "Geçersiz işlem: tutar pozitif olmalı ve kaynak/hedef hesaplar farklı olmalıdır."
+                } else {
+                    "Invalid transaction: amount must be positive and accounts must differ."
+                }
+            }
         }
     }
 
     fun saveMultiSplitTransaction(txn: TransactionWithSplits) {
         viewModelScope.launch {
-            repository.saveTransaction(txn)
-            markActiveBookDirty()
+            try {
+                repository.saveTransaction(txn)
+                markActiveBookDirty()
+            } catch (e: IllegalArgumentException) {
+                AppDebugLog.w("Ledger", "Rejected unbalanced split transaction: ${e.message}")
+                _fileSyncNotice.value = if (_language.value == AppLanguage.TURKISH) {
+                    "İşlem kaydedilemedi: borç ve alacak tutarları eşit olmalıdır."
+                } else {
+                    "Cannot save transaction: debits and credits must balance."
+                }
+            }
         }
     }
 

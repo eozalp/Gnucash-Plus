@@ -126,6 +126,12 @@ data class ExportPreviewResult(
     val splitsCount: Int
 )
 
+sealed class AccountDeleteResult {
+    data class Deleted(val accountName: String, val deletedTransactionsCount: Int) : AccountDeleteResult()
+    data class BlockedHasChildren(val accountName: String, val childCount: Int) : AccountDeleteResult()
+    data object NotFound : AccountDeleteResult()
+}
+
 private class CountingOutputStream(out: OutputStream) : FilterOutputStream(out) {
     @Volatile
     var bytesWritten: Long = 0L
@@ -927,6 +933,10 @@ class GnuCashRepository(
         currencyCode: String = SupportedCurrencies.DEFAULT_CODE,
         transactionNumber: String = ""
     ) = withContext(Dispatchers.IO) {
+        require(amountCents > 0L) { "Transfer amount must be positive." }
+        require(fromAccountId.isNotBlank() && toAccountId.isNotBlank()) { "Source and destination accounts are required." }
+        require(fromAccountId != toAccountId) { "Source and destination accounts must be different." }
+
         val ratesMap = getRatesMap()
         val fromAcc = dao.getAccountById(fromAccountId)
         val toAcc = dao.getAccountById(toAccountId)
@@ -993,6 +1003,16 @@ class GnuCashRepository(
     }
 
     suspend fun saveTransaction(txn: TransactionWithSplits) = withContext(Dispatchers.IO) {
+        require(txn.splits.size >= 2) {
+            "Double-entry violation: a transaction must have at least 2 splits."
+        }
+        require(txn.splits.all { it.amountCents >= 0L && it.valueCents >= 0L }) {
+            "Split amounts and values must be non-negative."
+        }
+        require(txn.isBalanced) {
+            "Double-entry violation: debits and credits must balance."
+        }
+
         val beforeTxnEntity = dao.getTransactionById(txn.id)
         val beforeSplits = if (beforeTxnEntity != null) dao.getSplitsForTransaction(txn.id) else emptyList()
         val beforeSnap = beforeTxnEntity?.let { TransactionSnapshot(it, beforeSplits) }
@@ -1194,24 +1214,57 @@ class GnuCashRepository(
         }
     }
 
-    suspend fun deleteAccount(accountId: String) = withContext(Dispatchers.IO) {
-        val acc = dao.getAccountById(accountId) ?: return@withContext
-        dao.deleteAccount(acc)
+    suspend fun deleteAccount(accountId: String): AccountDeleteResult = withContext(Dispatchers.IO) {
+        val acc = dao.getAccountById(accountId) ?: return@withContext AccountDeleteResult.NotFound
+        val childCount = dao.getChildAccountCount(accountId)
+        if (childCount > 0) {
+            return@withContext AccountDeleteResult.BlockedHasChildren(acc.name, childCount)
+        }
+
+        val affectedTxnIds = dao.getTransactionIdsForAccount(accountId)
+        val deletedTxnOps = mutableListOf<LedgerDiffOp>()
+
+        val deleteBlock: suspend () -> Unit = {
+            for (txnId in affectedTxnIds) {
+                val txnEntity = dao.getTransactionById(txnId) ?: continue
+                val txnSplits = dao.getSplitsForTransaction(txnId)
+                dao.deleteSplitsForTransaction(txnId)
+                dao.deleteTransactionById(txnId)
+                deletedTxnOps.add(
+                    LedgerDiffOp(
+                        entityKind = DiffEntityKind.TRANSACTION,
+                        entityId = txnId,
+                        opKind = DiffOpKind.DELETE,
+                        summaryLabel = formatTxnDiffLabel(txnEntity, txnSplits),
+                        beforeTxn = TransactionSnapshot(txnEntity, txnSplits),
+                        afterTxn = null
+                    )
+                )
+            }
+            dao.deleteAccount(acc)
+        }
+
+        if (db != null) {
+            db.withTransaction { deleteBlock() }
+        } else {
+            deleteBlock()
+        }
+
         val label = "${acc.name} (${acc.currency})"
+        val allOps = deletedTxnOps + LedgerDiffOp(
+            entityKind = DiffEntityKind.ACCOUNT,
+            entityId = acc.id,
+            opKind = DiffOpKind.DELETE,
+            summaryLabel = label,
+            beforeAccount = acc,
+            afterAccount = null
+        )
         recordDiffCommit(
             origin = CommitOrigin.LOCAL_EDIT,
-            message = "- $label",
-            ops = listOf(
-                LedgerDiffOp(
-                    entityKind = DiffEntityKind.ACCOUNT,
-                    entityId = acc.id,
-                    opKind = DiffOpKind.DELETE,
-                    summaryLabel = label,
-                    beforeAccount = acc,
-                    afterAccount = null
-                )
-            )
+            message = if (deletedTxnOps.isEmpty()) "- $label" else "- $label (+${deletedTxnOps.size} txns)",
+            ops = allOps
         )
+        AccountDeleteResult.Deleted(acc.name, deletedTxnOps.size)
     }
 
     suspend fun updateSplitReconciledState(splitId: String, nextState: String) = withContext(Dispatchers.IO) {
@@ -1269,6 +1322,9 @@ class GnuCashRepository(
     suspend fun executeScheduledTransaction(schedId: String) = withContext(Dispatchers.IO) {
         val scheds = dao.getAllScheduledTransactions()
         val sched = scheds.firstOrNull { it.id == schedId } ?: return@withContext
+        if (dao.getAccountById(sched.fromAccountId) == null || dao.getAccountById(sched.toAccountId) == null) {
+            return@withContext
+        }
 
         val now = System.currentTimeMillis()
         saveSimpleTransfer(
@@ -1281,8 +1337,56 @@ class GnuCashRepository(
             currencyCode = sched.currencyCode
         )
 
-        val nextDate = now + (sched.frequency.approxDays * 86400000L)
+        var nextDate = sched.frequency.nextRunDateFrom(sched.nextRunDate.takeIf { it > 0L } ?: now)
+        var guard = 0
+        while (nextDate <= now && guard < 120) {
+            nextDate = sched.frequency.nextRunDateFrom(nextDate)
+            guard++
+        }
         dao.updateScheduledTransaction(sched.copy(lastRunDate = now, nextRunDate = nextDate))
+    }
+
+    /**
+     * Automatically posts any enabled scheduled transactions whose [nextRunDate] has arrived,
+     * advancing each schedule using true Gregorian calendar intervals without drifting.
+     */
+    suspend fun processDueScheduledTransactions(nowMs: Long = System.currentTimeMillis()): Int = withContext(Dispatchers.IO) {
+        val dueList = dao.getDueScheduledTransactions(nowMs)
+        if (dueList.isEmpty()) return@withContext 0
+        var executedCount = 0
+
+        for (sched in dueList) {
+            if (sched.amountCents <= 0L || sched.fromAccountId == sched.toAccountId) continue
+            if (dao.getAccountById(sched.fromAccountId) == null || dao.getAccountById(sched.toAccountId) == null) {
+                continue
+            }
+            var runDate = sched.nextRunDate
+            var lastPostedDate = sched.lastRunDate
+            var runsForThisSchedule = 0
+            while (runDate <= nowMs && runsForThisSchedule < 12) {
+                saveSimpleTransfer(
+                    title = sched.templateTitle,
+                    timestamp = runDate,
+                    note = sched.note.ifBlank { "Scheduled" },
+                    fromAccountId = sched.fromAccountId,
+                    toAccountId = sched.toAccountId,
+                    amountCents = sched.amountCents,
+                    currencyCode = sched.currencyCode
+                )
+                lastPostedDate = runDate
+                executedCount++
+                runsForThisSchedule++
+                runDate = sched.frequency.nextRunDateFrom(runDate)
+            }
+            // If schedule was extremely overdue (>12 cycles), skip ahead past now so it doesn't loop forever
+            var advanceGuard = 0
+            while (runDate <= nowMs && advanceGuard < 120) {
+                runDate = sched.frequency.nextRunDateFrom(runDate)
+                advanceGuard++
+            }
+            dao.updateScheduledTransaction(sched.copy(lastRunDate = lastPostedDate, nextRunDate = runDate))
+        }
+        executedCount
     }
 
     // --- Streaming Export Engine ---

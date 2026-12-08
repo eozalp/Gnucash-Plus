@@ -115,3 +115,28 @@ fun resolveAccountHeaderBarColor(account: Account?): Color {
         AccountType.ASSET -> GnuCashGreen
     }
 }
+
+/**
+ * Distinct semantic accent color per [AccountType] for Smart Entry suggestion chips,
+ * inline quick-pickers, and live preview account badges.
+ */
+fun accountTypeChipAccent(type: AccountType): Color = when (type) {
+    AccountType.ASSET -> AssetTeal              // Teal (Cash, Bank, Assets)
+    AccountType.LIABILITY -> LiabilityOrange    // Amber/Orange (Credit Cards, Debts)
+    AccountType.EXPENSE -> ExpenseRed           // Crisp Red (Expenses)
+    AccountType.INCOME -> IncomeGreen           // Emerald Green (Income)
+    AccountType.EQUITY -> Color(0xFF9575CD)     // Soft Violet (Equity / Opening Balances)
+}
+
+/**
+ * High-contrast solid fill (WCAG AA with white foreground text) for the leftmost
+ * Enter-armed account chip in Smart Entry, preserving each [AccountType]'s color identity.
+ */
+fun accountTypeChipPrimaryFill(type: AccountType): Color = when (type) {
+    AccountType.ASSET -> Color(0xFF00796B)      // Deep Teal
+    AccountType.LIABILITY -> Color(0xFFD84315)  // Deep Burnt Orange
+    AccountType.EXPENSE -> Color(0xFFC62828)    // Deep Red
+    AccountType.INCOME -> GnuCashGreen          // Deep Forest Green
+    AccountType.EQUITY -> Color(0xFF5E35B1)     // Deep Violet
+}
+

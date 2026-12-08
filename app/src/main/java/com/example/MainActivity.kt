@@ -246,7 +246,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 MyApplicationTheme(darkTheme = useDarkTheme) {
                     val isLocked by viewModel.isLocked.collectAsStateWithLifecycle()
-                    val currentPin by viewModel.currentPin.collectAsStateWithLifecycle()
+                    val hasPin by viewModel.hasPin.collectAsStateWithLifecycle()
 
                     AnimatedContent(
                         targetState = isLocked,
@@ -655,15 +655,13 @@ class MainActivity : ComponentActivity() {
                                                     )
                                                 }
                                             ) { mainTabPadding ->
-                                                AnimatedContent(
-                                                    targetState = lastMainTabScreen,
-                                                    transitionSpec = { AlvetakMotion.drawerDestinationTransition() },
+                                                Box(
                                                     modifier = Modifier
                                                         .fillMaxSize()
                                                         .padding(mainTabPadding)
-                                                        .consumeWindowInsets(mainTabPadding),
-                                                    label = "MainTabsTransition"
-                                                ) { tabScreen ->
+                                                        .consumeWindowInsets(mainTabPadding)
+                                                ) {
+                                                    val tabScreen = lastMainTabScreen
                                                     when (tabScreen) {
                                                         AppScreen.ACCOUNTS -> {
                                                             AccountsScreen(
@@ -697,9 +695,16 @@ class MainActivity : ComponentActivity() {
                                                                     viewModel.saveAccount(it)
                                                                     showFeedback("Hesap kaydedildi", "Account saved")
                                                                 },
-                                                                onDeleteAccount = {
-                                                                    viewModel.deleteAccount(it)
-                                                                    showFeedback("Hesap silindi", "Account deleted", allowUndo = true)
+                                                                onDeleteAccount = { accId ->
+                                                                    viewModel.deleteAccount(accId) { result ->
+                                                                        if (result is com.example.data.repository.AccountDeleteResult.Deleted) {
+                                                                            showFeedback(
+                                                                                if (result.deletedTransactionsCount > 0) "Hesap ve ${result.deletedTransactionsCount} işlem silindi" else "Hesap silindi",
+                                                                                if (result.deletedTransactionsCount > 0) "Account & ${result.deletedTransactionsCount} txn(s) deleted" else "Account deleted",
+                                                                                allowUndo = true
+                                                                            )
+                                                                        }
+                                                                    }
                                                                 },
                                                                 financialPulse = homeFinancialPulse,
                                                                 activeBook = activeBook,
@@ -794,7 +799,7 @@ class MainActivity : ComponentActivity() {
                                                                                 }
                                                                             }
 
-                                                                            if (!currentPin.isNullOrBlank()) {
+                                                                            if (hasPin) {
                                                                                 IconButton(
                                                                                     onClick = {
                                                                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -942,6 +947,24 @@ class MainActivity : ComponentActivity() {
                                                         )
                                                         showFeedback("İşlem çoğaltıldı", "Transaction duplicated", allowUndo = true)
                                                     },
+                                                    onMoveTransaction = { orig, fromAccId, targetAccId ->
+                                                        val targetAcc = flatAccounts.firstOrNull { it.id == targetAccId }
+                                                        if (targetAcc != null && fromAccId != targetAccId) {
+                                                            val moved = orig.copy(
+                                                                splits = orig.splits.map { s ->
+                                                                    if (s.accountId == fromAccId) {
+                                                                        s.copy(accountId = targetAccId)
+                                                                    } else s
+                                                                }
+                                                            )
+                                                            viewModel.saveMultiSplitTransaction(moved)
+                                                            showFeedback(
+                                                                "İşlem taşındı: ${targetAcc.name}",
+                                                                "Moved to ${targetAcc.name}",
+                                                                allowUndo = true
+                                                            )
+                                                        }
+                                                    },
                                                     onToggleReconciliation = {
                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         viewModel.toggleReconciledState(it)
@@ -950,10 +973,17 @@ class MainActivity : ComponentActivity() {
                                                         viewModel.saveAccount(it)
                                                         showFeedback("Hesap kaydedildi", "Account saved")
                                                     },
-                                                    onDeleteAccount = {
-                                                        viewModel.deleteAccount(it)
-                                                        viewModel.navigateUpFromAccountRegister()
-                                                        showFeedback("Hesap silindi", "Account deleted", allowUndo = true)
+                                                    onDeleteAccount = { accId ->
+                                                        viewModel.deleteAccount(accId) { result ->
+                                                            if (result is com.example.data.repository.AccountDeleteResult.Deleted) {
+                                                                viewModel.navigateUpFromAccountRegister()
+                                                                showFeedback(
+                                                                    if (result.deletedTransactionsCount > 0) "Hesap ve ${result.deletedTransactionsCount} işlem silindi" else "Hesap silindi",
+                                                                    if (result.deletedTransactionsCount > 0) "Account & ${result.deletedTransactionsCount} txn(s) deleted" else "Account deleted",
+                                                                    allowUndo = true
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 )
                                             }
@@ -975,20 +1005,14 @@ class MainActivity : ComponentActivity() {
                                                                 AppScreen.SETTINGS -> appStrings.titleSettings
                                                                 else -> appStrings.titleAccounts
                                                             }
-                                                            AnimatedContent(
-                                                                targetState = titleText,
-                                                                transitionSpec = { AlvetakMotion.titleSwapTransition() },
-                                                                label = "TopBarTitleTransition"
-                                                            ) { label ->
-                                                                Text(
-                                                                    text = label,
-                                                                    color = Color.White,
-                                                                    fontSize = 20.sp,
-                                                                    fontWeight = FontWeight.Medium,
-                                                                    maxLines = 1,
-                                                                    overflow = TextOverflow.Ellipsis
-                                                                )
-                                                            }
+                                                            Text(
+                                                                text = titleText,
+                                                                color = Color.White,
+                                                                fontSize = 20.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
                                                         },
                                                         navigationIcon = {
                                                             IconButton(
@@ -1035,7 +1059,7 @@ class MainActivity : ComponentActivity() {
                                                                 }
                                                             }
 
-                                                            if (!currentPin.isNullOrBlank()) {
+                                                            if (hasPin) {
                                                                 IconButton(
                                                                     onClick = {
                                                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1055,17 +1079,14 @@ class MainActivity : ComponentActivity() {
                                                     )
                                                 }
                                             ) { innerPadding ->
-                                                AnimatedContent(
-                                                    targetState = lastSecondaryScreen,
-                                                    transitionSpec = { AlvetakMotion.drawerDestinationTransition() },
+                                                Box(
                                                     modifier = Modifier
                                                         .fillMaxSize()
                                                         .padding(innerPadding)
                                                         .consumeWindowInsets(innerPadding)
-                                                        .imePadding(),
-                                                    label = "SecondaryScreenTransition"
-                                                ) { screen ->
-                                                    when (screen) {
+                                                        .imePadding()
+                                                ) {
+                                                    when (lastSecondaryScreen) {
                                                         AppScreen.SCHEDULED -> {
                                                             ScheduledScreen(
                                                                 scheduledTransactions = scheduledTransactions,
@@ -1151,7 +1172,7 @@ class MainActivity : ComponentActivity() {
                                                                 onToggleHideBalances = { viewModel.toggleHideBalances() },
                                                                 biometricEnabled = biometricEnabled,
                                                                 onBiometricEnabledChange = { viewModel.setBiometricEnabled(it) },
-                                                                hasPin = !currentPin.isNullOrBlank(),
+                                                                hasPin = hasPin,
                                                                 onSetPin = { pin -> viewModel.setPin(pin) },
                                                                 onResetData = { viewModel.resetToDefaultLedger() }
                                                             )

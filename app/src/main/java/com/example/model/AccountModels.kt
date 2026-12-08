@@ -23,7 +23,23 @@ enum class RecurrenceFrequency(val displayName: String, val approxDays: Int) {
     WEEKLY("Weekly", 7),
     BIWEEKLY("Bi-Weekly", 14),
     MONTHLY("Monthly", 30),
-    YEARLY("Yearly", 365)
+    YEARLY("Yearly", 365);
+
+    /**
+     * Advances [anchorMs] using true Gregorian calendar rules so monthly/yearly schedules
+     * preserve their calendar day instead of drifting by 30/365-day approximations.
+     */
+    fun nextRunDateFrom(anchorMs: Long): Long {
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = anchorMs }
+        when (this) {
+            DAILY -> cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+            WEEKLY -> cal.add(java.util.Calendar.WEEK_OF_YEAR, 1)
+            BIWEEKLY -> cal.add(java.util.Calendar.WEEK_OF_YEAR, 2)
+            MONTHLY -> cal.add(java.util.Calendar.MONTH, 1)
+            YEARLY -> cal.add(java.util.Calendar.YEAR, 1)
+        }
+        return cal.timeInMillis
+    }
 }
 
 enum class VoiceMemoStatus {
