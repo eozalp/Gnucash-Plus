@@ -172,6 +172,7 @@ fun SettingsScreen(
 
     var showPinDialog by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showUnlinkConfirm by remember { mutableStateOf(false) }
     var showRatesDialog by remember { mutableStateOf(false) }
     var showCreateCurrencyDialog by remember { mutableStateOf(false) }
 
@@ -368,7 +369,7 @@ fun SettingsScreen(
                                 }
                             }
                             IconButton(
-                                onClick = onUnlinkDriveFile,
+                                onClick = { showUnlinkConfirm = true },
                                 modifier = Modifier.testTag("settings_unlink_drive")
                             ) {
                                 Icon(
@@ -1210,6 +1211,49 @@ fun SettingsScreen(
             }
         ) {
             Text(strings.resetConfirmBody, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
+        }
+    }
+
+    if (showUnlinkConfirm) {
+        AlvetakBottomSheet(
+            onDismissRequest = { showUnlinkConfirm = false },
+            title = if (isTr) "Dosya Bağlantısını Kaldır" else "Unmount Linked File",
+            titleIcon = Icons.Default.LinkOff,
+            titleIconTint = ExpenseRed,
+            footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        onClick = { showUnlinkConfirm = false },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Button(
+                        onClick = {
+                            onUnlinkDriveFile()
+                            showUnlinkConfirm = false
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (isTr) "Bağlantıyı Kes" else "Unmount", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        ) {
+            Text(
+                text = if (isTr) {
+                    "\"${activeBook.linkedFileName ?: "ledger.gnucash"}\" dosyasıyla bağlantıyı kaldırmak istediğinizden emin misiniz? Yerel defter verileriniz korunur."
+                } else {
+                    "Are you sure you want to unlink \"${activeBook.linkedFileName ?: "ledger.gnucash"}\"? Your local ledger data will be kept."
+                },
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 14.sp
+            )
         }
     }
 }

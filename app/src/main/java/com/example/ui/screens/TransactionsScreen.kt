@@ -25,9 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Receipt
@@ -48,11 +46,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -121,7 +116,7 @@ fun TransactionsScreen(
     onSaveTransactionSimple: (String, Long, String, String, String, Long, String, String) -> Unit,
     onSaveTransactionSplits: (TransactionWithSplits) -> Unit,
     onDeleteTransaction: (String) -> Unit,
-    onToggleReconciliation: (Split) -> Unit,
+    onToggleReconciliation: (Split) -> Unit = {},
     onOpenTransactionEditor: ((contextAccountId: String?, editingTransaction: TransactionWithSplits?) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -133,9 +128,8 @@ fun TransactionsScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var showAccountFilterPicker by remember { mutableStateOf(false) }
     var txnToDelete by remember { mutableStateOf<TransactionWithSplits?>(null) }
-    var reconcileFilter by remember { mutableStateOf<String?>(null) }
     val expandedTxns = remember { mutableStateMapOf<String, Boolean>() }
-    var visibleCount by remember(searchQuery, filterAccountId, reconcileFilter) { mutableIntStateOf(100) }
+    var visibleCount by remember(searchQuery, filterAccountId) { mutableIntStateOf(100) }
 
     val usableAccounts = remember(flatAccounts) { flatAccounts.filter { !it.isPlaceholder } }
     val accountMap = remember(flatAccounts) { flatAccounts.associateBy { it.id } }
@@ -159,20 +153,8 @@ fun TransactionsScreen(
         memo
     }
 
-    val filteredByReconcile = remember(transactions, reconcileFilter, filterAccountId) {
-        if (reconcileFilter == null) transactions
-        else transactions.filter { txn ->
-            val relevantSplit = filterAccountId?.let { id -> txn.splits.firstOrNull { it.accountId == id } }
-            if (relevantSplit != null) {
-                relevantSplit.reconciledState.equals(reconcileFilter, ignoreCase = true)
-            } else {
-                txn.splits.any { it.reconciledState.equals(reconcileFilter, ignoreCase = true) }
-            }
-        }
-    }
-
-    val displayedTransactions = remember(filteredByReconcile, visibleCount) {
-        if (filteredByReconcile.size <= visibleCount) filteredByReconcile else filteredByReconcile.take(visibleCount)
+    val displayedTransactions = remember(transactions, visibleCount) {
+        if (transactions.size <= visibleCount) transactions else transactions.take(visibleCount)
     }
 
     val groupedDays = remember(displayedTransactions, activeFilterAccount, accountMap, baseCurrency, ratesMap, strings.language) {
@@ -289,29 +271,11 @@ fun TransactionsScreen(
                                 modifier = Modifier.testTag("transactions_clear_account_filter")
                             )
                         }
-
-                        val filters = listOf(
-                            null to (if (isTr) "Tümü (${transactions.size})" else "All (${transactions.size})"),
-                            "n" to (if (isTr) "Bekliyor (n)" else "New (n)"),
-                            "c" to (if (isTr) "Onaylı (c)" else "Cleared (c)"),
-                            "y" to (if (isTr) "Mutabık (y)" else "Reconciled (y)")
-                        )
-                        filters.forEach { (code, label) ->
-                            FilterChip(
-                                selected = reconcileFilter == code,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    reconcileFilter = code
-                                },
-                                label = { Text(label, fontSize = 12.sp) },
-                                modifier = Modifier.testTag("ledger_reconcile_filter_${code ?: "all"}")
-                            )
-                        }
                     }
                 }
             }
 
-            if (filteredByReconcile.isEmpty()) {
+            if (transactions.isEmpty()) {
                 item(key = "ledger_empty") {
                     Box(
                         modifier = Modifier
@@ -357,12 +321,8 @@ fun TransactionsScreen(
 
                     items(dayGroup.transactions, key = { it.id }) { txn ->
                         val isExpanded = expandedTxns[txn.id] == true
-                        val primarySplit = remember(txn, filterAccountId) {
-                            filterAccountId?.let { id -> txn.splits.firstOrNull { it.accountId == id } }
-                                ?: txn.splits.firstOrNull()
-                        }
 
-                        SwipeableLedgerTransactionRow(
+                        LedgerTransactionCard(
                             transaction = txn,
                             contextAccount = activeFilterAccount,
                             accountMap = accountMap,
@@ -400,12 +360,7 @@ fun TransactionsScreen(
                                 )
                                 onSaveTransactionSplits(duplicated)
                             },
-                            onToggleReconcile = {
-                                primarySplit?.let { onToggleReconciliation(it) }
-                            },
-                            onToggleSplitReconcile = onToggleReconciliation,
-                            onSwipeDelete = { onDeleteTransaction(txn.id) },
-                            onMenuDelete = { txnToDelete = txn },
+                            onDelete = { txnToDelete = txn },
                             modifier = Modifier.animateItem(
                                 placementSpec = AlvetakMotion.itemPlacementSpring()
                             )
@@ -414,7 +369,7 @@ fun TransactionsScreen(
                 }
             }
 
-            if (displayedTransactions.size < filteredByReconcile.size) {
+            if (displayedTransactions.size < transactions.size) {
                 item(key = "load_more_txns") {
                     Column(
                         modifier = Modifier
@@ -427,7 +382,7 @@ fun TransactionsScreen(
                             text = String.format(
                                 strings.showingRecordsFormat,
                                 displayedTransactions.size,
-                                filteredByReconcile.size
+                                transactions.size
                             ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -593,120 +548,6 @@ private fun LedgerDateSectionHeader(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SwipeableLedgerTransactionRow(
-    transaction: TransactionWithSplits,
-    contextAccount: Account?,
-    accountMap: Map<String, Account>,
-    fullPathMap: Map<String, String>,
-    viewCurrency: String,
-    ratesMap: Map<String, Double>,
-    language: AppLanguage,
-    isExpanded: Boolean,
-    onClick: () -> Unit,
-    onEdit: () -> Unit,
-    onToggleDetails: () -> Unit,
-    onDuplicate: () -> Unit,
-    onToggleReconcile: () -> Unit,
-    onToggleSplitReconcile: (Split) -> Unit,
-    onSwipeDelete: () -> Unit,
-    onMenuDelete: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val isTr = language == AppLanguage.TURKISH
-    val haptic = LocalHapticFeedback.current
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            when (value) {
-                SwipeToDismissBoxValue.StartToEnd -> {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleReconcile()
-                    false
-                }
-                SwipeToDismissBoxValue.EndToStart -> {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onSwipeDelete()
-                    true
-                }
-                SwipeToDismissBoxValue.Settled -> false
-            }
-        }
-    )
-
-    SwipeToDismissBox(
-        state = dismissState,
-        modifier = modifier.fillMaxWidth(),
-        backgroundContent = {
-            val direction = dismissState.dismissDirection
-            val bgColor = when (direction) {
-                SwipeToDismissBoxValue.StartToEnd -> IncomeGreen.copy(alpha = 0.85f)
-                SwipeToDismissBoxValue.EndToStart -> ExpenseRed.copy(alpha = 0.88f)
-                else -> Color.Transparent
-            }
-            val align = when (direction) {
-                SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
-                SwipeToDismissBoxValue.EndToStart -> Alignment.CenterEnd
-                else -> Alignment.Center
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(bgColor)
-                    .padding(horizontal = 20.dp),
-                contentAlignment = align
-            ) {
-                if (direction == SwipeToDismissBoxValue.StartToEnd) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                        Text(
-                            text = if (isTr) "Mutabakat" else "Reconcile",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
-                    }
-                } else if (direction == SwipeToDismissBoxValue.EndToStart) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = if (isTr) "Sil" else "Delete",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
-                        Icon(Icons.Default.Delete, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                    }
-                }
-            }
-        }
-    ) {
-        LedgerTransactionCard(
-            transaction = transaction,
-            contextAccount = contextAccount,
-            accountMap = accountMap,
-            fullPathMap = fullPathMap,
-            viewCurrency = viewCurrency,
-            ratesMap = ratesMap,
-            language = language,
-            isExpanded = isExpanded,
-            onClick = onClick,
-            onEdit = onEdit,
-            onToggleDetails = onToggleDetails,
-            onDuplicate = onDuplicate,
-            onToggleReconcile = onToggleReconcile,
-            onToggleSplitReconcile = onToggleSplitReconcile,
-            onDelete = onMenuDelete
-        )
-    }
-}
-
 @Composable
 private fun LedgerTransactionCard(
     transaction: TransactionWithSplits,
@@ -721,8 +562,6 @@ private fun LedgerTransactionCard(
     onEdit: () -> Unit,
     onToggleDetails: () -> Unit,
     onDuplicate: () -> Unit,
-    onToggleReconcile: () -> Unit,
-    onToggleSplitReconcile: (Split) -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -803,13 +642,6 @@ private fun LedgerTransactionCard(
     val formattedDate = remember(transaction.timestamp, language) {
         formatLedgerRelativeDateTime(transaction.timestamp, language)
     }
-
-    val reconcileState = remember(transaction, contextAccount) {
-        val split = contextAccount?.let { ctx -> transaction.splits.firstOrNull { it.accountId == ctx.id } }
-            ?: transaction.splits.firstOrNull()
-        split?.reconciledState ?: "n"
-    }
-    val isReconciled = reconcileState == "y" || reconcileState == "c"
 
     Surface(
         modifier = modifier
@@ -897,27 +729,6 @@ private fun LedgerTransactionCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Surface(
-                        onClick = onToggleReconcile,
-                        shape = RoundedCornerShape(6.dp),
-                        color = when (reconcileState) {
-                            "y" -> IncomeGreen.copy(alpha = 0.18f)
-                            "c" -> MaterialTheme.colorScheme.tertiaryContainer
-                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                        }
-                    ) {
-                        Text(
-                            text = reconcileState.uppercase(),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = when (reconcileState) {
-                                "y" -> IncomeGreen
-                                "c" -> MaterialTheme.colorScheme.onTertiaryContainer
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
                     Text(
                         text = formattedDate,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1007,22 +818,6 @@ private fun LedgerTransactionCard(
                             }
                         )
                         DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (isReconciled) {
-                                        if (isTr) "Mutabakatı Değiştir" else "Cycle Reconcile"
-                                    } else {
-                                        if (isTr) "Mutabık İşaretle" else "Mark Reconciled"
-                                    },
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onToggleReconcile()
-                            }
-                        )
-                        DropdownMenuItem(
                             text = { Text(if (isTr) "Sil" else "Delete", color = ExpenseRed) },
                             onClick = {
                                 menuExpanded = false
@@ -1054,28 +849,6 @@ private fun LedgerTransactionCard(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Surface(
-                                onClick = { onToggleSplitReconcile(split) },
-                                shape = RoundedCornerShape(5.dp),
-                                color = when (split.reconciledState) {
-                                    "y" -> IncomeGreen.copy(alpha = 0.18f)
-                                    "c" -> MaterialTheme.colorScheme.tertiaryContainer
-                                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                                }
-                            ) {
-                                Text(
-                                    text = split.reconciledState.uppercase(),
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = when (split.reconciledState) {
-                                        "y" -> IncomeGreen
-                                        "c" -> MaterialTheme.colorScheme.onTertiaryContainer
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = acc?.name ?: split.accountId,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

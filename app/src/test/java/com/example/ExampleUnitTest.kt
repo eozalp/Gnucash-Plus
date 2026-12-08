@@ -2950,6 +2950,71 @@ class ExampleUnitTest {
         )
         assertEquals(com.example.ai.SmartKeyboardMode.TEXT, pickedColon)
     }
+
+    @Test
+    fun smartLedgerParser_parsesAmountsBeforeQuotedAndUnquotedNestedPaths() {
+        val cashAlt = Account(id = "a_cash_alt", name = "Nakit (ALT)", type = AccountType.ASSET, currency = "ALT")
+        val foodParent = Account(id = "p_food", name = "Yeme ve İçme", type = AccountType.EXPENSE, currency = "ALT", isPlaceholder = true)
+        val restaurant = Account(id = "a_rest", name = "Restoran ve Kahve", type = AccountType.EXPENSE, currency = "ALT", parentId = "p_food")
+        val market = Account(id = "a_mkt", name = "Market Alışverişi", type = AccountType.EXPENSE, currency = "ALT", parentId = "p_food")
+        val invParent = Account(id = "p_inv", name = "110 Mal", type = AccountType.ASSET, currency = "ALT", isPlaceholder = true)
+        val ring = Account(id = "a_ring", name = "Yüzük", type = AccountType.ASSET, currency = "ALT", parentId = "p_inv")
+        val accounts = listOf(cashAlt, foodParent, restaurant, market, invParent, ring)
+
+        // Exact screenshot case 1: quoted nested path without #
+        val res1 = SmartLedgerParser.parse(
+            memoId = "m_qpath_1",
+            text = "@\"Nakit (ALT)\" -> 850 \"Yeme ve İçme>Restoran ve Kahve\"",
+            accounts = accounts,
+            defaultCurrency = "ALT",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(res1.isSuccess)
+        assertEquals(1, res1.proposals.size)
+        assertEquals("a_cash_alt", res1.proposals[0].fromAccountId)
+        assertEquals("a_rest", res1.proposals[0].toAccountId)
+        assertEquals(85_000L, res1.proposals[0].amountCents)
+
+        // Exact screenshot case 2: quoted nested path without #
+        val res2 = SmartLedgerParser.parse(
+            memoId = "m_qpath_2",
+            text = "@\"Nakit (ALT)\" -> 520 \"Yeme ve İçme>Market Alışverişi\"",
+            accounts = accounts,
+            defaultCurrency = "ALT",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(res2.isSuccess)
+        assertEquals(1, res2.proposals.size)
+        assertEquals("a_cash_alt", res2.proposals[0].fromAccountId)
+        assertEquals("a_mkt", res2.proposals[0].toAccountId)
+        assertEquals(52_000L, res2.proposals[0].amountCents)
+
+        // Multi-leg split with # quoted nested paths and unquoted nested paths
+        val res3 = SmartLedgerParser.parse(
+            memoId = "m_qpath_3",
+            text = "@\"Nakit (ALT)\" -> 850 #\"Yeme ve İçme>Restoran ve Kahve\" + 520 Yeme>Market",
+            accounts = accounts,
+            defaultCurrency = "ALT",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(res3.isSuccess)
+        assertEquals(2, res3.proposals.size)
+        assertEquals(listOf("a_rest", "a_mkt"), res3.proposals.map { it.toAccountId })
+        assertEquals(listOf(85_000L, 52_000L), res3.proposals.map { it.amountCents })
+
+        // Numeric account-code prefix (`110 mal>yüzük 700`) must still ignore 110 and use 700
+        val res4 = SmartLedgerParser.parse(
+            memoId = "m_qpath_4",
+            text = "@\"Nakit (ALT)\" -> 110 mal>yüzük 700",
+            accounts = accounts,
+            defaultCurrency = "ALT",
+            language = AppLanguage.TURKISH
+        )
+        assertTrue(res4.isSuccess)
+        assertEquals(1, res4.proposals.size)
+        assertEquals("a_ring", res4.proposals[0].toAccountId)
+        assertEquals(70_000L, res4.proposals[0].amountCents)
+    }
 }
 
 

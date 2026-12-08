@@ -90,6 +90,7 @@ fun ManualExchangeRatesSheet(
         }
         map
     }
+    var confirmingDeleteCode by remember { mutableStateOf<String?>(null) }
 
     AlvetakBottomSheet(
         onDismissRequest = onDismiss,
@@ -194,51 +195,97 @@ fun ManualExchangeRatesSheet(
         }
 
         editableCurrencies.forEach { curr ->
-            Row(
+            val isConfirmingDelete = confirmingDeleteCode == curr.code
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                OutlinedTextField(
-                    value = rateInputs[curr.code] ?: "",
-                    onValueChange = { input ->
-                        if (input.all { it.isDigit() || it == '.' || it == ',' }) {
-                            rateInputs[curr.code] = input
-                        }
-                    },
-                    label = {
-                        val badge = if (curr.isCustom) {
-                            if (isTr) " · Özel" else " · Custom"
-                        } else ""
-                        Text("1 ${curr.code} (${curr.symbol.trim()}) = ? $anchorCode$badge")
-                    },
-                    suffix = {
-                        Text(
-                            text = anchorSymbol,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    shape = RoundedCornerShape(12.dp),
-                    singleLine = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("manual_rate_input_${curr.code}")
-                )
-                if (curr.isCustom) {
-                    IconButton(
-                        onClick = { onDeleteCustomCurrency(curr.code) },
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = rateInputs[curr.code] ?: "",
+                        onValueChange = { input ->
+                            if (input.all { it.isDigit() || it == '.' || it == ',' }) {
+                                rateInputs[curr.code] = input
+                            }
+                        },
+                        label = {
+                            val badge = if (curr.isCustom) {
+                                if (isTr) " · Özel" else " · Custom"
+                            } else ""
+                            Text("1 ${curr.code} (${curr.symbol.trim()}) = ? $anchorCode$badge")
+                        },
+                        suffix = {
+                            Text(
+                                text = anchorSymbol,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                        singleLine = true,
                         modifier = Modifier
-                            .size(44.dp)
-                            .testTag("delete_custom_currency_${curr.code}")
+                            .weight(1f)
+                            .testTag("manual_rate_input_${curr.code}")
+                    )
+                    if (curr.isCustom) {
+                        IconButton(
+                            onClick = {
+                                confirmingDeleteCode = if (isConfirmingDelete) null else curr.code
+                            },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("delete_custom_currency_${curr.code}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = if (isTr) "Para Birimini Sil" else "Delete Currency",
+                                tint = ExpenseRed
+                            )
+                        }
+                    }
+                }
+                if (isConfirmingDelete) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = ExpenseRed.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, ExpenseRed.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = if (isTr) "Para Birimini Sil" else "Delete Currency",
-                            tint = ExpenseRed
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (isTr) "${curr.code} para birimini silmek istediğinizden emin misiniz?"
+                                else "Delete custom currency ${curr.code}?",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { confirmingDeleteCode = null }) {
+                                Text(strings.cancel, fontSize = 12.sp)
+                            }
+                            Button(
+                                onClick = {
+                                    confirmingDeleteCode = null
+                                    onDeleteCustomCurrency(curr.code)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed, contentColor = Color.White),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.testTag("confirm_delete_currency_${curr.code}")
+                            ) {
+                                Text(strings.delete, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
             }

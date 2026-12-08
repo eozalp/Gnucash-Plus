@@ -118,6 +118,9 @@ fun VoiceAiScreen(
 
     var draftToInsert by remember { mutableStateOf<String?>(null) }
     var showSyntaxSheet by remember { mutableStateOf(false) }
+    var memoToDelete by remember { mutableStateOf<VoiceMemo?>(null) }
+    var proposalToDeny by remember { mutableStateOf<PendingAiProposal?>(null) }
+    var confirmBatchDenySelected by remember { mutableStateOf<Boolean?>(null) }
 
     val pendingMemosCount = remember(voiceMemos) {
         voiceMemos.count { it.status == VoiceMemoStatus.PENDING }
@@ -463,8 +466,7 @@ fun VoiceAiScreen(
 
                                     Surface(
                                         onClick = {
-                                            if (selectedCount in 1 until pendingProposals.size) onDenySelected()
-                                            else onDenyAll()
+                                            confirmBatchDenySelected = selectedCount in 1 until pendingProposals.size
                                         },
                                         shape = RoundedCornerShape(14.dp),
                                         color = ExpenseRed.copy(alpha = 0.14f),
@@ -514,7 +516,7 @@ fun VoiceAiScreen(
                             onToggleSelect = { onToggleProposalSelection(proposal) },
                             onUpdateProposal = onUpdateProposal,
                             onAccept = { onAcceptProposal(proposal) },
-                            onDeny = { onDenyProposal(proposal.id) },
+                            onDeny = { proposalToDeny = proposal },
                             modifier = Modifier.animateItem(placementSpec = AlvetakMotion.itemPlacementSpring())
                         )
                     }
@@ -536,7 +538,7 @@ fun VoiceAiScreen(
                         VoiceMemoQueueItem(
                             memo = memo,
                             onRetry = { onRetryFailedMemo(memo) },
-                            onDelete = { onDeleteVoiceMemo(memo.id) }
+                            onDelete = { memoToDelete = memo }
                         )
                     }
                 } else if (!hasUpperContent) {
@@ -550,6 +552,136 @@ fun VoiceAiScreen(
                     }
                 }
             }
+        }
+    }
+
+    memoToDelete?.let { memo ->
+        AlvetakBottomSheet(
+            onDismissRequest = { memoToDelete = null },
+            title = if (isTurkish) "Girişi Sil" else "Delete Entry",
+            titleIcon = Icons.Default.Delete,
+            titleIconTint = ExpenseRed,
+            footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        onClick = { memoToDelete = null },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Button(
+                        onClick = {
+                            onDeleteVoiceMemo(memo.id)
+                            memoToDelete = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.delete, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        ) {
+            Text(
+                text = if (isTurkish) {
+                    "\"${memo.text}\" kaydını silmek istediğinizden emin misiniz?"
+                } else {
+                    "Are you sure you want to delete \"${memo.text}\"?"
+                },
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 14.sp
+            )
+        }
+    }
+
+    proposalToDeny?.let { proposal ->
+        AlvetakBottomSheet(
+            onDismissRequest = { proposalToDeny = null },
+            title = if (isTurkish) "Öneriyi Reddet" else "Discard Proposal",
+            titleIcon = Icons.Default.Close,
+            titleIconTint = ExpenseRed,
+            footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        onClick = { proposalToDeny = null },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Button(
+                        onClick = {
+                            onDenyProposal(proposal.id)
+                            proposalToDeny = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (isTurkish) "Reddet" else "Discard", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        ) {
+            Text(
+                text = if (isTurkish) {
+                    "\"${proposal.title}\" önerisini reddetmek istediğinizden emin misiniz?"
+                } else {
+                    "Are you sure you want to discard \"${proposal.title}\"?"
+                },
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 14.sp
+            )
+        }
+    }
+
+    confirmBatchDenySelected?.let { onlySelected ->
+        val count = if (onlySelected) pendingProposals.count { it.isSelected } else pendingProposals.size
+        AlvetakBottomSheet(
+            onDismissRequest = { confirmBatchDenySelected = null },
+            title = if (isTurkish) "Önerileri Reddet" else "Discard Proposals",
+            titleIcon = Icons.Default.Close,
+            titleIconTint = ExpenseRed,
+            footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        onClick = { confirmBatchDenySelected = null },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Button(
+                        onClick = {
+                            if (onlySelected) onDenySelected() else onDenyAll()
+                            confirmBatchDenySelected = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (isTurkish) "Evet, Reddet" else "Discard", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        ) {
+            Text(
+                text = if (isTurkish) {
+                    "$count bekleyen öneriyi reddetmek istediğinizden emin misiniz?"
+                } else {
+                    "Are you sure you want to discard $count pending proposals?"
+                },
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 14.sp
+            )
         }
     }
 

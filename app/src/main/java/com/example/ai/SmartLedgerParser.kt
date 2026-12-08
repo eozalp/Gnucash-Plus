@@ -2406,10 +2406,28 @@ object SmartLedgerParser {
         }
     }
 
+    private val UNQUOTED_ACCOUNT_CODE_BEFORE_PATH_REGEX = Regex("""^\s*[^,+\n;0-9>"#@:]{1,25}(?<![\-=])>""")
+    private val TOKEN_SEGMENT_BOUNDARY_REGEX = Regex("""(?:\+|,|;|\n|:|->|=>|➔|<-|<=|←)""")
+
     private fun findMonetaryTokens(text: String): List<MonetaryToken> {
         val dateRanges = DATE_TOKEN_REGEX.findAll(text).map { it.range }.toList()
         val quotedRanges = findQuotedRanges(text)
-        val matches = mutableListOf<MonetaryToken>()
+
+        val boundaryOffsets = TOKEN_SEGMENT_BOUNDARY_REGEX.findAll(text)
+            .filter { m -> quotedRanges.none { qr -> m.range.first <= qr.last && m.range.last >= qr.first } }
+            .map { it.range.first }
+            .toList()
+        fun segmentOf(pos: Int): Int {
+            var seg = 0
+            for (b in boundaryOffsets) {
+                if (b < pos) seg++ else break
+            }
+            return seg
+        }
+
+        data class Candidate(val token: MonetaryToken, val segIdx: Int, val looksLikeUnquotedAccountCode: Boolean)
+
+        val candidates = mutableListOf<Candidate>()
         for (m in MONEY_NUMBER_REGEX.findAll(text)) {
             if (quotedRanges.any { qr -> m.range.first >= qr.first && m.range.last <= qr.last }) continue
             if (dateRanges.any { dr -> m.range.first >= dr.first && m.range.last <= dr.last }) continue
@@ -2423,15 +2441,24 @@ object SmartLedgerParser {
             }
             val after = text.substring(endAfter)
             if (NON_MONEY_UNIT_AFTER_REGEX.containsMatchIn(after)) continue
-            // Skip numeric account-code prefixes inside nested path expressions (e.g. `110 mal>yüzük`),
-            // without skipping amounts before flow arrows (`5000 banka -> nakit`).
-            if (Regex("""^\s*[^,+\n;0-9>]{1,30}(?<![\-=])>""").containsMatchIn(after)) continue
             val value = parseFlexibleAmount(m.value)
             if (value != null && value > 0.0) {
-                matches.add(MonetaryToken(m.range, m.value, value))
+                // Only flag as a possible numeric account-code prefix (e.g. `110 mal>yüzük 700`)
+                // when followed by an unquoted path segment (never `"..."`, `#...`, `@...`, or `:`)
+                // and only drop it if another non-code monetary token exists in the same segment.
+                val looksLikeCode = UNQUOTED_ACCOUNT_CODE_BEFORE_PATH_REGEX.containsMatchIn(after)
+                candidates.add(Candidate(MonetaryToken(m.range, m.value, value), segmentOf(startIdx), looksLikeCode))
             }
         }
-        return matches
+
+        val segmentsWithRealAmount = candidates
+            .filter { !it.looksLikeUnquotedAccountCode }
+            .map { it.segIdx }
+            .toSet()
+
+        return candidates
+            .filter { !it.looksLikeUnquotedAccountCode || it.segIdx !in segmentsWithRealAmount }
+            .map { it.token }
     }
 
     private fun parseFlexibleAmount(token: String): Double? {

@@ -74,6 +74,7 @@ import com.example.ui.util.CurrencyUtils
 import java.util.UUID
 import kotlin.math.roundToLong
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScheduledScreen(
     scheduledTransactions: List<ScheduledTransaction>,
@@ -85,8 +86,10 @@ fun ScheduledScreen(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val isTr = strings.language == com.example.ui.i18n.AppLanguage.TURKISH
     val haptic = LocalHapticFeedback.current
     var showCreateDialog by remember { mutableStateOf(false) }
+    var scheduleToDelete by remember { mutableStateOf<ScheduledTransaction?>(null) }
     val accountsMap = remember(flatAccounts) { flatAccounts.associateBy { it.id } }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -274,7 +277,7 @@ fun ScheduledScreen(
                                 }
 
                                 IconButton(
-                                    onClick = { onDeleteSchedule(sched.id) },
+                                    onClick = { scheduleToDelete = sched },
                                     modifier = Modifier.tactilePress(0.90f)
                                 ) {
                                     Icon(Icons.Default.Delete, contentDescription = strings.delete, tint = MaterialTheme.colorScheme.error)
@@ -318,6 +321,52 @@ fun ScheduledScreen(
                 showCreateDialog = false
             }
         )
+    }
+
+    scheduleToDelete?.let { sched ->
+        com.example.ui.components.AlvetakBottomSheet(
+            onDismissRequest = { scheduleToDelete = null },
+            title = if (isTr) "Planlı İşlemi Sil" else "Delete Scheduled Transaction",
+            titleIcon = Icons.Default.Delete,
+            titleIconTint = com.example.ui.theme.ExpenseRed,
+            footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        onClick = { scheduleToDelete = null },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Button(
+                        onClick = {
+                            onDeleteSchedule(sched.id)
+                            scheduleToDelete = null
+                        },
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = com.example.ui.theme.ExpenseRed,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.delete, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        ) {
+            Text(
+                text = if (isTr) {
+                    "\"${sched.templateTitle}\" planlı işlemini silmek istediğinizden emin misiniz?"
+                } else {
+                    "Are you sure you want to delete the scheduled transaction \"${sched.templateTitle}\"?"
+                },
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 14.sp
+            )
+        }
     }
 }
 

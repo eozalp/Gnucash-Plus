@@ -91,6 +91,8 @@ fun AiAndDiagnosticsScreen(
 
     var showDebugLogDialog by remember { mutableStateOf(false) }
     var debugLogSnapshot by remember { mutableStateOf("") }
+    var showClearMemoryConfirm by remember { mutableStateOf(false) }
+    var showClearDebugLogConfirm by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -257,10 +259,7 @@ fun AiAndDiagnosticsScreen(
                             }
                             if (merchantRulesCount > 0) {
                                 TextButton(
-                                    onClick = {
-                                        onClearMerchantMemory()
-                                        Toast.makeText(context, strings.memoryClearedToast, Toast.LENGTH_SHORT).show()
-                                    },
+                                    onClick = { showClearMemoryConfirm = true },
                                     modifier = Modifier.testTag("clear_merchant_memory_button")
                                 ) {
                                     Text(strings.clearMemoryButton, color = ExpenseRed, fontSize = 12.sp)
@@ -478,10 +477,7 @@ fun AiAndDiagnosticsScreen(
                                 horizontalArrangement = Arrangement.End
                             ) {
                                 TextButton(
-                                    onClick = {
-                                        onClearDebugLog()
-                                        Toast.makeText(context, strings.debugLogClearedToast, Toast.LENGTH_SHORT).show()
-                                    },
+                                    onClick = { showClearDebugLogConfirm = true },
                                     modifier = Modifier.testTag("clear_debug_log_button")
                                 ) {
                                     Icon(
@@ -512,11 +508,7 @@ fun AiAndDiagnosticsScreen(
             scrollable = false,
             headerAction = {
                 TextButton(
-                    onClick = {
-                        onClearDebugLog()
-                        debugLogSnapshot = onBuildDebugLog()
-                        Toast.makeText(context, strings.debugLogClearedToast, Toast.LENGTH_SHORT).show()
-                    }
+                    onClick = { showClearDebugLogConfirm = true }
                 ) {
                     Text(strings.debugLogClearButton, color = ExpenseRed, fontWeight = FontWeight.SemiBold)
                 }
@@ -572,6 +564,101 @@ fun AiAndDiagnosticsScreen(
                     }
                 }
             }
+        }
+    }
+
+    if (showClearMemoryConfirm) {
+        com.example.ui.components.AlvetakBottomSheet(
+            onDismissRequest = { showClearMemoryConfirm = false },
+            title = if (isTurkish) "Öğrenilen Hafızayı Temizle" else "Clear Learned Memory",
+            titleIcon = Icons.Default.Psychology,
+            titleIconTint = ExpenseRed,
+            footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        onClick = { showClearMemoryConfirm = false },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Button(
+                        onClick = {
+                            onClearMerchantMemory()
+                            showClearMemoryConfirm = false
+                            Toast.makeText(context, strings.memoryClearedToast, Toast.LENGTH_SHORT).show()
+                        },
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = ExpenseRed,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.clearMemoryButton, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        ) {
+            Text(
+                text = if (isTurkish) {
+                    "Öğrenilen $merchantRulesCount kuralın tamamını silmek istediğinizden emin misiniz?"
+                } else {
+                    "Are you sure you want to erase all $merchantRulesCount learned matching rules?"
+                },
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 14.sp
+            )
+        }
+    }
+
+    if (showClearDebugLogConfirm) {
+        com.example.ui.components.AlvetakBottomSheet(
+            onDismissRequest = { showClearDebugLogConfirm = false },
+            title = if (isTurkish) "Tanılama Günlüğünü Temizle" else "Clear Diagnostic Log",
+            titleIcon = Icons.Default.DeleteSweep,
+            titleIconTint = ExpenseRed,
+            footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        onClick = { showClearDebugLogConfirm = false },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Button(
+                        onClick = {
+                            onClearDebugLog()
+                            debugLogSnapshot = onBuildDebugLog()
+                            showClearDebugLogConfirm = false
+                            Toast.makeText(context, strings.debugLogClearedToast, Toast.LENGTH_SHORT).show()
+                        },
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = ExpenseRed,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.debugLogClearButton, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        ) {
+            Text(
+                text = if (isTurkish) {
+                    "Tüm tanılama günlük kayıtlarını temizlemek istediğinizden emin misiniz?"
+                } else {
+                    "Are you sure you want to clear all diagnostic log entries?"
+                },
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 14.sp
+            )
         }
     }
 }

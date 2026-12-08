@@ -1745,6 +1745,7 @@ private fun ManageBooksDialog(
     var newBookCurrency by remember(defaultNewBookCurrency) { mutableStateOf(defaultNewBookCurrency) }
     var renamingBook by remember { mutableStateOf<LedgerBook?>(null) }
     var renameText by remember { mutableStateOf("") }
+    var bookToDelete by remember { mutableStateOf<LedgerBook?>(null) }
 
     com.example.ui.components.AlvetakBottomSheet(
         onDismissRequest = onDismiss,
@@ -1825,7 +1826,7 @@ private fun ManageBooksDialog(
                 }
                 if (books.size > 1) {
                     IconButton(
-                        onClick = { onDeleteBook(book.id) },
+                        onClick = { bookToDelete = book },
                         modifier = Modifier.size(38.dp)
                     ) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete", tint = ExpenseRed, modifier = Modifier.size(18.dp))
@@ -1945,6 +1946,52 @@ private fun ManageBooksDialog(
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+
+    bookToDelete?.let { book ->
+        com.example.ui.components.AlvetakBottomSheet(
+            onDismissRequest = { bookToDelete = null },
+            title = if (isTr) "Defteri Sil" else "Delete Book",
+            titleIcon = Icons.Default.Delete,
+            titleIconTint = ExpenseRed,
+            footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        onClick = { bookToDelete = null },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            onDeleteBook(book.id)
+                            bookToDelete = null
+                        },
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = ExpenseRed,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.delete, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        ) {
+            Text(
+                text = if (isTr) {
+                    "\"${book.name}\" defterini ve içindeki tüm yerel kayıtları silmek istediğinizden emin misiniz? Bu işlem geri alınamaz."
+                } else {
+                    "Are you sure you want to permanently delete the ledger book \"${book.name}\" and all its local records?"
+                },
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 14.sp
             )
         }
     }

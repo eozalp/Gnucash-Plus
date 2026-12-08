@@ -8,7 +8,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +24,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,9 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -51,7 +47,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -62,15 +57,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -142,7 +134,7 @@ fun AccountRegisterScreen(
     onOpenTransactionEditor: (contextAccountId: String, editingTransaction: TransactionWithSplits?) -> Unit,
     onDeleteTransaction: (String) -> Unit,
     onDuplicateTransaction: (TransactionWithSplits) -> Unit,
-    onToggleReconciliation: (Split) -> Unit,
+    onToggleReconciliation: (Split) -> Unit = {},
     onSaveAccount: (Account) -> Unit,
     onDeleteAccount: (String) -> Unit
 ) {
@@ -246,7 +238,6 @@ fun AccountRegisterScreen(
 
     var hideZeroSubAccounts by remember { mutableStateOf(false) }
     var registerSearchQuery by remember(accountId) { mutableStateOf("") }
-    var reconcileFilter by remember(accountId) { mutableStateOf<String?>(null) } // null = all, "n", "c", "y"
     var showBreadcrumbMenu by remember { mutableStateOf(false) }
     var showHeaderOverflow by remember { mutableStateOf(false) }
     var showAccountDialog by remember { mutableStateOf(false) }
@@ -262,13 +253,10 @@ fun AccountRegisterScreen(
         }
     }
 
-    val filteredTransactions = remember(accountTransactions, registerSearchQuery, reconcileFilter, fullPathMap, account.id) {
+    val filteredTransactions = remember(accountTransactions, registerSearchQuery, fullPathMap, account.id) {
         val q = registerSearchQuery.trim().lowercase()
-        accountTransactions.filter { txn ->
-            val accSplits = txn.splits.filter { it.accountId == account.id }
-            val matchesReconcile = reconcileFilter == null || accSplits.any { it.reconciledState.equals(reconcileFilter, ignoreCase = true) }
-            if (!matchesReconcile) return@filter false
-            if (q.isEmpty()) return@filter true
+        if (q.isEmpty()) accountTransactions
+        else accountTransactions.filter { txn ->
             val titleMatch = txn.title.lowercase().contains(q)
             val noteMatch = txn.note.lowercase().contains(q)
             val counterpartyMatch = txn.splits.any { s ->
@@ -648,31 +636,6 @@ fun AccountRegisterScreen(
                                     .fillMaxWidth()
                                     .testTag("register_search_input")
                             )
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                val filters = listOf(
-                                    null to (if (isTr) "Tümü (${accountTransactions.size})" else "All (${accountTransactions.size})"),
-                                    "n" to (if (isTr) "Bekliyor (n)" else "New (n)"),
-                                    "c" to (if (isTr) "Onaylı (c)" else "Cleared (c)"),
-                                    "y" to (if (isTr) "Mutabık (y)" else "Reconciled (y)")
-                                )
-                                filters.forEach { (code, label) ->
-                                    FilterChip(
-                                        selected = reconcileFilter == code,
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            reconcileFilter = code
-                                        },
-                                        label = { Text(label, fontSize = 12.sp) },
-                                        modifier = Modifier.testTag("register_reconcile_filter_${code ?: "all"}")
-                                    )
-                                }
-                            }
                         }
                     }
 
@@ -714,7 +677,7 @@ fun AccountRegisterScreen(
                             }
                             items(dayGroup.transactions, key = { it.id }) { txn ->
                                 val runningBal = runningBalanceViewMap[txn.id]
-                                SwipeableRegisterTransactionRow(
+                                GnuCashTransactionCard(
                                     transaction = txn,
                                     contextAccount = account,
                                     fullPathMap = fullPathMap,
@@ -725,11 +688,7 @@ fun AccountRegisterScreen(
                                     onClick = { onOpenTransactionEditor(account.id, txn) },
                                     onEdit = { onOpenTransactionEditor(account.id, txn) },
                                     onDuplicate = { onDuplicateTransaction(txn) },
-                                    onToggleReconcile = {
-                                        txn.splits.firstOrNull { it.accountId == account.id }?.let { onToggleReconciliation(it) }
-                                    },
-                                    onSwipeDelete = { onDeleteTransaction(txn.id) },
-                                    onMenuDelete = { txnToDelete = txn },
+                                    onDelete = { txnToDelete = txn },
                                     modifier = Modifier.animateItem(
                                         placementSpec = AlvetakMotion.itemPlacementSpring()
                                     )
@@ -890,114 +849,6 @@ private fun RegisterDateSectionHeader(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SwipeableRegisterTransactionRow(
-    transaction: TransactionWithSplits,
-    contextAccount: Account,
-    fullPathMap: Map<String, String>,
-    viewCurrency: String,
-    ratesMap: Map<String, Double>,
-    runningBalanceViewCents: Long?,
-    language: AppLanguage,
-    onClick: () -> Unit,
-    onEdit: () -> Unit,
-    onDuplicate: () -> Unit,
-    onToggleReconcile: () -> Unit,
-    onSwipeDelete: () -> Unit,
-    onMenuDelete: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val haptic = LocalHapticFeedback.current
-    val isTr = language == AppLanguage.TURKISH
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            when (value) {
-                SwipeToDismissBoxValue.StartToEnd -> {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleReconcile()
-                    false // Snap back after toggling reconcile state
-                }
-                SwipeToDismissBoxValue.EndToStart -> {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onSwipeDelete()
-                    true
-                }
-                SwipeToDismissBoxValue.Settled -> false
-            }
-        }
-    )
-
-    SwipeToDismissBox(
-        state = dismissState,
-        modifier = modifier,
-        backgroundContent = {
-            val dir = dismissState.dismissDirection
-            val bgColor = when (dir) {
-                SwipeToDismissBoxValue.StartToEnd -> IncomeGreen.copy(alpha = 0.85f)
-                SwipeToDismissBoxValue.EndToStart -> ExpenseRed.copy(alpha = 0.88f)
-                else -> Color.Transparent
-            }
-            val align = when (dir) {
-                SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
-                SwipeToDismissBoxValue.EndToStart -> Alignment.CenterEnd
-                else -> Alignment.Center
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(bgColor)
-                    .padding(horizontal = 20.dp),
-                contentAlignment = align
-            ) {
-                if (dir == SwipeToDismissBoxValue.StartToEnd) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                        Text(
-                            text = if (isTr) "Mutabakat" else "Reconcile",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
-                    }
-                } else if (dir == SwipeToDismissBoxValue.EndToStart) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = if (isTr) "Sil" else "Delete",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
-                        Icon(Icons.Default.Delete, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                    }
-                }
-            }
-        }
-    ) {
-        GnuCashTransactionCard(
-            transaction = transaction,
-            contextAccount = contextAccount,
-            fullPathMap = fullPathMap,
-            viewCurrency = viewCurrency,
-            ratesMap = ratesMap,
-            runningBalanceViewCents = runningBalanceViewCents,
-            language = language,
-            onClick = onClick,
-            onEdit = onEdit,
-            onDuplicate = onDuplicate,
-            onToggleReconcile = onToggleReconcile,
-            onDelete = onMenuDelete
-        )
-    }
-}
-
 @Composable
 private fun GnuCashTransactionCard(
     transaction: TransactionWithSplits,
@@ -1010,7 +861,6 @@ private fun GnuCashTransactionCard(
     onClick: () -> Unit,
     onEdit: () -> Unit,
     onDuplicate: () -> Unit,
-    onToggleReconcile: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1069,9 +919,6 @@ private fun GnuCashTransactionCard(
             if (bal < 0L) "-$absFormatted" else absFormatted
         }
     }?.maskIfPrivate(hideBalances)
-
-    val reconcileState = accountSplits.firstOrNull()?.reconciledState ?: "n"
-    val isReconciled = reconcileState == "y" || reconcileState == "c"
 
     Surface(
         modifier = modifier
@@ -1133,41 +980,14 @@ private fun GnuCashTransactionCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Reconcile state pill + timestamp
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        onClick = onToggleReconcile,
-                        shape = RoundedCornerShape(6.dp),
-                        color = when (reconcileState) {
-                            "y" -> IncomeGreen.copy(alpha = 0.18f)
-                            "c" -> MaterialTheme.colorScheme.tertiaryContainer
-                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                        }
-                    ) {
-                        Text(
-                            text = reconcileState.uppercase(),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = when (reconcileState) {
-                                "y" -> IncomeGreen
-                                "c" -> MaterialTheme.colorScheme.onTertiaryContainer
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                    Text(
-                        text = formattedDate,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = formattedDate,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
 
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
@@ -1231,22 +1051,6 @@ private fun GnuCashTransactionCard(
                             onClick = {
                                 menuExpanded = false
                                 onDuplicate()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (isReconciled) {
-                                        if (isTr) "Mutabakatı Değiştir" else "Cycle Reconcile"
-                                    } else {
-                                        if (isTr) "Mutabık İşaretle" else "Mark Reconciled"
-                                    },
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onToggleReconcile()
                             }
                         )
                         DropdownMenuItem(

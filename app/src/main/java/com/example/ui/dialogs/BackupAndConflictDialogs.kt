@@ -84,6 +84,7 @@ fun LocalBackupsSheet(
     val strings = LocalAppStrings.current
     val isTr = strings.language == AppLanguage.TURKISH
     var confirmingRestorePath by remember { mutableStateOf<String?>(null) }
+    var confirmingDeletePath by remember { mutableStateOf<String?>(null) }
 
     val dateFormat = remember(strings.language) {
         SimpleDateFormat("dd MMM yyyy · HH:mm", strings.language.locale)
@@ -266,6 +267,7 @@ fun LocalBackupsSheet(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 snapshots.forEach { snap ->
                     val isConfirming = confirmingRestorePath == snap.file.absolutePath
+                    val isConfirmingDelete = confirmingDeletePath == snap.file.absolutePath
                     val badgeColor = when (snap.trigger) {
                         BackupTrigger.MANUAL -> IncomeGreen
                         BackupTrigger.PRE_DRIVE_SAVE -> Color(0xFF42A5F5)
@@ -279,7 +281,11 @@ fun LocalBackupsSheet(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                         border = BorderStroke(
                             1.dp,
-                            if (isConfirming) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            when {
+                                isConfirmingDelete -> ExpenseRed
+                                isConfirming -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.outlineVariant
+                            }
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -344,6 +350,7 @@ fun LocalBackupsSheet(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     TextButton(
                                         onClick = {
+                                            confirmingDeletePath = null
                                             confirmingRestorePath = if (isConfirming) null else snap.file.absolutePath
                                         },
                                         modifier = Modifier.testTag("restore_snapshot_${snap.sha256Short}")
@@ -363,13 +370,16 @@ fun LocalBackupsSheet(
                                         )
                                     }
                                     IconButton(
-                                        onClick = { onDeleteSnapshot(snap) },
+                                        onClick = {
+                                            confirmingRestorePath = null
+                                            confirmingDeletePath = if (isConfirmingDelete) null else snap.file.absolutePath
+                                        },
                                         modifier = Modifier.testTag("delete_snapshot_${snap.sha256Short}")
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.DeleteOutline,
                                             contentDescription = if (isTr) "Yedeği Sil" else "Delete Backup",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            tint = if (isConfirmingDelete) ExpenseRed else MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -419,6 +429,58 @@ fun LocalBackupsSheet(
                                             ) {
                                                 Text(
                                                     text = if (isTr) "Geri Yükle" else "Confirm Restore",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (isConfirmingDelete) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = ExpenseRed.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, ExpenseRed.copy(alpha = 0.4f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isTr) {
+                                                "Bu yerel yedeği kalıcı olarak silmek istediğinizden emin misiniz?"
+                                            } else {
+                                                "Are you sure you want to permanently delete this local snapshot?"
+                                            },
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            TextButton(onClick = { confirmingDeletePath = null }) {
+                                                Text(if (isTr) "Vazgeç" else "Cancel", fontSize = 12.sp)
+                                            }
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Button(
+                                                onClick = {
+                                                    confirmingDeletePath = null
+                                                    onDeleteSnapshot(snap)
+                                                },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = ExpenseRed,
+                                                    contentColor = Color.White
+                                                ),
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier.testTag("confirm_delete_snapshot_${snap.sha256Short}")
+                                            ) {
+                                                Text(
+                                                    text = if (isTr) "Evet, Sil" else "Delete",
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.Bold
                                                 )
