@@ -100,6 +100,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -121,6 +122,7 @@ import com.example.data.importexport.ImportMode
 import com.example.data.local.LedgerBook
 import com.example.data.local.LinkedStorageKind
 import com.example.data.repository.ExportFormat
+import com.example.data.repository.GnuCashRepository
 import com.example.model.CurrencyInfo
 import com.example.ui.components.AlvetakMotion
 import com.example.ui.components.AlvetakSnackbarHost
@@ -360,13 +362,14 @@ class MainActivity : ComponentActivity() {
                         var showExportDialog by remember { mutableStateOf(false) }
                         var showLocalBackupsSheet by remember { mutableStateOf(false) }
                         var showGitHistorySheet by remember { mutableStateOf(false) }
-                        var pendingExportFormat by remember { mutableStateOf(ExportFormat.GNUCASH_GZIP) }
-                        var pendingExportIncremental by remember { mutableStateOf(false) }
-                        var pendingLinkAfterExport by remember { mutableStateOf(false) }
+                        var pendingExportFormatName by rememberSaveable { mutableStateOf(ExportFormat.GNUCASH_GZIP.name) }
+                        var pendingExportIncremental by rememberSaveable { mutableStateOf(false) }
+                        var pendingLinkAfterExport by rememberSaveable { mutableStateOf(false) }
 
                         val openFileLauncher = rememberLauncherForActivityResult(
                             contract = ActivityResultContracts.OpenDocument()
                         ) { uri ->
+                            viewModel.onExternalFilePickerClosed()
                             if (uri != null) {
                                 incomingExternalFileUri.value = uri
                             }
@@ -375,6 +378,7 @@ class MainActivity : ComponentActivity() {
                         val relinkFileLauncher = rememberLauncherForActivityResult(
                             contract = ActivityResultContracts.OpenDocument()
                         ) { uri ->
+                            viewModel.onExternalFilePickerClosed()
                             if (uri != null) {
                                 viewModel.relinkMountedFileWithoutDataLoss(uri)
                             }
@@ -383,10 +387,14 @@ class MainActivity : ComponentActivity() {
                         val createExportFileLauncher = rememberLauncherForActivityResult(
                             contract = CreateExportDocumentContract
                         ) { uri ->
+                            viewModel.onExternalFilePickerClosed()
                             if (uri != null) {
+                                val resolvedFormat = runCatching {
+                                    ExportFormat.valueOf(pendingExportFormatName)
+                                }.getOrDefault(ExportFormat.GNUCASH_GZIP)
                                 viewModel.exportLedgerToUri(
                                     uri = uri,
-                                    format = pendingExportFormat,
+                                    format = resolvedFormat,
                                     incrementalOnly = pendingExportIncremental,
                                     linkAfterExport = pendingLinkAfterExport
                                 )
@@ -394,14 +402,25 @@ class MainActivity : ComponentActivity() {
                             pendingLinkAfterExport = false
                         }
 
+                        fun launchOpenFilePicker() {
+                            viewModel.onExternalFilePickerOpened()
+                            openFileLauncher.launch(arrayOf("*/*"))
+                        }
+
+                        fun launchRelinkFilePicker() {
+                            viewModel.onExternalFilePickerOpened()
+                            relinkFileLauncher.launch(arrayOf("*/*"))
+                        }
+
                         fun launchExportSaveAs(format: ExportFormat, incremental: Boolean, linkOnSave: Boolean = false) {
-                            pendingExportFormat = format
+                            pendingExportFormatName = format.name
                             pendingExportIncremental = incremental
                             pendingLinkAfterExport = linkOnSave
                             val suggestedName = format.suggestedFileName(
                                 linkedFileName = activeBook.linkedFileName,
                                 incremental = incremental
                             )
+                            viewModel.onExternalFilePickerOpened()
                             createExportFileLauncher.launch(suggestedName to format.mimeType)
                         }
 
@@ -483,7 +502,7 @@ class MainActivity : ComponentActivity() {
                                         onOpenFile = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             scope.launch { drawerState.close() }
-                                            openFileLauncher.launch(arrayOf("*/*"))
+                                            launchOpenFilePicker()
                                         },
                                         onOpenExport = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -717,7 +736,7 @@ class MainActivity : ComponentActivity() {
                                                                 onOpenReports = { viewModel.navigateTo(AppScreen.REPORTS) },
                                                                 onOpenSyncOrGit = {
                                                                     when {
-                                                                        needsFilePermissionRelink -> relinkFileLauncher.launch(arrayOf("*/*"))
+                                                                        needsFilePermissionRelink -> launchRelinkFilePicker()
                                                                         activeBook.isLinkedToFile -> viewModel.navigateTo(AppScreen.SETTINGS)
                                                                         else -> {
                                                                             viewModel.refreshGitHistory()
@@ -938,10 +957,10 @@ class MainActivity : ComponentActivity() {
                                                     onDuplicateTransaction = { orig ->
                                                         viewModel.saveMultiSplitTransaction(
                                                             orig.copy(
-                                                                id = java.util.UUID.randomUUID().toString(),
+                                                                id = GnuCashRepository.newGnuCashGuid(),
                                                                 timestamp = System.currentTimeMillis(),
                                                                 splits = orig.splits.map { s ->
-                                                                    s.copy(id = java.util.UUID.randomUUID().toString())
+                                                                    s.copy(id = GnuCashRepository.newGnuCashGuid())
                                                                 }
                                                             )
                                                         )
@@ -1140,7 +1159,7 @@ class MainActivity : ComponentActivity() {
                                                                 fxSyncError = fxSyncError,
                                                                 onFetchLiveRates = { viewModel.fetchLiveExchangeRates() },
                                                                 onOpenAiDiagnostics = { viewModel.navigateTo(AppScreen.AI_DIAGNOSTICS) },
-                                                                onOpenFilePicker = { openFileLauncher.launch(arrayOf("*/*")) },
+                                                                onOpenFilePicker = { launchOpenFilePicker() },
                                                                 onOpenExportDialog = { showExportDialog = true },
                                                                 onSaveToLinkedDrive = { viewModel.saveToLinkedDriveFile() },
                                                                 onReloadFromLinkedDrive = { viewModel.requestReloadFromLinkedFile() },
@@ -1148,7 +1167,7 @@ class MainActivity : ComponentActivity() {
                                                                 isAutoSyncing = isAutoSyncing,
                                                                 autoSyncError = autoSyncError,
                                                                 needsFilePermissionRelink = needsFilePermissionRelink,
-                                                                onRelinkMountedFile = { relinkFileLauncher.launch(arrayOf("*/*")) },
+                                                                onRelinkMountedFile = { launchRelinkFilePicker() },
                                                                 onToggleAutoSync = { viewModel.setActiveBookAutoSync(it) },
                                                                 localBackups = localBackups,
                                                                 integrityReport = integrityReport,
@@ -1237,7 +1256,7 @@ class MainActivity : ComponentActivity() {
                                 lastExportTimestampMs = lastExportTimestampMs,
                                 newTransactionsSinceLastExport = newTransactionsSinceLastExport,
                                 onSaveToLinkedDrive = { viewModel.saveToLinkedDriveFile() },
-                                onLaunchSaveAs = { fmt, inc -> launchExportSaveAs(fmt, inc, linkOnSave = !inc) },
+                                onLaunchSaveAs = { fmt, inc -> launchExportSaveAs(fmt, inc, linkOnSave = !inc && !activeBook.isLinkedToFile) },
                                 onDismiss = { showExportDialog = false }
                             )
                         }

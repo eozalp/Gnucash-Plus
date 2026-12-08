@@ -3,6 +3,7 @@ package com.example.data.git
 import com.example.data.local.AccountEntity
 import com.example.data.local.SplitEntity
 import com.example.data.local.TransactionEntity
+import com.example.data.repository.GnuCashRepository
 import com.example.model.SplitType
 import java.util.Locale
 
@@ -25,6 +26,60 @@ import java.util.Locale
  */
 object LedgerThreeWayMerger {
 
+    private fun isHexGuid32(s: String): Boolean =
+        s.length == 32 && s.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+
+    private fun preferredEntityId(rawId: String): String {
+        val trimmed = rawId.trim()
+        val stripped = trimmed.replace("-", "")
+        return if (isHexGuid32(stripped)) stripped.lowercase(Locale.US) else trimmed
+    }
+
+    private fun buildPreferredIdMap(vararg ids: String?): Map<String, String> {
+        val map = HashMap<String, String>()
+        for (raw in ids) {
+            if (raw.isNullOrBlank()) continue
+            val canon = GnuCashRepository.toGnuCashGuid(raw)
+            val candidate = preferredEntityId(raw)
+            val existing = map[canon]
+            // Prefer 32-hex GnuCash GUID if any side has one (e.g. XML remote); otherwise keep original ID
+            if (existing == null || (!isHexGuid32(existing) && isHexGuid32(candidate))) {
+                map[canon] = candidate
+            }
+        }
+        return map
+    }
+
+    private fun remapSnapshot(
+        snapshot: LedgerStateSnapshot,
+        accountIdMap: Map<String, String>,
+        txnIdMap: Map<String, String>
+    ): LedgerStateSnapshot {
+        fun resolveAcc(raw: String): String =
+            accountIdMap[GnuCashRepository.toGnuCashGuid(raw)] ?: preferredEntityId(raw)
+        fun resolveTxn(raw: String): String =
+            txnIdMap[GnuCashRepository.toGnuCashGuid(raw)] ?: preferredEntityId(raw)
+
+        return LedgerStateSnapshot(
+            accounts = snapshot.accounts.map { acc ->
+                acc.copy(
+                    id = resolveAcc(acc.id),
+                    parentId = acc.parentId?.takeIf { it.isNotBlank() }?.let(::resolveAcc)
+                )
+            },
+            transactions = snapshot.transactions.map { txn ->
+                txn.copy(id = resolveTxn(txn.id))
+            },
+            splits = snapshot.splits.map { split ->
+                split.copy(
+                    id = preferredEntityId(split.id),
+                    transactionId = resolveTxn(split.transactionId),
+                    accountId = resolveAcc(split.accountId)
+                )
+            }
+        )
+    }
+
     fun merge(
         base: LedgerStateSnapshot?,
         local: LedgerStateSnapshot,
@@ -33,16 +88,47 @@ object LedgerThreeWayMerger {
         conflictStrategy: MergeConflictStrategy = MergeConflictStrategy.KEEP_LOCAL,
         perEntityStrategies: Map<String, MergeConflictStrategy> = emptyMap()
     ): ThreeWayMergeResult {
+        val allAccRawIds = buildList {
+            base?.accounts?.forEach { add(it.id); add(it.parentId) }
+            local.accounts.forEach { add(it.id); add(it.parentId) }
+            remote.accounts.forEach { add(it.id); add(it.parentId) }
+            localUnpushedCommits.forEach { c ->
+                c.ops.filter { it.entityKind == DiffEntityKind.ACCOUNT }.forEach { add(it.entityId) }
+            }
+        }
+        val allTxnRawIds = buildList {
+            base?.transactions?.forEach { add(it.id) }
+            local.transactions.forEach { add(it.id) }
+            remote.transactions.forEach { add(it.id) }
+            localUnpushedCommits.forEach { c ->
+                c.ops.filter { it.entityKind == DiffEntityKind.TRANSACTION }.forEach { add(it.entityId) }
+            }
+        }
+        val accountIdMap = buildPreferredIdMap(*allAccRawIds.toTypedArray())
+        val txnIdMap = buildPreferredIdMap(*allTxnRawIds.toTypedArray())
+
+        val normPerEntityStrategies = HashMap<String, MergeConflictStrategy>(perEntityStrategies.size * 3)
+        for ((k, v) in perEntityStrategies) {
+            val canon = GnuCashRepository.toGnuCashGuid(k)
+            normPerEntityStrategies[k] = v
+            normPerEntityStrategies[preferredEntityId(k)] = v
+            accountIdMap[canon]?.let { normPerEntityStrategies[it] = v }
+            txnIdMap[canon]?.let { normPerEntityStrategies[it] = v }
+        }
         fun strategyFor(entityId: String): MergeConflictStrategy =
-            perEntityStrategies[entityId] ?: conflictStrategy
+            normPerEntityStrategies[entityId] ?: conflictStrategy
 
-        val baseAccounts = base?.accountsById().orEmpty()
-        val localAccounts = local.accountsById()
-        val remoteAccounts = remote.accountsById()
+        val normBase = base?.let { remapSnapshot(it, accountIdMap, txnIdMap) }
+        val normLocal = remapSnapshot(local, accountIdMap, txnIdMap)
+        val normRemote = remapSnapshot(remote, accountIdMap, txnIdMap)
 
-        val baseTxns = base?.transactionSnapshotsById().orEmpty()
-        val localTxns = local.transactionSnapshotsById()
-        val remoteTxns = remote.transactionSnapshotsById()
+        val baseAccounts = normBase?.accountsById().orEmpty()
+        val localAccounts = normLocal.accountsById()
+        val remoteAccounts = normRemote.accountsById()
+
+        val baseTxns = normBase?.transactionSnapshotsById().orEmpty()
+        val localTxns = normLocal.transactionSnapshotsById()
+        val remoteTxns = normRemote.transactionSnapshotsById()
 
         // Extract explicit local tombstones & local touched sets from the commit trail
         val localDeletedAccountIds = mutableSetOf<String>()
@@ -52,21 +138,24 @@ object LedgerThreeWayMerger {
 
         for (commit in localUnpushedCommits) {
             for (op in commit.ops) {
+                val canon = GnuCashRepository.toGnuCashGuid(op.entityId)
                 when (op.entityKind) {
                     DiffEntityKind.ACCOUNT -> {
-                        localTouchedAccountIds.add(op.entityId)
+                        val normEntityId = accountIdMap[canon] ?: preferredEntityId(op.entityId)
+                        localTouchedAccountIds.add(normEntityId)
                         if (op.opKind == DiffOpKind.DELETE) {
-                            localDeletedAccountIds.add(op.entityId)
+                            localDeletedAccountIds.add(normEntityId)
                         } else {
-                            localDeletedAccountIds.remove(op.entityId)
+                            localDeletedAccountIds.remove(normEntityId)
                         }
                     }
                     DiffEntityKind.TRANSACTION -> {
-                        localTouchedTxnIds.add(op.entityId)
+                        val normEntityId = txnIdMap[canon] ?: preferredEntityId(op.entityId)
+                        localTouchedTxnIds.add(normEntityId)
                         if (op.opKind == DiffOpKind.DELETE) {
-                            localDeletedTxnIds.add(op.entityId)
+                            localDeletedTxnIds.add(normEntityId)
                         } else {
-                            localDeletedTxnIds.remove(op.entityId)
+                            localDeletedTxnIds.remove(normEntityId)
                         }
                     }
                 }

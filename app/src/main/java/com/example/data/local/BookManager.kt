@@ -27,7 +27,8 @@ data class LedgerBook(
     val hasUnsyncedChanges: Boolean = false,
     val linkedFileSha256: String? = null,
     val linkedFileSize: Long = -1L,
-    val autoSyncEnabled: Boolean = true
+    val autoSyncEnabled: Boolean = true,
+    val previousLinkedFileSha256s: List<String> = emptyList()
 ) {
     val isLinkedToFile: Boolean
         get() = !linkedFileUri.isNullOrBlank()
@@ -107,6 +108,14 @@ class BookManager(private val prefs: SharedPreferences) {
                     val linkedSha256 = obj.optString("linkedFileSha256", "").takeIf { it.isNotBlank() }
                     val linkedSize = obj.optLong("linkedFileSize", -1L)
                     val autoSync = obj.optBoolean("autoSyncEnabled", true)
+                    val prevShas = mutableListOf<String>()
+                    val prevArr = obj.optJSONArray("previousLinkedFileSha256s")
+                    if (prevArr != null) {
+                        for (j in 0 until prevArr.length()) {
+                            val s = prevArr.optString(j, "").trim()
+                            if (s.isNotBlank()) prevShas.add(s)
+                        }
+                    }
                     if (id.isNotBlank() && name.isNotBlank() && dbName.isNotBlank()) {
                         list.add(
                             LedgerBook(
@@ -122,7 +131,8 @@ class BookManager(private val prefs: SharedPreferences) {
                                 hasUnsyncedChanges = hasUnsynced,
                                 linkedFileSha256 = linkedSha256,
                                 linkedFileSize = linkedSize,
-                                autoSyncEnabled = autoSync
+                                autoSyncEnabled = autoSync,
+                                previousLinkedFileSha256s = prevShas
                             )
                         )
                     }
@@ -209,6 +219,22 @@ class BookManager(private val prefs: SharedPreferences) {
         return updated
     }
 
+    private fun appendPreviousShaHistory(
+        existingHistory: List<String>,
+        oldSha: String?,
+        newSha: String?
+    ): List<String> {
+        val next = existingHistory.toMutableList()
+        if (!oldSha.isNullOrBlank() && oldSha != newSha) {
+            next.remove(oldSha)
+            next.add(0, oldSha)
+        }
+        if (!newSha.isNullOrBlank()) {
+            next.remove(newSha)
+        }
+        return next.distinct().take(5)
+    }
+
     fun updateBookLink(
         bookId: String,
         uriString: String,
@@ -220,14 +246,22 @@ class BookManager(private val prefs: SharedPreferences) {
     ): List<LedgerBook> {
         val updated = getBooks().map {
             if (it.id == bookId) {
+                val sameUri = it.linkedFileUri == uriString
+                val nextSha = sha256 ?: it.linkedFileSha256
+                val nextPrevShas = if (sameUri) {
+                    appendPreviousShaHistory(it.previousLinkedFileSha256s, it.linkedFileSha256, nextSha)
+                } else {
+                    emptyList()
+                }
                 it.copy(
                     linkedFileUri = uriString,
                     linkedFileName = fileName ?: it.linkedFileName,
                     linkedFileIsGzip = isGzip,
                     lastSyncedAt = syncedAt,
                     hasUnsyncedChanges = false,
-                    linkedFileSha256 = sha256 ?: it.linkedFileSha256,
-                    linkedFileSize = if (fileSize >= 0L) fileSize else it.linkedFileSize
+                    linkedFileSha256 = nextSha,
+                    linkedFileSize = if (fileSize >= 0L) fileSize else it.linkedFileSize,
+                    previousLinkedFileSha256s = nextPrevShas
                 )
             } else {
                 it
@@ -246,7 +280,8 @@ class BookManager(private val prefs: SharedPreferences) {
                     lastSyncedAt = 0L,
                     hasUnsyncedChanges = false,
                     linkedFileSha256 = null,
-                    linkedFileSize = -1L
+                    linkedFileSize = -1L,
+                    previousLinkedFileSha256s = emptyList()
                 )
             } else {
                 it
@@ -273,11 +308,18 @@ class BookManager(private val prefs: SharedPreferences) {
     ): List<LedgerBook> {
         val updated = getBooks().map {
             if (it.id == bookId) {
+                val nextSha = sha256 ?: it.linkedFileSha256
+                val nextPrevShas = appendPreviousShaHistory(
+                    it.previousLinkedFileSha256s,
+                    it.linkedFileSha256,
+                    nextSha
+                )
                 it.copy(
                     lastSyncedAt = syncedAt,
                     hasUnsyncedChanges = false,
-                    linkedFileSha256 = sha256 ?: it.linkedFileSha256,
-                    linkedFileSize = if (fileSize >= 0L) fileSize else it.linkedFileSize
+                    linkedFileSha256 = nextSha,
+                    linkedFileSize = if (fileSize >= 0L) fileSize else it.linkedFileSize,
+                    previousLinkedFileSha256s = nextPrevShas
                 )
             } else {
                 it
@@ -325,6 +367,9 @@ class BookManager(private val prefs: SharedPreferences) {
                     if (!b.linkedFileSha256.isNullOrBlank()) put("linkedFileSha256", b.linkedFileSha256)
                     if (b.linkedFileSize >= 0L) put("linkedFileSize", b.linkedFileSize)
                     put("autoSyncEnabled", b.autoSyncEnabled)
+                    if (b.previousLinkedFileSha256s.isNotEmpty()) {
+                        put("previousLinkedFileSha256s", JSONArray(b.previousLinkedFileSha256s))
+                    }
                 }
             )
         }

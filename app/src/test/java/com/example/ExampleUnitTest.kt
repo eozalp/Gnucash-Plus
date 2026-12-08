@@ -3461,10 +3461,193 @@ class ExampleUnitTest {
         assertTrue("Expected target suggestions after '/ desc + '", afterPerLegRes.suggestions.any { it.kind == SuggestionKind.TARGET_ACCOUNT })
         assertTrue(afterPerLegRes.isEnterArmed)
     }
+
+    @Test
+    fun ledgerThreeWayMerger_canonicalizesHyphenatedUuidAndSubSecondTimestampsWithoutFalseConflicts() {
+        val cashGuid = "11111111111111111111111111111111"
+        val marketGuid = "22222222222222222222222222222222"
+        val hyphenTxnId = "550e8400-e29b-41d4-a716-446655440000"
+        val canonicalTxnId = "550e8400e29b41d4a716446655440000"
+        val deletedHyphenTxnId = "660e8400-e29b-41d4-a716-446655440001"
+        val deletedCanonicalTxnId = "660e8400e29b41d4a716446655440001"
+        val localNewTxnId = com.example.data.repository.GnuCashRepository.newGnuCashGuid()
+        assertEquals(32, localNewTxnId.length)
+        assertFalse(localNewTxnId.contains("-"))
+
+        val baseCash = com.example.data.local.AccountEntity(
+            id = cashGuid,
+            name = "Nakit",
+            type = AccountType.ASSET,
+            currency = "TRY",
+            colorHex = "#FF2E7D32"
+        )
+        val baseMarket = com.example.data.local.AccountEntity(
+            id = marketGuid,
+            name = "Market",
+            type = AccountType.EXPENSE,
+            currency = "TRY"
+        )
+        // Base/local have hyphenated UUID + sub-second timestamp (.456ms) + ARGB color
+        val baseTxn1 = com.example.data.local.TransactionEntity(
+            id = hyphenTxnId,
+            title = "Kahve",
+            timestamp = 1765000000456L,
+            currencyCode = "TRY",
+            dateEntered = 1765000000456L
+        )
+        val baseSplits1 = listOf(
+            com.example.data.local.SplitEntity("770e8400-e29b-41d4-a716-446655440001", hyphenTxnId, marketGuid, 12_000L, SplitType.DEBIT, "TRY", valueCents = 12_000L),
+            com.example.data.local.SplitEntity("770e8400-e29b-41d4-a716-446655440002", hyphenTxnId, cashGuid, 12_000L, SplitType.CREDIT, "TRY", valueCents = 12_000L)
+        )
+        val baseTxnDeleted = com.example.data.local.TransactionEntity(
+            id = deletedHyphenTxnId,
+            title = "Silinecek",
+            timestamp = 1765000010999L,
+            currencyCode = "TRY"
+        )
+        val baseSplitsDeleted = listOf(
+            com.example.data.local.SplitEntity("880e8400-e29b-41d4-a716-446655440001", deletedHyphenTxnId, marketGuid, 5_000L, SplitType.DEBIT, "TRY", valueCents = 5_000L),
+            com.example.data.local.SplitEntity("880e8400-e29b-41d4-a716-446655440002", deletedHyphenTxnId, cashGuid, 5_000L, SplitType.CREDIT, "TRY", valueCents = 5_000L)
+        )
+
+        val localNewTxn = com.example.data.local.TransactionEntity(
+            id = localNewTxnId,
+            title = "",
+            timestamp = 1765000020123L,
+            currencyCode = "TRY",
+            dateEntered = 1765000020123L
+        )
+        val localNewSplits = listOf(
+            com.example.data.local.SplitEntity(com.example.data.repository.GnuCashRepository.newGnuCashGuid(), localNewTxnId, marketGuid, 25_000L, SplitType.DEBIT, "TRY", valueCents = 25_000L),
+            com.example.data.local.SplitEntity(com.example.data.repository.GnuCashRepository.newGnuCashGuid(), localNewTxnId, cashGuid, 25_000L, SplitType.CREDIT, "TRY", valueCents = 25_000L)
+        )
+
+        // Remote parsed from GnuCash XML: 32-hex GUIDs, second-truncated timestamps (.000ms), 6-char RGB hex
+        val remoteCash = baseCash.copy(colorHex = "#2E7D32")
+        val remoteTxn1 = baseTxn1.copy(id = canonicalTxnId, timestamp = 1765000000000L, dateEntered = 1765000000000L)
+        val remoteSplits1 = listOf(
+            com.example.data.local.SplitEntity("770e8400e29b41d4a716446655440001", canonicalTxnId, marketGuid, 12_000L, SplitType.DEBIT, "TRY", valueCents = 12_000L),
+            com.example.data.local.SplitEntity("770e8400e29b41d4a716446655440002", canonicalTxnId, cashGuid, 12_000L, SplitType.CREDIT, "TRY", valueCents = 12_000L)
+        )
+        val remoteTxnDeleted = baseTxnDeleted.copy(id = deletedCanonicalTxnId, timestamp = 1765000010000L)
+        val remoteSplitsDeleted = listOf(
+            com.example.data.local.SplitEntity("880e8400e29b41d4a716446655440001", deletedCanonicalTxnId, marketGuid, 5_000L, SplitType.DEBIT, "TRY", valueCents = 5_000L),
+            com.example.data.local.SplitEntity("880e8400e29b41d4a716446655440002", deletedCanonicalTxnId, cashGuid, 5_000L, SplitType.CREDIT, "TRY", valueCents = 5_000L)
+        )
+
+        val deleteCommit = com.example.data.git.LedgerCommit(
+            hash = "abc1234",
+            parentHash = "",
+            timestampMs = 1765000030000L,
+            origin = com.example.data.git.CommitOrigin.LOCAL_EDIT,
+            message = "- Silinecek",
+            ops = listOf(
+                com.example.data.git.LedgerDiffOp(
+                    entityKind = com.example.data.git.DiffEntityKind.TRANSACTION,
+                    entityId = deletedHyphenTxnId,
+                    opKind = com.example.data.git.DiffOpKind.DELETE,
+                    summaryLabel = "Silinecek"
+                )
+            )
+        )
+
+        val result = com.example.data.git.LedgerThreeWayMerger.merge(
+            base = com.example.data.git.LedgerStateSnapshot(
+                accounts = listOf(baseCash, baseMarket),
+                transactions = listOf(baseTxn1, baseTxnDeleted),
+                splits = baseSplits1 + baseSplitsDeleted
+            ),
+            local = com.example.data.git.LedgerStateSnapshot(
+                accounts = listOf(baseCash, baseMarket),
+                transactions = listOf(baseTxn1, localNewTxn),
+                splits = baseSplits1 + localNewSplits
+            ),
+            remote = com.example.data.git.LedgerStateSnapshot(
+                accounts = listOf(remoteCash, baseMarket),
+                transactions = listOf(remoteTxn1, remoteTxnDeleted),
+                splits = remoteSplits1 + remoteSplitsDeleted
+            ),
+            localUnpushedCommits = listOf(deleteCommit)
+        )
+
+        assertFalse("Canonical GUID & 1s timestamp matching must produce zero conflicts", result.hasConflicts)
+        assertEquals(0, result.remoteDeletedCount)
+        assertEquals(1, result.localDeletesPreservedCount)
+        assertEquals(2, result.mergedTransactions.size)
+        assertTrue(result.mergedTransactions.any { it.id == canonicalTxnId })
+        assertTrue(result.mergedTransactions.any { it.id == localNewTxnId && it.title.isEmpty() })
+        assertTrue(result.mergedTransactions.none { it.id == deletedCanonicalTxnId })
+    }
+
+    @Test
+    fun gnuCashGzipExportAndReimport_roundTripsNewEditedAndBlankTitleTransactionsLosslessly() {
+        val cashGuid = com.example.data.repository.GnuCashRepository.newGnuCashGuid()
+        val bankGuid = com.example.data.repository.GnuCashRepository.newGnuCashGuid()
+        val expGuid = com.example.data.repository.GnuCashRepository.newGnuCashGuid()
+        val accounts = listOf(
+            com.example.data.local.AccountEntity(cashGuid, "Nakit", AccountType.ASSET, null, "TRY", gnuCashType = "CASH"),
+            com.example.data.local.AccountEntity(bankGuid, "Banka", AccountType.ASSET, null, "TRY", gnuCashType = "BANK"),
+            com.example.data.local.AccountEntity(expGuid, "Market", AccountType.EXPENSE, null, "TRY", gnuCashType = "EXPENSE")
+        )
+
+        val existingId = com.example.data.repository.GnuCashRepository.newGnuCashGuid()
+        val addedBlankId = com.example.data.repository.GnuCashRepository.newGnuCashGuid()
+        val editedBackdatedId = com.example.data.repository.GnuCashRepository.newGnuCashGuid()
+
+        val txns = listOf(
+            com.example.data.local.TransactionEntity(existingId, "İlk İşlem", 1764000000000L, currencyCode = "TRY", dateEntered = 1764000000000L),
+            com.example.data.local.TransactionEntity(addedBlankId, "", 1765000000000L, note = "", currencyCode = "TRY", dateEntered = 1765000000000L),
+            com.example.data.local.TransactionEntity(editedBackdatedId, "Güncellenmiş Dün", 1763000000000L, note = "Düzenlendi", currencyCode = "TRY", dateEntered = 1765000050000L)
+        )
+        val splitsByTxn = mapOf(
+            existingId to listOf(
+                com.example.data.local.SplitEntity(com.example.data.repository.GnuCashRepository.newGnuCashGuid(), existingId, expGuid, 10_000L, SplitType.DEBIT, "TRY", valueCents = 10_000L),
+                com.example.data.local.SplitEntity(com.example.data.repository.GnuCashRepository.newGnuCashGuid(), existingId, cashGuid, 10_000L, SplitType.CREDIT, "TRY", valueCents = 10_000L)
+            ),
+            addedBlankId to listOf(
+                com.example.data.local.SplitEntity(com.example.data.repository.GnuCashRepository.newGnuCashGuid(), addedBlankId, bankGuid, 85_000L, SplitType.DEBIT, "TRY", valueCents = 85_000L),
+                com.example.data.local.SplitEntity(com.example.data.repository.GnuCashRepository.newGnuCashGuid(), addedBlankId, cashGuid, 85_000L, SplitType.CREDIT, "TRY", valueCents = 85_000L)
+            ),
+            editedBackdatedId to listOf(
+                com.example.data.local.SplitEntity(com.example.data.repository.GnuCashRepository.newGnuCashGuid(), editedBackdatedId, expGuid, 42_500L, SplitType.DEBIT, "TRY", valueCents = 42_500L),
+                com.example.data.local.SplitEntity(com.example.data.repository.GnuCashRepository.newGnuCashGuid(), editedBackdatedId, bankGuid, 42_500L, SplitType.CREDIT, "TRY", valueCents = 42_500L)
+            )
+        )
+
+        val baos = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(baos).use { gz ->
+            java.io.OutputStreamWriter(gz, Charsets.UTF_8).use { writer ->
+                com.example.data.repository.GnuCashRepository.writeExportToWriter(
+                    format = com.example.data.repository.ExportFormat.GNUCASH_GZIP,
+                    writer = writer,
+                    accountsList = accounts,
+                    accountsById = accounts.associateBy { it.id },
+                    transactions = txns,
+                    splitsByTxn = splitsByTxn,
+                    bookId = "roundtrip_book"
+                )
+            }
+        }
+
+        val reimported = com.example.data.importexport.GnuCashImporter.parseStream(
+            inputStream = java.io.ByteArrayInputStream(baos.toByteArray()),
+            fileName = "roundtrip.gnucash",
+            defaultCurrency = "TRY"
+        )
+
+        assertTrue(reimported.wasGzip)
+        assertEquals(3, reimported.accounts.size)
+        assertEquals(3, reimported.transactions.size)
+        assertEquals(6, reimported.splits.size)
+
+        val reBlank = reimported.transactions.first { it.id == addedBlankId }
+        assertEquals("", reBlank.title)
+        assertEquals("", reBlank.note)
+        val reEdited = reimported.transactions.first { it.id == editedBackdatedId }
+        assertEquals("Güncellenmiş Dün", reEdited.title)
+        assertEquals("Düzenlendi", reEdited.note)
+        assertEquals(1765000050000L, reEdited.dateEntered)
+        val reEditedDebit = reimported.splits.first { it.transactionId == editedBackdatedId && it.type == SplitType.DEBIT }
+        assertEquals(42_500L, reEditedDebit.amountCents)
+    }
 }
-
-
-
-
-
-

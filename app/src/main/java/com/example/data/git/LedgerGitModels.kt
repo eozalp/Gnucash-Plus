@@ -3,6 +3,7 @@ package com.example.data.git
 import com.example.data.local.AccountEntity
 import com.example.data.local.SplitEntity
 import com.example.data.local.TransactionEntity
+import com.example.data.repository.GnuCashRepository
 import com.example.model.AccountType
 import com.example.model.SplitType
 
@@ -34,9 +35,9 @@ data class TransactionSnapshot(
      * so GnuCash Desktop re-serialization never causes false merge conflicts.
      */
     fun semanticallyEquals(other: TransactionSnapshot): Boolean {
-        if (transaction.id != other.transaction.id) return false
+        if (GnuCashRepository.toGnuCashGuid(transaction.id) != GnuCashRepository.toGnuCashGuid(other.transaction.id)) return false
         if (transaction.title.trim() != other.transaction.title.trim()) return false
-        if (transaction.timestamp != other.transaction.timestamp) return false
+        if ((transaction.timestamp / 1000L) != (other.transaction.timestamp / 1000L)) return false
         if (transaction.note.trim() != other.transaction.note.trim()) return false
         if (transaction.transactionNumber.trim() != other.transaction.transactionNumber.trim()) return false
         if (!transaction.currencyCode.equals(other.transaction.currencyCode, ignoreCase = true)) return false
@@ -48,7 +49,8 @@ data class TransactionSnapshot(
     }
 
     private fun SplitEntity.semanticTuple(): String {
-        return "${accountId}|${type.name}|${amountCents}|${valueCents}|${currencyCode.uppercase()}|${memo.trim()}|${reconciledState}|${action.trim()}"
+        val normAccId = GnuCashRepository.toGnuCashGuid(accountId)
+        return "${normAccId}|${type.name}|${amountCents}|${valueCents}|${currencyCode.uppercase()}|${memo.trim()}|${reconciledState}|${action.trim()}"
     }
 }
 
@@ -135,13 +137,20 @@ data class ThreeWayMergeResult(
     val totalRemoteChanges: Int get() = remoteAddedCount + remoteUpdatedCount + remoteDeletedCount
 }
 
+private fun normalizeComparableColorHex(raw: String?): String? {
+    val clean = raw?.trim()?.removePrefix("#")?.uppercase()?.takeIf { it.isNotBlank() } ?: return null
+    return if (clean.length == 8 && clean.startsWith("FF")) clean.substring(2) else clean
+}
+
 internal fun AccountEntity.semanticallyEquals(other: AccountEntity): Boolean {
-    return id == other.id &&
+    val leftParent = parentId?.takeIf { it.isNotBlank() }?.let(GnuCashRepository::toGnuCashGuid)
+    val rightParent = other.parentId?.takeIf { it.isNotBlank() }?.let(GnuCashRepository::toGnuCashGuid)
+    return GnuCashRepository.toGnuCashGuid(id) == GnuCashRepository.toGnuCashGuid(other.id) &&
         name.trim() == other.name.trim() &&
         type == other.type &&
-        parentId == other.parentId &&
+        leftParent == rightParent &&
         currency.equals(other.currency, ignoreCase = true) &&
-        colorHex == other.colorHex &&
+        normalizeComparableColorHex(colorHex) == normalizeComparableColorHex(other.colorHex) &&
         description.trim() == other.description.trim() &&
         isPlaceholder == other.isPlaceholder &&
         isHidden == other.isHidden &&

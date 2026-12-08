@@ -58,6 +58,7 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import com.example.data.repository.GnuCashRepository
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -338,22 +339,19 @@ fun TransactionEditorScreen(
         val tType = if (pType == SplitType.DEBIT) SplitType.CREDIT else SplitType.DEBIT
         splitRows.clear()
         if (pId.isNotBlank()) {
-            splitRows.add(EditableSplitRow(UUID.randomUUID().toString(), pId, amtText, pType, ""))
+            splitRows.add(EditableSplitRow(GnuCashRepository.newGnuCashGuid(), pId, amtText, pType, ""))
         }
         if (tId.isNotBlank()) {
-            splitRows.add(EditableSplitRow(UUID.randomUUID().toString(), tId, amtText, tType, ""))
+            splitRows.add(EditableSplitRow(GnuCashRepository.newGnuCashGuid(), tId, amtText, tType, ""))
         }
         activeSplitCalcIndex = splitRows.lastIndex.coerceAtLeast(0)
     }
 
     fun performSave() {
-        val cleanTitle = description.trim().ifBlank {
-            val accName = primaryAccount?.name ?: if (isTr) "İşlem" else "Transaction"
-            accName
-        }
+        val cleanTitle = description.trim()
 
         if (hasCustomMultiSplits && splitRows.size >= 2) {
-            val txnId = editingTransaction?.id ?: UUID.randomUUID().toString()
+            val txnId = editingTransaction?.id ?: GnuCashRepository.newGnuCashGuid()
             val builtSplits = splitRows.mapNotNull { row ->
                 val cents = evaluateAmountCents(row.amountText)
                 if (row.accountId.isBlank() || cents <= 0L) null
@@ -361,7 +359,7 @@ fun TransactionEditorScreen(
                     val rowCurr = accountMap[row.accountId]?.currency ?: txnCurrency
                     val valCents = CurrencyUtils.convertCents(cents, rowCurr, txnCurrency, ratesMap)
                     Split(
-                        id = row.id.ifBlank { UUID.randomUUID().toString() },
+                        id = row.id.ifBlank { GnuCashRepository.newGnuCashGuid() },
                         transactionId = txnId,
                         accountId = row.accountId,
                         amountCents = cents,
@@ -423,7 +421,7 @@ fun TransactionEditorScreen(
                     recurrenceRule = selectedRecurrence?.name ?: editingTransaction.recurrenceRule,
                     splits = listOf(
                         Split(
-                            id = UUID.randomUUID().toString(),
+                            id = GnuCashRepository.newGnuCashGuid(),
                             transactionId = txnId,
                             accountId = toId,
                             amountCents = toQty,
@@ -432,7 +430,7 @@ fun TransactionEditorScreen(
                             valueCents = amountCents
                         ),
                         Split(
-                            id = UUID.randomUUID().toString(),
+                            id = GnuCashRepository.newGnuCashGuid(),
                             transactionId = txnId,
                             accountId = fromId,
                             amountCents = fromQty,

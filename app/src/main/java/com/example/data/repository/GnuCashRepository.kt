@@ -41,8 +41,11 @@ import com.example.data.local.AppDatabase
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.util.CurrencyUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -148,12 +151,17 @@ private class CountingOutputStream(out: OutputStream) : FilterOutputStream(out) 
     }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class GnuCashRepository(
     private val dao: GnuCashDao,
     private val db: AppDatabase? = null,
     private val gitStore: LedgerGitStore? = null,
     private val gitBookId: String? = null
 ) {
+
+    // Incremented after bulk Room transactions commit so WAL readers & InvalidationTracker
+    // always re-query fresh committed rows for transactions, splits, and accounts.
+    private val bulkDataEpoch = MutableStateFlow(0L)
 
     private fun recordDiffCommit(
         origin: CommitOrigin,
@@ -378,6 +386,9 @@ class GnuCashRepository(
             }
         }
 
+        db?.invalidationTracker?.refreshVersionsAsync()
+        bulkDataEpoch.value = bulkDataEpoch.value + 1L
+
         onProgress?.invoke(
             ImportProgressUpdate(
                 phase = ImportPhase.SAVING,
@@ -399,15 +410,16 @@ class GnuCashRepository(
     }
 
     // --- Exchange Rates ---
-    val exchangeRatesFlow: Flow<List<ExchangeRate>> = dao.getExchangeRatesFlow()
-        .map { entities ->
-            if (entities.isEmpty()) {
-                SupportedCurrencies.ALL.map { ExchangeRate(it.code, it.defaultRateToTry) }
-            } else {
-                entities.map { ExchangeRate(it.currencyCode, it.rateToTry, it.updatedAt) }
+    val exchangeRatesFlow: Flow<List<ExchangeRate>> = bulkDataEpoch.flatMapLatest {
+        dao.getExchangeRatesFlow()
+            .map { entities ->
+                if (entities.isEmpty()) {
+                    SupportedCurrencies.ALL.map { ExchangeRate(it.code, it.defaultRateToTry) }
+                } else {
+                    entities.map { ExchangeRate(it.currencyCode, it.rateToTry, it.updatedAt) }
+                }
             }
-        }
-        .flowOn(Dispatchers.Default)
+    }.flowOn(Dispatchers.Default)
 
     suspend fun getRatesMap(): Map<String, Double> = withContext(Dispatchers.IO) {
         val dbRates = dao.getAllExchangeRates()
@@ -418,7 +430,9 @@ class GnuCashRepository(
         }
     }
 
-    val historicalRatesFlow: Flow<List<HistoricalRateEntity>> = dao.getHistoricalRatesFlow()
+    val historicalRatesFlow: Flow<List<HistoricalRateEntity>> = bulkDataEpoch.flatMapLatest {
+        dao.getHistoricalRatesFlow()
+    }
 
     val merchantRulesFlow: Flow<List<MerchantRuleEntity>> = dao.getMerchantRulesFlow()
 
@@ -589,12 +603,13 @@ class GnuCashRepository(
     }
 
     // --- Observable Accounts with Multi-Currency Rollup ---
-    fun observeAccountsTree(baseCurrencyFlow: Flow<String>): Flow<List<Account>> = combine(
-        dao.getAllAccountsFlow(),
-        dao.getAllSplitsFlow(),
-        exchangeRatesFlow,
-        baseCurrencyFlow
-    ) { accountEntities, splits, ratesList, baseCurrency ->
+    fun observeAccountsTree(baseCurrencyFlow: Flow<String>): Flow<List<Account>> = bulkDataEpoch.flatMapLatest {
+        combine(
+            dao.getAllAccountsFlow(),
+            dao.getAllSplitsFlow(),
+            exchangeRatesFlow,
+            baseCurrencyFlow
+        ) { accountEntities, splits, ratesList, baseCurrency ->
         val ratesMap = ratesList.associate { it.currencyCode to it.rateToTry }
         val directBalances = computeDirectBalances(accountEntities, splits, ratesMap)
 
@@ -672,14 +687,16 @@ class GnuCashRepository(
         rolledUp
             .filter { it.parentId == null || it.parentId == it.id || it.parentId !in accountById }
             .map { buildTree(it) }
+        }
     }.flowOn(Dispatchers.Default)
 
-    fun observeFlatAccounts(baseCurrencyFlow: Flow<String>): Flow<List<Account>> = combine(
-        dao.getAllAccountsFlow(),
-        dao.getAllSplitsFlow(),
-        exchangeRatesFlow,
-        baseCurrencyFlow
-    ) { accountEntities, splits, ratesList, baseCurrency ->
+    fun observeFlatAccounts(baseCurrencyFlow: Flow<String>): Flow<List<Account>> = bulkDataEpoch.flatMapLatest {
+        combine(
+            dao.getAllAccountsFlow(),
+            dao.getAllSplitsFlow(),
+            exchangeRatesFlow,
+            baseCurrencyFlow
+        ) { accountEntities, splits, ratesList, baseCurrency ->
         val ratesMap = ratesList.associate { it.currencyCode to it.rateToTry }
         val directBalances = computeDirectBalances(accountEntities, splits, ratesMap)
 
@@ -705,6 +722,7 @@ class GnuCashRepository(
                 totalBalanceCents = direct,
                 totalBalanceBaseCents = directBase
             )
+        }
         }
     }.flowOn(Dispatchers.Default)
 
@@ -736,39 +754,41 @@ class GnuCashRepository(
     }
 
     // --- Observable Transactions with Splits ---
-    val transactionsFlow: Flow<List<TransactionWithSplits>> = combine(
-        dao.getAllTransactionsFlow(),
-        dao.getAllSplitsFlow()
-    ) { txns, splits ->
-        val splitsByTxn = splits.groupBy { it.transactionId }
-        txns.map { entity ->
-            val txnSplits = splitsByTxn[entity.id]?.map { s ->
-                Split(
-                    id = s.id,
-                    transactionId = s.transactionId,
-                    accountId = s.accountId,
-                    amountCents = s.amountCents,
-                    type = s.type,
-                    currencyCode = s.currencyCode,
-                    memo = s.memo,
-                    reconciledState = s.reconciledState,
-                    valueCents = s.valueCents,
-                    action = s.action
-                )
-            } ?: emptyList()
+    val transactionsFlow: Flow<List<TransactionWithSplits>> = bulkDataEpoch.flatMapLatest {
+        combine(
+            dao.getAllTransactionsFlow(),
+            dao.getAllSplitsFlow()
+        ) { txns, splits ->
+            val splitsByTxn = splits.groupBy { it.transactionId }
+            txns.map { entity ->
+                val txnSplits = splitsByTxn[entity.id]?.map { s ->
+                    Split(
+                        id = s.id,
+                        transactionId = s.transactionId,
+                        accountId = s.accountId,
+                        amountCents = s.amountCents,
+                        type = s.type,
+                        currencyCode = s.currencyCode,
+                        memo = s.memo,
+                        reconciledState = s.reconciledState,
+                        valueCents = s.valueCents,
+                        action = s.action
+                    )
+                } ?: emptyList()
 
-            TransactionWithSplits(
-                id = entity.id,
-                title = entity.title,
-                timestamp = entity.timestamp,
-                note = entity.note,
-                transactionNumber = entity.transactionNumber,
-                currencyCode = entity.currencyCode,
-                isRecurring = entity.isRecurring,
-                recurrenceRule = entity.recurrenceRule,
-                dateEntered = entity.dateEntered,
-                splits = txnSplits
-            )
+                TransactionWithSplits(
+                    id = entity.id,
+                    title = entity.title,
+                    timestamp = entity.timestamp,
+                    note = entity.note,
+                    transactionNumber = entity.transactionNumber,
+                    currencyCode = entity.currencyCode,
+                    isRecurring = entity.isRecurring,
+                    recurrenceRule = entity.recurrenceRule,
+                    dateEntered = entity.dateEntered,
+                    splits = txnSplits
+                )
+            }
         }
     }.flowOn(Dispatchers.Default)
 
@@ -925,7 +945,7 @@ class GnuCashRepository(
 
     // --- Ledger CRUD Operations ---
     suspend fun saveSimpleTransfer(
-        id: String = UUID.randomUUID().toString(),
+        id: String = newGnuCashGuid(),
         title: String,
         timestamp: Long,
         note: String,
@@ -962,7 +982,7 @@ class GnuCashRepository(
 
         val splits = listOf(
             Split(
-                id = UUID.randomUUID().toString(),
+                id = newGnuCashGuid(),
                 transactionId = id,
                 accountId = toAccountId,
                 amountCents = toAmountCents,
@@ -973,7 +993,7 @@ class GnuCashRepository(
                 valueCents = effectiveValueCents
             ),
             Split(
-                id = UUID.randomUUID().toString(),
+                id = newGnuCashGuid(),
                 transactionId = id,
                 accountId = fromAccountId,
                 amountCents = fromAmountCents,
@@ -1018,21 +1038,11 @@ class GnuCashRepository(
         val beforeTxnEntity = dao.getTransactionById(txn.id)
         val beforeSplits = if (beforeTxnEntity != null) dao.getSplitsForTransaction(txn.id) else emptyList()
         val beforeSnap = beforeTxnEntity?.let { TransactionSnapshot(it, beforeSplits) }
+        val nowMs = System.currentTimeMillis()
 
-        val entity = TransactionEntity(
-            id = txn.id,
-            title = txn.title,
-            timestamp = txn.timestamp,
-            note = txn.note,
-            transactionNumber = txn.transactionNumber,
-            currencyCode = txn.currencyCode,
-            isRecurring = txn.isRecurring,
-            recurrenceRule = txn.recurrenceRule,
-            dateEntered = if (txn.dateEntered > 0L) txn.dateEntered else System.currentTimeMillis()
-        )
         val splitEntities = txn.splits.map { s ->
             SplitEntity(
-                id = if (s.id.isBlank()) UUID.randomUUID().toString() else s.id,
+                id = if (s.id.isBlank()) newGnuCashGuid() else s.id,
                 transactionId = txn.id,
                 accountId = s.accountId,
                 amountCents = s.amountCents,
@@ -1043,6 +1053,23 @@ class GnuCashRepository(
                 valueCents = s.valueCents,
                 action = s.action
             )
+        }
+        val candidateEntity = TransactionEntity(
+            id = txn.id,
+            title = txn.title,
+            timestamp = txn.timestamp,
+            note = txn.note,
+            transactionNumber = txn.transactionNumber,
+            currencyCode = txn.currencyCode,
+            isRecurring = txn.isRecurring,
+            recurrenceRule = txn.recurrenceRule,
+            dateEntered = if (txn.dateEntered > 0L) txn.dateEntered else nowMs
+        )
+        val changedExisting = beforeSnap != null && !beforeSnap.semanticallyEquals(TransactionSnapshot(candidateEntity, splitEntities))
+        val entity = if (changedExisting) {
+            candidateEntity.copy(dateEntered = nowMs)
+        } else {
+            candidateEntity
         }
         dao.insertTransactionWithSplits(entity, splitEntities)
 
@@ -1133,9 +1160,10 @@ class GnuCashRepository(
         dao.getAccountUsageCounts().associate { it.accountId to it.usageCount }
     }
 
-    val accountLastUsedFlow: Flow<Map<String, Long>> = dao.getAccountLastUsedFlow()
-        .map { list -> list.associate { it.accountId to it.lastUsedAt } }
-        .flowOn(Dispatchers.Default)
+    val accountLastUsedFlow: Flow<Map<String, Long>> = bulkDataEpoch.flatMapLatest {
+        dao.getAccountLastUsedFlow()
+            .map { list -> list.associate { it.accountId to it.lastUsedAt } }
+    }.flowOn(Dispatchers.Default)
 
     suspend fun setAccountFavorite(accountId: String, isFavorite: Boolean) = withContext(Dispatchers.IO) {
         val before = dao.getAccountById(accountId)
@@ -1162,7 +1190,7 @@ class GnuCashRepository(
     }
 
     suspend fun saveAccount(account: Account) = withContext(Dispatchers.IO) {
-        val id = if (account.id.isBlank()) UUID.randomUUID().toString() else account.id
+        val id = if (account.id.isBlank()) newGnuCashGuid() else account.id
         val before = dao.getAccountById(id)
         val entity = AccountEntity(
             id = id,
@@ -1410,11 +1438,7 @@ class GnuCashRepository(
         val accountsList = dao.getAllAccounts()
         val accountsById = accountsList.associateBy { it.id }
         val allTransactions = dao.getAllTransactions()
-        val transactions = if (sinceTimestampMs != null && sinceTimestampMs > 0L) {
-            allTransactions.filter { it.timestamp > sinceTimestampMs }
-        } else {
-            allTransactions
-        }
+        val transactions = filterTransactionsForExport(allTransactions, sinceTimestampMs)
         val txnIds = transactions.map { it.id }.toHashSet()
         val allSplits = dao.getAllSplits().filter { it.transactionId in txnIds }
         val splitsByTxn = allSplits.groupBy { it.transactionId }
@@ -1515,11 +1539,7 @@ class GnuCashRepository(
         val accountsList = dao.getAllAccounts()
         val accountsById = accountsList.associateBy { it.id }
         val allTransactions = dao.getAllTransactions()
-        val transactions = if (sinceTimestampMs != null && sinceTimestampMs > 0L) {
-            allTransactions.filter { it.timestamp > sinceTimestampMs }
-        } else {
-            allTransactions
-        }
+        val transactions = filterTransactionsForExport(allTransactions, sinceTimestampMs)
         val txnIds = transactions.map { it.id }.toHashSet()
         val allSplits = dao.getAllSplits().filter { it.transactionId in txnIds }
         val splitsByTxn = allSplits.groupBy { it.transactionId }
@@ -1567,6 +1587,36 @@ class GnuCashRepository(
         val transactions = dao.getAllTransactions()
         val splits = dao.getAllSplits()
         com.example.data.backup.LedgerBackupManager.computeLedgerIntegrity(accounts, transactions, splits)
+    }
+
+    private fun filterTransactionsForExport(
+        allTransactions: List<TransactionEntity>,
+        sinceTimestampMs: Long?
+    ): List<TransactionEntity> {
+        if (sinceTimestampMs == null || sinceTimestampMs <= 0L) return allTransactions
+        val modifiedIds = HashSet<String>()
+        val store = gitStore
+        val bId = gitBookId?.takeIf { it.isNotBlank() }
+        if (store != null && bId != null) {
+            runCatching {
+                store.loadCommits(bId, limit = 600)
+                    .filter { it.timestampMs > sinceTimestampMs }
+                    .forEach { commit ->
+                        commit.ops
+                            .filter { it.entityKind == DiffEntityKind.TRANSACTION && it.opKind != DiffOpKind.DELETE }
+                            .forEach { op ->
+                                modifiedIds.add(op.entityId)
+                                modifiedIds.add(toGnuCashGuid(op.entityId))
+                            }
+                    }
+            }
+        }
+        return allTransactions.filter { txn ->
+            txn.timestamp > sinceTimestampMs ||
+                txn.dateEntered > sinceTimestampMs ||
+                txn.id in modifiedIds ||
+                toGnuCashGuid(txn.id) in modifiedIds
+        }
     }
 
     private suspend fun resolveExportPrices(): List<HistoricalRateEntity> {
@@ -2142,17 +2192,20 @@ class GnuCashRepository(
             return if (upper != null && upper in validTypes) upper else fallback.name
         }
 
-    private fun toGnuCashGuid(rawId: String): String {
-        val trimmed = rawId.trim()
-        if (trimmed.length == 32 && trimmed.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
-            return trimmed.lowercase(Locale.US)
+        fun newGnuCashGuid(): String =
+            UUID.randomUUID().toString().replace("-", "").lowercase(Locale.US)
+
+        fun toGnuCashGuid(rawId: String): String {
+            val trimmed = rawId.trim()
+            if (trimmed.length == 32 && trimmed.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                return trimmed.lowercase(Locale.US)
+            }
+            val stripped = trimmed.replace("-", "")
+            if (stripped.length == 32 && stripped.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                return stripped.lowercase(Locale.US)
+            }
+            return UUID.nameUUIDFromBytes(trimmed.toByteArray(Charsets.UTF_8)).toString().replace("-", "")
         }
-        val stripped = trimmed.replace("-", "")
-        if (stripped.length == 32 && stripped.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
-            return stripped.lowercase(Locale.US)
-        }
-        return UUID.nameUUIDFromBytes(trimmed.toByteArray(Charsets.UTF_8)).toString().replace("-", "")
-    }
 
     private fun orderAccountsTopologically(
         accounts: List<AccountEntity>,

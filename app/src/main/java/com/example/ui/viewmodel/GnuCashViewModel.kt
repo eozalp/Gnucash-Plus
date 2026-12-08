@@ -37,7 +37,10 @@ import com.example.data.repository.ExportPhase
 import com.example.data.repository.ExportPreviewResult
 import com.example.data.repository.GnuCashExportSummary
 import com.example.data.repository.GnuCashRepository
+import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicInteger
 import com.example.ui.reports.ReportAnalytics
 import com.example.ui.reports.ReportsDashboardState
 import kotlinx.coroutines.Dispatchers
@@ -282,6 +285,9 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     private var autoSyncJob: Job? = null
     private var lastForegroundCheckMs: Long = 0L
+    private val activeExternalPickerCount = AtomicInteger(0)
+    @Volatile
+    private var externalPickerClosedAtMs: Long = 0L
 
     private val _isBackupBusy = MutableStateFlow(false)
     val isBackupBusy: StateFlow<Boolean> = _isBackupBusy.asStateFlow()
@@ -376,9 +382,22 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     )
     val autoRecordHighConfidence: StateFlow<Boolean> = _autoRecordHighConfidence.asStateFlow()
 
-    // Incremental Export Tracking
+    // Incremental Export Tracking (per-book so switching books never hides unexported entries)
+    private fun lastExportPrefKey(bookId: String): String = "last_export_ts_$bookId"
+
+    private fun readLastExportTs(bookId: String): Long {
+        val key = lastExportPrefKey(bookId)
+        if (sharedPrefs.contains(key)) return sharedPrefs.getLong(key, 0L)
+        return if (bookId == BookManager.DEFAULT_BOOK_ID) sharedPrefs.getLong("last_export_ts", 0L) else 0L
+    }
+
+    private fun writeLastExportTs(bookId: String, timestampMs: Long) {
+        _lastExportTimestampMs.value = timestampMs
+        sharedPrefs.edit().putLong(lastExportPrefKey(bookId), timestampMs).apply()
+    }
+
     private val _lastExportTimestampMs = MutableStateFlow(
-        sharedPrefs.getLong("last_export_ts", 0L)
+        readLastExportTs(_activeBook.value.id)
     )
     val lastExportTimestampMs: StateFlow<Long> = _lastExportTimestampMs.asStateFlow()
 
@@ -452,7 +471,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         allTransactions,
         _lastExportTimestampMs
     ) { txns, lastExportTs ->
-        if (lastExportTs <= 0L) txns.size else txns.count { it.timestamp > lastExportTs }
+        if (lastExportTs <= 0L) txns.size else txns.count { maxOf(it.timestamp, it.dateEntered) > lastExportTs }
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
@@ -952,14 +971,25 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         _isLocked.value = false
     }
 
+    fun onExternalFilePickerOpened() {
+        activeExternalPickerCount.incrementAndGet()
+    }
+
+    fun onExternalFilePickerClosed() {
+        externalPickerClosedAtMs = System.currentTimeMillis()
+        activeExternalPickerCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+    }
+
     /**
      * Called when the app returns to foreground (`ON_RESUME`):
      * 1. Retries any previously failed auto-sync (e.g., network/SMB came back online).
      * 2. Silently checks the mounted file's SHA-256 and automatically 3-way merges external
-     *    desktop edits with ZERO clicks if conflict-free, or opens the per-item conflict sheet.
+     *    desktop edits with ZERO clicks if conflict-free and non-destructive, or opens the conflict sheet.
      */
     fun onAppForegrounded() {
         val now = System.currentTimeMillis()
+        // Never race with an active or just-completed SAF file picker (Export / Open / Relink)
+        if (activeExternalPickerCount.get() > 0 || (now - externalPickerClosedAtMs) < 3_500L) return
         if (now - lastForegroundCheckMs < 4_500L) return
         lastForegroundCheckMs = now
 
@@ -999,6 +1029,19 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             if (remoteFingerprint == null) return@launch
             if (!book.linkedFileSha256.isNullOrBlank() && remoteFingerprint.first == book.linkedFileSha256) {
                 // Remote unchanged; if we have pending local edits, flush them now
+                if (book.hasUnsyncedChanges) {
+                    saveToLinkedDriveFile(forceOverwrite = false, silent = true)
+                }
+                return@launch
+            }
+
+            // Stale cloud provider cache guard (e.g. Google Drive serving a previously synced older version):
+            // NEVER treat a previously synced SHA-256 as a newer external edit or delete local records!
+            if (remoteFingerprint.first in book.previousLinkedFileSha256s) {
+                AppDebugLog.w(
+                    "FileMount",
+                    "Stale cloud cache detected on foreground (sha=${remoteFingerprint.first.take(8)} is in prior synced history); skipping auto-pull."
+                )
                 if (book.hasUnsyncedChanges) {
                     saveToLinkedDriveFile(forceOverwrite = false, silent = true)
                 }
@@ -1051,13 +1094,14 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         )
                     } else {
                         // Clean local state with no base -> fast-forward directly to remote
+                        val deletedEstimate = (localState.transactions.size - parsedRemote.transactions.size).coerceAtLeast(0)
                         com.example.data.git.ThreeWayMergeResult(
                             mergedAccounts = parsedRemote.accounts,
                             mergedTransactions = parsedRemote.transactions,
                             mergedSplits = parsedRemote.splits,
                             remoteAddedCount = (parsedRemote.transactions.size - localState.transactions.size).coerceAtLeast(0),
                             remoteUpdatedCount = 0,
-                            remoteDeletedCount = 0,
+                            remoteDeletedCount = deletedEstimate,
                             localKeptCount = 0,
                             localDeletesPreservedCount = 0,
                             conflicts = emptyList()
@@ -1065,7 +1109,12 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
 
-                if (mergeResult.hasConflicts) {
+                // NEVER silently delete local transactions during background auto-pull (protects against stale Drive reads)
+                if (mergeResult.hasConflicts || mergeResult.remoteDeletedCount > 0) {
+                    AppDebugLog.w(
+                        "FileMount",
+                        "Auto-pull paused for confirmation (conflicts=${mergeResult.conflicts.size}, remoteDeleted=${mergeResult.remoteDeletedCount})."
+                    )
                     _driveSaveConflict.value = DriveSaveConflict(
                         bookId = book.id,
                         fileName = book.linkedFileName ?: "ledger.gnucash",
@@ -1078,7 +1127,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     return@launch
                 }
 
-                // Conflict-free auto-pull! Save a silent safety snapshot first, then apply merged ledger
+                // Conflict-free, non-destructive auto-pull! Save a silent safety snapshot first, then apply merged ledger
                 withContext(Dispatchers.IO) {
                     runCatching {
                         LedgerBackupManager.createSnapshot(
@@ -1154,6 +1203,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
      * debounced auto-sync so edits are never stranded if the OS kills the process.
      */
     fun onAppBackgrounded() {
+        // Do not launch a competing Drive write while the user is in the system SAF Export/Import picker
+        if (activeExternalPickerCount.get() > 0) return
         val book = _activeBook.value
         if (
             book.isLinkedToFile &&
@@ -1375,6 +1426,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         bookManager.setActiveBookId(target.id)
         _activeBook.value = target
         _activeRepository.value = openRepoForBook(target)
+        _lastExportTimestampMs.value = readLastExportTs(target.id)
         _selectedAccountId.value = null
         _accountBackStack.value = emptyList()
         _driveSaveConflict.value = null
@@ -1536,7 +1588,10 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private val activeBookMutationVersion = java.util.concurrent.atomic.AtomicLong(0L)
+
     private fun markActiveBookDirty() {
+        activeBookMutationVersion.incrementAndGet()
         refreshGitHistory()
         val current = _activeBook.value
         if (!current.isLinkedToFile) return
@@ -1779,6 +1834,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         _lastAutoRecordedBanner.value = null
         viewModelScope.launch {
             repository.deleteTransaction(toast.transactionId)
+            markActiveBookDirty()
         }
     }
 
@@ -1963,7 +2019,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
                 val targetBook = if (openAsNewBook) {
                     val existingLinked = if (isWritableGnuCashXml) bookManager.findBookByLinkedUri(uri.toString()) else null
-                    val chosen = existingLinked ?: bookManager.createBook(
+                    existingLinked ?: bookManager.createBook(
                         name = deriveBookTitleFromFileName(fileName),
                         ledgerCurrency = detectedBookCurrency,
                         linkedFileUri = if (isWritableGnuCashXml) uri.toString() else null,
@@ -1978,16 +2034,13 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                             if (measuredSize > 0L) measuredSize else fileSize
                         } else 0L
                     )
-                    bookManager.setActiveBookId(chosen.id)
-                    _books.value = bookManager.getBooks()
-                    _activeBook.value = chosen
-                    _activeRepository.value = openRepoForBook(chosen)
-                    _selectedAccountId.value = null
-                    _accountBackStack.value = emptyList()
-                    chosen
                 } else {
                     _activeBook.value
                 }
+
+                // Populate and commit the target DB BEFORE switching _activeRepository so reactive
+                // Room flows (accountsTree, flatAccounts, allTransactions) observe committed rows together.
+                val targetRepo = if (openAsNewBook) openRepoForBook(targetBook) else repository
 
                 val effectiveMode = if (openAsNewBook) ImportMode.REPLACE_LEDGER else mode
                 val isMergingSameLinkedUri = !openAsNewBook &&
@@ -1999,7 +2052,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     withContext(Dispatchers.IO) {
                         runCatching {
                             LedgerBackupManager.createSnapshot(
-                                repository = repository,
+                                repository = targetRepo,
                                 filesDir = app.filesDir,
                                 cacheDir = app.cacheDir,
                                 bookId = targetBook.id,
@@ -2009,7 +2062,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
 
-                val summary = repository.importParsedBook(
+                val summary = targetRepo.importParsedBook(
                     book = parsedBook,
                     mode = effectiveMode,
                     startedAtMs = startedAt,
@@ -2024,6 +2077,16 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         )
                     }
                 )
+
+                if (openAsNewBook) {
+                    bookManager.setActiveBookId(targetBook.id)
+                    _books.value = bookManager.getBooks()
+                    _activeBook.value = targetBook
+                    _activeRepository.value = targetRepo
+                    _lastExportTimestampMs.value = readLastExportTs(targetBook.id)
+                    _selectedAccountId.value = null
+                    _accountBackStack.value = emptyList()
+                }
 
                 if (effectiveMode == ImportMode.REPLACE_LEDGER && detectedBookCurrency.isNotBlank()) {
                     val synced = bookManager.syncBookLedgerCurrencyFromImport(targetBook.id, detectedBookCurrency)
@@ -2054,7 +2117,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     _autoSyncError.value = null
                     withContext(Dispatchers.IO) {
                         runCatching {
-                            val snap = repository.captureStateSnapshot()
+                            val snap = targetRepo.captureStateSnapshot()
                             gitStore.recordSyncBase(
                                 bookId = targetBook.id,
                                 state = snap,
@@ -2317,6 +2380,51 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /**
+     * Writes a staged, verified file to a SAF [uri] ensuring proper truncation so writing a smaller
+     * GZIP/XML file over a larger previous version NEVER leaves corrupt trailing bytes.
+     */
+    private fun writeStagedFileToUri(app: Application, uri: Uri, stagedFile: File) {
+        val directTruncateStream = runCatching {
+            app.contentResolver.openOutputStream(uri, "rwt")
+        }.getOrNull() ?: runCatching {
+            app.contentResolver.openOutputStream(uri, "wt")
+        }.getOrNull()
+
+        if (directTruncateStream != null) {
+            directTruncateStream.use { out ->
+                LedgerBackupManager.copyFileToStream(stagedFile, out)
+                if (out is FileOutputStream) {
+                    runCatching { out.fd.sync() }
+                }
+            }
+            return
+        }
+
+        val pfd = runCatching { app.contentResolver.openFileDescriptor(uri, "rw") }.getOrNull()
+        if (pfd != null) {
+            pfd.use { descriptor ->
+                FileOutputStream(descriptor.fileDescriptor).use { fos ->
+                    runCatching { fos.channel.truncate(0L) }
+                    LedgerBackupManager.copyFileToStream(stagedFile, fos)
+                    runCatching { fos.fd.sync() }
+                }
+            }
+            return
+        }
+
+        val fallbackStream = app.contentResolver.openOutputStream(uri, "w")
+            ?: app.contentResolver.openOutputStream(uri)
+            ?: throw SecurityException("Write permission not available for this destination file.")
+
+        fallbackStream.use { out ->
+            LedgerBackupManager.copyFileToStream(stagedFile, out)
+            if (out is FileOutputStream) {
+                runCatching { out.fd.sync() }
+            }
+        }
+    }
+
     fun saveToLinkedDriveFile(forceOverwrite: Boolean = false, silent: Boolean = false) {
         val book = _activeBook.value
         val uriStr = book.linkedFileUri ?: return
@@ -2349,98 +2457,128 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val app = getApplication<Application>()
 
-                // 1. Conflict Detection + Automatic Conflict-Free 3-Way Semantic Merge!
-                if (!forceOverwrite && !book.linkedFileSha256.isNullOrBlank()) {
-                    val remoteFingerprint = withContext(Dispatchers.IO) {
-                        runCatching {
-                            app.contentResolver.openInputStream(uri)?.use { stream ->
-                                LedgerBackupManager.computeStreamSha256(stream)
-                            }
-                        }.getOrNull()
-                    }
-                    if (remoteFingerprint != null && remoteFingerprint.first != book.linkedFileSha256) {
-                        AppDebugLog.i(
-                            "FileMount",
-                            "External modification detected (expected=${book.linkedFileSha256.take(8)} remote=${remoteFingerprint.first.take(8)}). Attempting semantic 3-way merge..."
-                        )
-                        val parsedRemote = withContext(Dispatchers.IO) {
-                            runCatching {
-                                app.contentResolver.openInputStream(uri)?.use { stream ->
-                                    GnuCashImporter.parseStream(
-                                        inputStream = stream,
-                                        fileName = book.linkedFileName,
-                                        defaultCurrency = book.ledgerCurrency,
-                                        totalBytesHint = remoteFingerprint.second,
-                                        cacheDir = app.cacheDir
-                                    )
-                                }
-                            }.getOrNull()
+                // Capture pre-write fingerprint once so we can both detect external edits AND verify post-write persistence
+                val preWriteFingerprint = withContext(Dispatchers.IO) {
+                    runCatching {
+                        app.contentResolver.openInputStream(uri)?.use { stream ->
+                            LedgerBackupManager.computeStreamSha256(stream)
                         }
+                    }.getOrNull()
+                }
+                val preWriteRemoteSha = preWriteFingerprint?.first
 
-                        val baseState = withContext(Dispatchers.IO) { gitStore.loadBaseState(book.id) }
-                        if (parsedRemote != null && baseState != null) {
-                            val localState = repository.captureStateSnapshot()
-                            val unpushed = withContext(Dispatchers.IO) { gitStore.loadUnpushedCommits(book.id) }
-                            val mergeResult = withContext(Dispatchers.IO) {
-                                LedgerThreeWayMerger.merge(
-                                    base = baseState,
-                                    local = localState,
-                                    remote = LedgerStateSnapshot(
-                                        accounts = parsedRemote.accounts,
-                                        transactions = parsedRemote.transactions,
-                                        splits = parsedRemote.splits
-                                    ),
-                                    localUnpushedCommits = unpushed,
-                                    conflictStrategy = MergeConflictStrategy.KEEP_LOCAL
-                                )
-                            }
-
-                            if (!mergeResult.hasConflicts) {
-                                // Clean, conflict-free 3-way merge! Apply locally then write merged ledger back.
-                                withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        LedgerBackupManager.createSnapshot(
-                                            repository = repository,
-                                            filesDir = app.filesDir,
-                                            cacheDir = app.cacheDir,
-                                            bookId = book.id,
-                                            trigger = BackupTrigger.PRE_IMPORT
+                // 1. Conflict Detection + Automatic Conflict-Free, Non-Destructive 3-Way Semantic Merge!
+                if (!forceOverwrite && !book.linkedFileSha256.isNullOrBlank()) {
+                    val remoteFingerprint = preWriteFingerprint
+                    if (remoteFingerprint != null && remoteFingerprint.first != book.linkedFileSha256) {
+                        if (remoteFingerprint.first in book.previousLinkedFileSha256s) {
+                            // Stale cloud provider cache (e.g. Google Drive returning our own earlier revision)
+                            AppDebugLog.w(
+                                "FileMount",
+                                "Stale cloud cache detected before save (sha=${remoteFingerprint.first.take(8)} matches prior synced version); proceeding with local push."
+                            )
+                        } else {
+                            AppDebugLog.i(
+                                "FileMount",
+                                "External modification detected (expected=${book.linkedFileSha256.take(8)} remote=${remoteFingerprint.first.take(8)}). Attempting semantic 3-way merge..."
+                            )
+                            val parsedRemote = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    app.contentResolver.openInputStream(uri)?.use { stream ->
+                                        GnuCashImporter.parseStream(
+                                            inputStream = stream,
+                                            fileName = book.linkedFileName,
+                                            defaultCurrency = book.ledgerCurrency,
+                                            totalBytesHint = remoteFingerprint.second,
+                                            cacheDir = app.cacheDir
                                         )
                                     }
-                                }
-                                val mergedBook = ParsedGnuCashBook(
-                                    formatLabel = "Auto 3-Way Merge",
-                                    accounts = mergeResult.mergedAccounts,
-                                    transactions = mergeResult.mergedTransactions,
-                                    splits = mergeResult.mergedSplits,
-                                    detectedCurrencies = parsedRemote.detectedCurrencies + mergeResult.mergedAccounts.map { it.currency },
-                                    historicalRates = parsedRemote.historicalRates,
-                                    wasGzip = parsedRemote.wasGzip
-                                )
-                                repository.importParsedBook(
-                                    book = mergedBook,
-                                    mode = ImportMode.REPLACE_LEDGER,
-                                    startedAtMs = startedAt
-                                )
-                                withContext(Dispatchers.IO) {
-                                    gitStore.appendCommit(
-                                        bookId = book.id,
-                                        origin = CommitOrigin.SYNC_MERGE,
-                                        message = "Auto 3-way merge (+${mergeResult.remoteAddedCount} remote, ~${mergeResult.remoteUpdatedCount}, -${mergeResult.localDeletesPreservedCount} local del)",
-                                        ops = emptyList()
+                                }.getOrNull()
+                            }
+
+                            val baseState = withContext(Dispatchers.IO) { gitStore.loadBaseState(book.id) }
+                            if (parsedRemote != null && baseState != null) {
+                                val localState = repository.captureStateSnapshot()
+                                val unpushed = withContext(Dispatchers.IO) { gitStore.loadUnpushedCommits(book.id) }
+                                val mergeResult = withContext(Dispatchers.IO) {
+                                    LedgerThreeWayMerger.merge(
+                                        base = baseState,
+                                        local = localState,
+                                        remote = LedgerStateSnapshot(
+                                            accounts = parsedRemote.accounts,
+                                            transactions = parsedRemote.transactions,
+                                            splits = parsedRemote.splits
+                                        ),
+                                        localUnpushedCommits = unpushed,
+                                        conflictStrategy = MergeConflictStrategy.KEEP_LOCAL
                                     )
                                 }
-                                _fileSyncNotice.value = if (_language.value == AppLanguage.TURKISH) {
-                                    "Otomatik 3-yönlü birleştirme yapıldı (+${mergeResult.remoteAddedCount} yeni, ~${mergeResult.remoteUpdatedCount} güncel)"
+
+                                // Never silently drop local transactions during an automatic pre-save merge!
+                                if (!mergeResult.hasConflicts && mergeResult.remoteDeletedCount == 0) {
+                                    // Clean, conflict-free 3-way merge! Apply locally then write merged ledger back.
+                                    withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            LedgerBackupManager.createSnapshot(
+                                                repository = repository,
+                                                filesDir = app.filesDir,
+                                                cacheDir = app.cacheDir,
+                                                bookId = book.id,
+                                                trigger = BackupTrigger.PRE_IMPORT
+                                            )
+                                        }
+                                    }
+                                    val mergedBook = ParsedGnuCashBook(
+                                        formatLabel = "Auto 3-Way Merge",
+                                        accounts = mergeResult.mergedAccounts,
+                                        transactions = mergeResult.mergedTransactions,
+                                        splits = mergeResult.mergedSplits,
+                                        detectedCurrencies = parsedRemote.detectedCurrencies + mergeResult.mergedAccounts.map { it.currency },
+                                        historicalRates = parsedRemote.historicalRates,
+                                        wasGzip = parsedRemote.wasGzip
+                                    )
+                                    repository.importParsedBook(
+                                        book = mergedBook,
+                                        mode = ImportMode.REPLACE_LEDGER,
+                                        startedAtMs = startedAt
+                                    )
+                                    withContext(Dispatchers.IO) {
+                                        gitStore.appendCommit(
+                                            bookId = book.id,
+                                            origin = CommitOrigin.SYNC_MERGE,
+                                            message = "Auto 3-way merge (+${mergeResult.remoteAddedCount} remote, ~${mergeResult.remoteUpdatedCount}, -${mergeResult.localDeletesPreservedCount} local del)",
+                                            ops = emptyList()
+                                        )
+                                    }
+                                    _fileSyncNotice.value = if (_language.value == AppLanguage.TURKISH) {
+                                        "Otomatik 3-yönlü birleştirme yapıldı (+${mergeResult.remoteAddedCount} yeni, ~${mergeResult.remoteUpdatedCount} güncel)"
+                                    } else {
+                                        "Auto 3-way merged (+${mergeResult.remoteAddedCount} new, ~${mergeResult.remoteUpdatedCount} updated)"
+                                    }
+                                    AppDebugLog.i(
+                                        "GitMerge",
+                                        "Conflict-free auto 3-way merge applied before save! (+${mergeResult.remoteAddedCount} remote, ~${mergeResult.remoteUpdatedCount} upd)"
+                                    )
                                 } else {
-                                    "Auto 3-way merged (+${mergeResult.remoteAddedCount} new, ~${mergeResult.remoteUpdatedCount} updated)"
+                                    // True same-GUID conflict or remote deletion: ask user explicitly instead of erasing data!
+                                    if (silent) {
+                                        _isAutoSyncing.value = false
+                                    } else {
+                                        _ledgerExportState.value = LedgerExportState.Idle
+                                    }
+                                    _driveSaveConflict.value = DriveSaveConflict(
+                                        bookId = book.id,
+                                        fileName = book.linkedFileName ?: "ledger.gnucash",
+                                        expectedSha256Short = book.linkedFileSha256.take(8),
+                                        remoteSha256Short = remoteFingerprint.first.take(8),
+                                        remoteSizeBytes = remoteFingerprint.second,
+                                        localSizeBytes = book.linkedFileSize,
+                                        threeWayConflicts = mergeResult.conflicts
+                                    )
+                                    return@launch
                                 }
-                                AppDebugLog.i(
-                                    "GitMerge",
-                                    "Conflict-free auto 3-way merge applied before save! (+${mergeResult.remoteAddedCount} remote, ~${mergeResult.remoteUpdatedCount} upd)"
-                                )
                             } else {
-                                // True same-GUID conflict: surface exact conflicting transactions to user!
+                                // No base ancestor captured yet: ask user safely via conflict sheet
                                 if (silent) {
                                     _isAutoSyncing.value = false
                                 } else {
@@ -2452,27 +2590,10 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                                     expectedSha256Short = book.linkedFileSha256.take(8),
                                     remoteSha256Short = remoteFingerprint.first.take(8),
                                     remoteSizeBytes = remoteFingerprint.second,
-                                    localSizeBytes = book.linkedFileSize,
-                                    threeWayConflicts = mergeResult.conflicts
+                                    localSizeBytes = book.linkedFileSize
                                 )
                                 return@launch
                             }
-                        } else {
-                            // No base ancestor captured yet: ask user safely via conflict sheet
-                            if (silent) {
-                                _isAutoSyncing.value = false
-                            } else {
-                                _ledgerExportState.value = LedgerExportState.Idle
-                            }
-                            _driveSaveConflict.value = DriveSaveConflict(
-                                bookId = book.id,
-                                fileName = book.linkedFileName ?: "ledger.gnucash",
-                                expectedSha256Short = book.linkedFileSha256.take(8),
-                                remoteSha256Short = remoteFingerprint.first.take(8),
-                                remoteSizeBytes = remoteFingerprint.second,
-                                localSizeBytes = book.linkedFileSize
-                            )
-                            return@launch
                         }
                     }
                 }
@@ -2481,6 +2602,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     "FileMount",
                     "Atomic verified save to mounted file: uri=$uriStr, format=$format, force=$forceOverwrite, silent=$silent"
                 )
+                val mutationVersionAtStart = activeBookMutationVersion.get()
 
                 val (summary, verified) = withContext(Dispatchers.IO) {
                     // 2. If user chose Overwrite Anyway on conflict, preserve a safety copy of remote bytes
@@ -2527,23 +2649,38 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         }
                     )
                     try {
-                        val outStream = runCatching {
-                            app.contentResolver.openOutputStream(uri, "wt")
-                        }.getOrNull() ?: app.contentResolver.openOutputStream(uri, "w")
-                            ?: throw SecurityException("Write permission not available for this mounted file.")
+                        writeStagedFileToUri(app, uri, staged.stagedFile)
 
-                        outStream.use { out ->
-                            LedgerBackupManager.copyFileToStream(staged.stagedFile, out)
-                        }
-                        // Post-write readback verification to detect silent 0-byte writes on flaky SMB/Drive providers
-                        val postWriteBytes = runCatching {
+                        // Full post-write readback SHA-256 verification to detect silent write-ignore or 0-byte writes
+                        val postWriteFingerprint = runCatching {
                             app.contentResolver.openInputStream(uri)?.use { checkIn ->
-                                val buf = ByteArray(1024)
-                                checkIn.read(buf)
-                            } ?: 0
-                        }.getOrDefault(1)
-                        if (postWriteBytes <= 0) {
-                            throw IllegalStateException("Write verification failed (destination file appears empty).")
+                                LedgerBackupManager.computeStreamSha256(checkIn)
+                            }
+                        }.getOrNull()
+
+                        if (postWriteFingerprint != null) {
+                            if (postWriteFingerprint.second <= 0L) {
+                                throw IllegalStateException("Write verification failed (destination file appears empty).")
+                            }
+                            if (
+                                preWriteRemoteSha != null &&
+                                preWriteRemoteSha != staged.verification.sha256 &&
+                                postWriteFingerprint.first == preWriteRemoteSha
+                            ) {
+                                throw IllegalStateException(
+                                    if (_language.value == AppLanguage.TURKISH) {
+                                        "Dosya sağlayıcısı (Google Drive/Bulut) üzerine yazmayı uygulamadı; eski içerik değişmedi. 'Kopya Olarak Kaydet' ile yeni dosya olarak kaydedin."
+                                    } else {
+                                        "Storage provider did not persist the overwrite (file content remained unchanged). Save as a new copy instead."
+                                    }
+                                )
+                            }
+                            if (postWriteFingerprint.first != staged.verification.sha256) {
+                                AppDebugLog.w(
+                                    "FileMount",
+                                    "Post-write readback hash mismatch (expected=${staged.verification.sha256.take(8)}, got=${postWriteFingerprint.first.take(8)}, size=${postWriteFingerprint.second} vs ${staged.verification.sizeBytes})"
+                                )
+                            }
                         }
                         staged.summary to staged.verification
                     } finally {
@@ -2551,16 +2688,22 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 val finishedAt = System.currentTimeMillis()
-                _lastExportTimestampMs.value = finishedAt
-                sharedPrefs.edit().putLong("last_export_ts", finishedAt).apply()
-                val updated = bookManager.markBookSynced(
+                writeLastExportTs(book.id, finishedAt)
+                val hadNewEditsDuringSave = activeBookMutationVersion.get() != mutationVersionAtStart &&
+                    _activeBook.value.id == book.id
+                val syncedBooks = bookManager.markBookSynced(
                     bookId = book.id,
                     syncedAt = finishedAt,
                     sha256 = verified.sha256,
                     fileSize = verified.sizeBytes
                 )
-                _books.value = updated
-                _activeBook.value = updated.firstOrNull { it.id == book.id } ?: book
+                val finalBooks = if (hadNewEditsDuringSave) {
+                    bookManager.markBookDirty(book.id)
+                } else {
+                    syncedBooks
+                }
+                _books.value = finalBooks
+                _activeBook.value = finalBooks.firstOrNull { it.id == book.id } ?: book
                 _autoSyncError.value = null
                 _needsFilePermissionRelink.value = false
                 withContext(Dispatchers.IO) {
@@ -2572,6 +2715,9 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                             fileSha256 = verified.sha256
                         )
                     }
+                }
+                if (hadNewEditsDuringSave && _activeBook.value.autoSyncEnabled) {
+                    scheduleAutoSync()
                 }
                 refreshBackupsAndIntegrity(createDailyIfDue = false)
                 refreshGitHistory()
@@ -2637,6 +2783,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         incrementalOnly: Boolean = false,
         linkAfterExport: Boolean = false
     ) {
+        autoSyncJob?.cancel()
         viewModelScope.launch {
             val startedAt = System.currentTimeMillis()
             _driveSaveConflict.value = null
@@ -2657,6 +2804,12 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 val isFullGnuCash = !incrementalOnly && format.isGnuCashXml
                 AppDebugLog.i("Export", "Starting atomic verified export: format=$format, incremental=$incrementalOnly, sinceTs=$sinceTs, uri=$uri")
                 val (summary, verified) = withContext(Dispatchers.IO) {
+                    val preWriteSha = runCatching {
+                        app.contentResolver.openInputStream(uri)?.use { stream ->
+                            LedgerBackupManager.computeStreamSha256(stream)
+                        }
+                    }.getOrNull()?.takeIf { it.second > 0L }?.first
+
                     val staged = LedgerBackupManager.stageAndVerifyExport(
                         repository = repository,
                         cacheDir = app.cacheDir,
@@ -2676,13 +2829,30 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         }
                     )
                     try {
-                        val outStream = runCatching {
-                            app.contentResolver.openOutputStream(uri, "wt")
-                        }.getOrNull() ?: app.contentResolver.openOutputStream(uri)
-                            ?: throw IllegalStateException("Cannot open destination file for writing.")
+                        writeStagedFileToUri(app, uri, staged.stagedFile)
 
-                        outStream.use { out ->
-                            LedgerBackupManager.copyFileToStream(staged.stagedFile, out)
+                        val postWrite = runCatching {
+                            app.contentResolver.openInputStream(uri)?.use { checkIn ->
+                                LedgerBackupManager.computeStreamSha256(checkIn)
+                            }
+                        }.getOrNull()
+                        if (postWrite != null) {
+                            if (postWrite.second <= 0L) {
+                                throw IllegalStateException("Export verification failed (output file is empty).")
+                            }
+                            if (
+                                preWriteSha != null &&
+                                preWriteSha != staged.verification.sha256 &&
+                                postWrite.first == preWriteSha
+                            ) {
+                                throw IllegalStateException(
+                                    if (_language.value == AppLanguage.TURKISH) {
+                                        "Hedef dosya sağlayıcısı mevcut dosyanın üzerine yazmadı. Lütfen yeni bir dosya adı seçerek dışa aktarın."
+                                    } else {
+                                        "Destination provider did not overwrite the existing file. Please export using a new file name."
+                                    }
+                                )
+                            }
                         }
                         staged.summary to staged.verification
                     } finally {
@@ -2690,10 +2860,9 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 val finishedAt = System.currentTimeMillis()
-                _lastExportTimestampMs.value = finishedAt
-                sharedPrefs.edit().putLong("last_export_ts", finishedAt).apply()
+                writeLastExportTs(active.id, finishedAt)
 
-                if (isFullGnuCash && (linkAfterExport || !active.isLinkedToFile)) {
+                if (isFullGnuCash && linkAfterExport) {
                     takePersistableFilePermission(uri)
                     val displayName = getDisplayNameForUri(uri)
                     val updated = bookManager.updateBookLink(
@@ -2859,7 +3028,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 single != null &&
                 single.confidence >= SmartLedgerParser.AUTO_RECORD_CONFIDENCE_THRESHOLD
             ) {
-                val txnId = UUID.randomUUID().toString()
+                val txnId = GnuCashRepository.newGnuCashGuid()
                 repository.saveSimpleTransfer(
                     id = txnId,
                     title = single.title.trim(),
@@ -3039,7 +3208,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun saveTransaction(
-        id: String = UUID.randomUUID().toString(),
+        id: String = GnuCashRepository.newGnuCashGuid(),
         title: String,
         timestamp: Long,
         note: String,
