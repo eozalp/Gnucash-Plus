@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,7 +57,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,14 +64,13 @@ import com.example.ai.SmartAutocompleteResult
 import com.example.ai.SmartLedgerParser
 import com.example.ai.SmartParseResult
 import com.example.model.Account
+import com.example.model.AccountType
 import com.example.model.PendingAiProposal
 import com.example.model.VoiceMemo
 import com.example.model.VoiceMemoStatus
 import com.example.ui.components.AlvetakBottomSheet
-import com.example.ui.components.AlvetakMotion
 import com.example.ui.components.ConfirmProposalWidget
 import com.example.ui.components.SmartEntryDock
-import com.example.ui.components.tactilePress
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ExpenseRed
@@ -79,6 +80,7 @@ import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.TransferBlue
+import com.example.ui.theme.accountTypeChipAccent
 import com.example.ui.util.CurrencyUtils
 import com.example.ui.viewmodel.AutoRecordedToast
 
@@ -117,6 +119,7 @@ fun VoiceAiScreen(
     val isTurkish = strings.language == AppLanguage.TURKISH
 
     var draftToInsert by remember { mutableStateOf<String?>(null) }
+    var autoSwitchKeyboard by rememberSaveable { mutableStateOf(true) }
     var showSyntaxSheet by remember { mutableStateOf(false) }
     var memoToDelete by remember { mutableStateOf<VoiceMemo?>(null) }
     var proposalToDeny by remember { mutableStateOf<PendingAiProposal?>(null) }
@@ -128,8 +131,23 @@ fun VoiceAiScreen(
     val activeRetryMemos = remember(voiceMemos) {
         voiceMemos.filter { it.status != VoiceMemoStatus.PROCESSED }
     }
-    val usableAccounts = remember(flatAccounts) { flatAccounts.filter { !it.isPlaceholder } }
+    val usableAccounts = remember(flatAccounts) { flatAccounts.filter { !it.isPlaceholder && !it.isHidden } }
     val accountMap = remember(flatAccounts) { flatAccounts.associateBy { it.id } }
+
+    val quickStartSources = remember(usableAccounts) {
+        usableAccounts
+            .filter { it.type == AccountType.ASSET || it.type == AccountType.LIABILITY }
+            .sortedWith(compareByDescending<Account> { it.isFavorite }.thenBy { it.name.lowercase() })
+    }
+    val quickStartTargets = remember(usableAccounts) {
+        usableAccounts
+            .filter { it.type == AccountType.EXPENSE || it.type == AccountType.INCOME }
+            .sortedWith(
+                compareByDescending<Account> { it.isFavorite }
+                    .thenBy { if (it.type == AccountType.EXPENSE) 0 else 1 }
+                    .thenBy { it.name.lowercase() }
+            )
+    }
 
     val hasUpperContent = lastAutoRecordedBanner != null ||
         pendingProposals.isNotEmpty() ||
@@ -138,7 +156,7 @@ fun VoiceAiScreen(
     val activeUndoBannerSlot: (@Composable () -> Unit)? = lastAutoRecordedBanner?.let { banner ->
         {
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = GnuCashGreen.copy(alpha = 0.18f),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -147,34 +165,36 @@ fun VoiceAiScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
+                        val bannerHeadline = banner.title.ifBlank {
+                            if (banner.fromAccountName.isNotBlank() && banner.toAccountName.isNotBlank()) {
+                                "${banner.fromAccountName} → ${banner.toAccountName}"
+                            } else {
+                                banner.toAccountName.ifBlank { banner.fromAccountName }
+                            }
+                        }
                         Text(
-                            text = "⚡ ${strings.autoRecordedBannerPrefix} (${(banner.confidence * 100).toInt()}%)",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = IncomeGreen
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "${banner.title} · ${
+                            text = "⚡ $bannerHeadline · ${
                                 CurrencyUtils.formatCents(
                                     banner.amountCents,
                                     banner.currencyCode,
                                     strings.language.locale
                                 )
                             }",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (banner.fromAccountName.isNotBlank() && banner.toAccountName.isNotBlank()) {
+                        if (banner.title.isNotBlank() && banner.fromAccountName.isNotBlank() && banner.toAccountName.isNotBlank()) {
                             Text(
-                                text = "${banner.fromAccountName} ➔ ${banner.toAccountName}",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "${banner.fromAccountName} → ${banner.toAccountName} (${(banner.confidence * 100).toInt()}%)",
+                                fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -184,26 +204,27 @@ fun VoiceAiScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(
                             onClick = onUndoLastAutoRecorded,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             modifier = Modifier.testTag("auto_record_undo_button")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Undo,
                                 contentDescription = strings.undoButton,
                                 tint = ExpenseRed,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(14.dp)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(strings.undoButton, color = ExpenseRed, fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(strings.undoButton, color = ExpenseRed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                         IconButton(
                             onClick = onDismissAutoRecordedBanner,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(28.dp)
                         ) {
                             Icon(
                                 Icons.Default.Close,
                                 contentDescription = strings.close,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                     }
@@ -230,15 +251,13 @@ fun VoiceAiScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .height(46.dp)
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
                         onClick = onBack,
-                        modifier = Modifier
-                            .tactilePress(0.90f)
-                            .testTag("smart_input_back_button")
+                        modifier = Modifier.testTag("smart_input_back_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -250,39 +269,64 @@ fun VoiceAiScreen(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(start = 6.dp),
+                            .padding(start = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = strings.titleVoiceAi,
                             color = Color.White,
-                            fontSize = 19.sp,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         if (pendingProposals.isNotEmpty()) {
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.White.copy(alpha = 0.22f)
+                                shape = RoundedCornerShape(8.dp),
+                                color = GnuCashOrange
                             ) {
                                 Text(
                                     text = pendingProposals.size.toString(),
                                     color = Color.White,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                 )
                             }
                         }
                     }
 
+                    // Always-visible Auto-Keyboard Toggle right in the TopBar (zero wasted space in operator grid!)
+                    Surface(
+                        onClick = { autoSwitchKeyboard = !autoSwitchKeyboard },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (autoSwitchKeyboard) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.18f),
+                        modifier = Modifier.testTag("auto_keyboard_toggle_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = if (isTurkish) "Otomatik Klavye" else "Auto Keyboard",
+                                tint = if (autoSwitchKeyboard) GnuCashOrange else Color.White.copy(alpha = 0.55f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (isTurkish) "Oto" else "Auto",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (autoSwitchKeyboard) Color.White else Color.White.copy(alpha = 0.65f)
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = { showSyntaxSheet = true },
-                        modifier = Modifier
-                            .tactilePress(0.90f)
-                            .testTag("toggle_syntax_guide_button")
+                        modifier = Modifier.testTag("toggle_syntax_guide_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Code,
@@ -293,9 +337,7 @@ fun VoiceAiScreen(
 
                     IconButton(
                         onClick = onOpenParserSettings,
-                        modifier = Modifier
-                            .tactilePress(0.90f)
-                            .testTag("open_parser_settings_button")
+                        modifier = Modifier.testTag("open_parser_settings_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Tune,
@@ -312,6 +354,7 @@ fun VoiceAiScreen(
             externalDraftText = draftToInsert,
             focusTrigger = focusInputTrigger,
             pendingProposalsCount = pendingProposals.size,
+            autoSwitchKeyboard = autoSwitchKeyboard,
             activeUndoBanner = activeUndoBannerSlot,
             onExternalDraftConsumed = { draftToInsert = null },
             onPreviewParse = onPreviewParse,
@@ -326,30 +369,20 @@ fun VoiceAiScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 16.dp),
-                contentPadding = PaddingValues(top = 10.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 10.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 // 1. Instant Auto-Record Undo Banner
                 if (activeUndoBannerSlot != null) {
-                    item(key = "auto_recorded_undo_banner") {
-                        Box(modifier = Modifier.animateItem(placementSpec = AlvetakMotion.itemPlacementSpring())) {
-                            activeUndoBannerSlot()
-                        }
+                    item(key = "auto_recorded_undo_banner", contentType = "undo_banner") {
+                        activeUndoBannerSlot()
                     }
                 }
 
-                // 2. CONFIRM PROPOSALS SECTION
+                // 2. CONFIRM PROPOSALS SECTION (Ultra-Compact Batch Bar + Dense Cards)
                 if (pendingProposals.isNotEmpty()) {
-                    item {
-                        SectionLabelRow(
-                            title = "${strings.confirmWidgetsHeader} (${pendingProposals.size})",
-                            accentColor = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    // Sleek Elevated Batch Summary Card
-                    item {
+                    item(key = "batch_total_summary", contentType = "batch_summary") {
                         val activeBatch = remember(pendingProposals) {
                             val sel = pendingProposals.filter { it.isSelected }
                             sel.ifEmpty { pendingProposals }
@@ -364,149 +397,101 @@ fun VoiceAiScreen(
                                 CurrencyUtils.formatCents(cents, cur, strings.language.locale)
                             }
                         }
-                        val perSourceBreakdown = remember(activeBatch, accountMap, strings.language) {
-                            val grouped = activeBatch.groupBy { it.fromAccountId to it.currencyCode }
-                            if (grouped.size >= 2) {
-                                grouped.entries.joinToString("  ·  ") { (key, list) ->
-                                    val (accId, cur) = key
-                                    val accName = accountMap[accId]?.name ?: accId
-                                    val sum = list.sumOf { it.amountCents }
-                                    "$accName: ${CurrencyUtils.formatCents(sum, cur, strings.language.locale)}"
-                                }
-                            } else {
-                                ""
-                            }
-                        }
 
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("batch_total_summary_card")
                         ) {
-                            Column(
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (isTurkish)
-                                                "TOPLAM · ${activeBatch.size} İŞLEM"
-                                            else
-                                                "TOTAL · ${activeBatch.size} ITEMS",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.8.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        if (perSourceBreakdown.isNotBlank()) {
-                                            Spacer(modifier = Modifier.height(3.dp))
-                                            Text(
-                                                text = perSourceBreakdown,
-                                                fontFamily = JetBrainsMonoFontFamily,
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isTurkish) {
+                                            "BEKLEYEN · ${activeBatch.size} İŞLEM"
+                                        } else {
+                                            "PENDING · ${activeBatch.size} ITEMS"
+                                        },
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.6.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                     Text(
                                         text = totalSummaryText,
                                         fontFamily = SpaceGroteskFontFamily,
-                                        fontSize = 21.sp,
+                                        fontSize = 17.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = IncomeGreen
+                                        color = IncomeGreen,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                Button(
+                                    onClick = {
+                                        if (selectedCount in 1 until pendingProposals.size) onAcceptSelected()
+                                        else onAcceptAll()
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = GnuCashGreen,
+                                        contentColor = Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .testTag("batch_accept_button")
                                 ) {
-                                    Button(
-                                        onClick = {
-                                            if (selectedCount in 1 until pendingProposals.size) onAcceptSelected()
-                                            else onAcceptAll()
+                                    Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = if (selectedCount in 1 until pendingProposals.size) {
+                                            "${strings.acceptSelected} ($selectedCount)"
+                                        } else {
+                                            "${strings.acceptAll} (${pendingProposals.size})"
                                         },
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = GnuCashGreen,
-                                            contentColor = Color.White
-                                        ),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                        modifier = Modifier
-                                            .weight(1.25f)
-                                            .height(48.dp)
-                                            .tactilePress(0.95f)
-                                            .testTag("batch_accept_button")
-                                    ) {
-                                        Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = if (selectedCount in 1 until pendingProposals.size)
-                                                "${strings.acceptSelected} ($selectedCount)"
-                                            else
-                                                "${strings.acceptAll} (${pendingProposals.size})",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        maxLines = 1
+                                    )
+                                }
 
-                                    Surface(
-                                        onClick = {
-                                            confirmBatchDenySelected = selectedCount in 1 until pendingProposals.size
-                                        },
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = ExpenseRed.copy(alpha = 0.14f),
-                                        modifier = Modifier
-                                            .weight(0.95f)
-                                            .height(48.dp)
-                                            .tactilePress(0.95f)
-                                            .testTag("batch_deny_button")
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(horizontal = 10.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Close,
-                                                contentDescription = null,
-                                                tint = ExpenseRed,
-                                                modifier = Modifier.size(17.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(5.dp))
-                                            Text(
-                                                text = if (selectedCount in 1 until pendingProposals.size)
-                                                    "${strings.denySelected} ($selectedCount)"
-                                                else
-                                                    strings.denyAll,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 13.sp,
-                                                color = ExpenseRed,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
+                                Surface(
+                                    onClick = {
+                                        confirmBatchDenySelected = selectedCount in 1 until pendingProposals.size
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = ExpenseRed.copy(alpha = 0.14f),
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .testTag("batch_deny_button")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = strings.denyAll,
+                                            tint = ExpenseRed,
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                     }
                                 }
                             }
                         }
                     }
 
-                    items(pendingProposals, key = { it.id }) { proposal ->
+                    items(
+                        items = pendingProposals,
+                        key = { it.id },
+                        contentType = { "confirm_proposal" }
+                    ) { proposal ->
                         ConfirmProposalWidget(
                             proposal = proposal,
                             usableAccounts = usableAccounts,
@@ -516,15 +501,14 @@ fun VoiceAiScreen(
                             onToggleSelect = { onToggleProposalSelection(proposal) },
                             onUpdateProposal = onUpdateProposal,
                             onAccept = { onAcceptProposal(proposal) },
-                            onDeny = { proposalToDeny = proposal },
-                            modifier = Modifier.animateItem(placementSpec = AlvetakMotion.itemPlacementSpring())
+                            onDeny = { proposalToDeny = proposal }
                         )
                     }
                 }
 
                 // 3. ONLY ACTIVE FAILED/PENDING RETRY ITEMS
                 if (activeRetryMemos.isNotEmpty()) {
-                    item {
+                    item(key = "retry_header", contentType = "section_header") {
                         SectionLabelRow(
                             title = if (pendingMemosCount > 0) {
                                 "${strings.dailyVoiceQueueHeader} · ${String.format(strings.pendingCountFormat, pendingMemosCount)}"
@@ -534,7 +518,11 @@ fun VoiceAiScreen(
                             accentColor = ExpenseRed
                         )
                     }
-                    items(activeRetryMemos, key = { it.id }) { memo ->
+                    items(
+                        items = activeRetryMemos,
+                        key = { it.id },
+                        contentType = { "retry_memo" }
+                    ) { memo ->
                         VoiceMemoQueueItem(
                             memo = memo,
                             onRetry = { onRetryFailedMemo(memo) },
@@ -542,12 +530,13 @@ fun VoiceAiScreen(
                         )
                     }
                 } else if (!hasUpperContent) {
-                    item {
-                        VoiceStudioEmptyCard(
-                            title = strings.emptyVoiceQueueTitle,
-                            subtitle = strings.emptyVoiceQueueSubtitle,
+                    // Zero-Scroll Quick-Start Panel: 1-tap color-coded accounts + instant syntax examples (nothing hidden!)
+                    item(key = "smart_quick_start_panel", contentType = "quick_start") {
+                        SmartQuickStartPanel(
+                            quickSources = quickStartSources,
+                            quickTargets = quickStartTargets,
                             isTurkish = isTurkish,
-                            onOpenGuide = { showSyntaxSheet = true }
+                            onInsertDraft = { draftToInsert = it }
                         )
                     }
                 }
@@ -578,7 +567,7 @@ fun VoiceAiScreen(
                             memoToDelete = null
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed, contentColor = Color.White),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(strings.delete, fontWeight = FontWeight.Bold)
@@ -621,7 +610,7 @@ fun VoiceAiScreen(
                             proposalToDeny = null
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed, contentColor = Color.White),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(if (isTurkish) "Reddet" else "Discard", fontWeight = FontWeight.Bold)
@@ -629,11 +618,16 @@ fun VoiceAiScreen(
                 }
             }
         ) {
+            val proposalLabel = proposal.title.ifBlank {
+                val fromN = accountMap[proposal.fromAccountId]?.name ?: ""
+                val toN = accountMap[proposal.toAccountId]?.name ?: ""
+                if (fromN.isNotBlank() && toN.isNotBlank()) "$fromN → $toN" else toN.ifBlank { fromN }
+            }
             Text(
                 text = if (isTurkish) {
-                    "\"${proposal.title}\" önerisini reddetmek istediğinizden emin misiniz?"
+                    "\"$proposalLabel\" önerisini reddetmek istediğinizden emin misiniz?"
                 } else {
-                    "Are you sure you want to discard \"${proposal.title}\"?"
+                    "Are you sure you want to discard \"$proposalLabel\"?"
                 },
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 14.sp
@@ -665,7 +659,7 @@ fun VoiceAiScreen(
                             confirmBatchDenySelected = null
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed, contentColor = Color.White),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(if (isTurkish) "Evet, Reddet" else "Discard", fontWeight = FontWeight.Bold)
@@ -699,8 +693,8 @@ fun VoiceAiScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 val legend = if (isTurkish) {
                     listOf(
@@ -731,30 +725,30 @@ fun VoiceAiScreen(
                 }
 
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     legend.forEach { (sym, label, tint) ->
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(7.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
                                     text = sym,
                                     fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = tint
                                 )
                                 Text(
                                     text = label,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -763,42 +757,208 @@ fun VoiceAiScreen(
                     }
                 }
 
-                Text(
-                    text = if (isTurkish) "Denemek için bir örneğe dokun:" else "Tap any example to try it:",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
                 examples.forEach { ex ->
                     Surface(
                         onClick = {
                             draftToInsert = ex.syntax
                             showSyntaxSheet = false
                         },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
                                 text = ex.syntax,
                                 fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
                                 text = if (isTurkish) ex.descTr else ex.descEn,
-                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+        }
+    }
+}
+
+/**
+ * Compact Quick-Start Panel shown in the idle upper viewport.
+ * Uses sleek single-row horizontal strips for all source accounts, all target accounts,
+ * and 1-tap syntax templates so the entire panel fits vertically even with the keyboard open.
+ */
+@Composable
+private fun SmartQuickStartPanel(
+    quickSources: List<Account>,
+    quickTargets: List<Account>,
+    isTurkish: Boolean,
+    onInsertDraft: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (quickSources.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = if (isTurkish) "KAYNAKTAN BAŞLA (@)" else "START FROM SOURCE (@)",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.7.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    items(items = quickSources, key = { "qs_${it.id}" }) { acc ->
+                        val accent = accountTypeChipAccent(acc.type)
+                        val token = if (acc.name.contains(' ')) "@\"${acc.name}\" -> " else "@${acc.name} -> "
+                        Surface(
+                            onClick = { onInsertDraft(token) },
+                            shape = RoundedCornerShape(7.dp),
+                            color = accent.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.30f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(accent)
+                                )
+                                Text(
+                                    text = acc.name,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (quickTargets.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = if (isTurkish) "HIZLI HEDEF (#)" else "QUICK TARGET (#)",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.7.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    items(items = quickTargets, key = { "qt_${it.id}" }) { acc ->
+                        val accent = accountTypeChipAccent(acc.type)
+                        val token = if (acc.name.contains(' ')) "#\"${acc.name}\" " else "#${acc.name} "
+                        Surface(
+                            onClick = { onInsertDraft(token) },
+                            shape = RoundedCornerShape(7.dp),
+                            color = accent.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.30f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(accent)
+                                )
+                                Text(
+                                    text = acc.name,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val starters = if (isTurkish) {
+            listOf(
+                "450 #market" to "Hızlı harcama",
+                "2000 @banka -> 850 #elektrik + ? #kira" to "Böl + Kalan (?)",
+                "@nakit -> 120 #kahve : @kart -> 300 #market" to "Çoklu kaynak (:)"
+            )
+        } else {
+            listOf(
+                "450 #groceries" to "Quick expense",
+                "2000 @bank -> 850 #power + ? #rent" to "Split + Rest (?)",
+                "@cash -> 120 #coffee : @card -> 300 #groceries" to "Multi-source (:)"
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = if (isTurkish) "ÖRNEK FORMÜLLER (DOKUN & DENE)" else "EXAMPLES (TAP TO TRY)",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.7.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(items = starters, key = { it.first }) { (formula, desc) ->
+                    Surface(
+                        onClick = { onInsertDraft(formula) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = desc,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = formula,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -811,103 +971,22 @@ private fun SectionLabelRow(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Box(
             modifier = Modifier
                 .width(3.dp)
-                .height(13.dp)
+                .height(12.dp)
                 .clip(RoundedCornerShape(2.dp))
                 .background(accentColor)
         )
         Text(
             text = title.uppercase(),
-            style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             color = accentColor,
-            letterSpacing = 0.9.sp
+            letterSpacing = 0.8.sp
         )
-    }
-}
-
-@Composable
-private fun VoiceStudioEmptyCard(
-    title: String,
-    subtitle: String,
-    isTurkish: Boolean,
-    onOpenGuide: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(GnuCashGreen),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Bolt,
-                    contentDescription = title,
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-            Surface(
-                onClick = onOpenGuide,
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.testTag("empty_open_syntax_guide_chip")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Code,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = if (isTurkish) {
-                            "2000 @kaynak -> 850 #hedef + ? #hedef2 : @kaynak2 -> 300 #hedef"
-                        } else {
-                            "2000 @from -> 850 #to + ? #to2 : @from2 -> 300 #to"
-                        },
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -930,7 +1009,7 @@ private fun VoiceMemoQueueItem(
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier
             .fillMaxWidth()
@@ -939,63 +1018,87 @@ private fun VoiceMemoQueueItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(8.dp)
+                    .size(7.dp)
                     .clip(CircleShape)
                     .background(statusColor)
             )
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = memo.text,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurface
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(5.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(4.dp),
                         color = statusColor.copy(alpha = 0.14f)
                     ) {
                         Text(
                             text = statusLabel,
-                            fontSize = 10.sp,
+                            fontSize = 9.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = statusColor,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                         )
                     }
                     Text(
                         text = CurrencyUtils.formatDateTime(memo.createdAt, strings.language.locale),
                         fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 if (!memo.errorMessage.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = memo.errorMessage,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ExpenseRed
+                        fontSize = 10.5.sp,
+                        color = ExpenseRed,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-
-            if (memo.status == VoiceMemoStatus.FAILED || memo.status == VoiceMemoStatus.PENDING) {
-                IconButton(onClick = onRetry) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Retry", tint = MaterialTheme.colorScheme.primary)
+            if (memo.status == VoiceMemoStatus.FAILED) {
+                IconButton(
+                    onClick = onRetry,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("retry_memo_${memo.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = if (strings.language == AppLanguage.TURKISH) "Tekrar dene" else "Retry",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Default.Delete, contentDescription = strings.delete, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier
+                    .size(34.dp)
+                    .testTag("delete_memo_${memo.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = strings.delete,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }

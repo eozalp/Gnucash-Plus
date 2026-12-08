@@ -86,8 +86,10 @@ object SmartKeyboardAdvisor {
         val safeCursor = newCursorPos.coerceIn(0, newText.length)
         val beforeCursor = newText.substring(0, safeCursor)
 
-        // Inside a `/ description` or `// note` -> always Text keyboard
-        if (SmartLedgerParser.findFirstSuffixIndex(beforeCursor) >= 0) {
+        // Inside a `/ description` or `// note` of the ACTIVE split leg -> always Text keyboard
+        val activeColonBlock = SmartAutocompleteEngine.extractActiveColonBlock(beforeCursor)
+        val activeSplitLeg = extractActiveSplitSegment(activeColonBlock)
+        if (SmartLedgerParser.findFirstSuffixIndex(activeSplitLeg) >= 0) {
             return SmartKeyboardMode.TEXT
         }
 
@@ -188,9 +190,12 @@ object SmartKeyboardAdvisor {
                 }
 
                 // 3. Explicit split leg separator ` + ` typed after a segment that already had an amount
+                //    (unless the user is writing prose inside a `// note`)
                 if (Regex("""\S\s+\+\s$""").containsMatchIn(beforeCursor)) {
                     val beforePlus = beforeCursor.substringBeforeLast('+').trimEnd()
-                    if (segmentHasAmount(extractActiveSplitSegment(beforePlus))) {
+                    val beforePlusLeg = extractActiveSplitSegment(beforePlus)
+                    val insideNote = Regex("""(?<!:)//""").containsMatchIn(beforePlusLeg)
+                    if (!insideNote && segmentHasAmount(beforePlusLeg)) {
                         return SmartKeyboardMode.CALCULATOR
                     }
                 }

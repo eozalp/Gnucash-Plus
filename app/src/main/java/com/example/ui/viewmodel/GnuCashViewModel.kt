@@ -2862,9 +2862,9 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 val txnId = UUID.randomUUID().toString()
                 repository.saveSimpleTransfer(
                     id = txnId,
-                    title = single.title,
+                    title = single.title.trim(),
                     timestamp = single.createdAt,
-                    note = single.note.ifBlank { single.sourceText },
+                    note = single.note.trim(),
                     fromAccountId = single.fromAccountId,
                     toAccountId = single.toAccountId,
                     amountCents = single.amountCents,
@@ -2877,7 +2877,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 val accById = accountsSnapshot.associateBy { it.id }
                 _lastAutoRecordedBanner.value = AutoRecordedToast(
                     transactionId = txnId,
-                    title = single.title,
+                    title = single.title.trim(),
                     amountCents = single.amountCents,
                     currencyCode = single.currencyCode,
                     fromAccountName = accById[single.fromAccountId]?.name ?: "",

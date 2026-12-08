@@ -1,31 +1,23 @@
 package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,17 +27,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.SpaceBar
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
@@ -66,7 +53,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -88,7 +74,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -107,17 +92,10 @@ import com.example.ai.SmartLedgerParser
 import com.example.ai.SmartParseResult
 import com.example.ai.SmartSuggestion
 import com.example.ai.SuggestionKind
-import java.util.Calendar
-import java.util.Locale
-import java.util.TimeZone
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import com.example.model.Account
 import com.example.model.AccountType
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
-import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.GnuCashCalcBg
 import com.example.ui.theme.GnuCashCalcEquals
 import com.example.ui.theme.GnuCashCalcNumber
@@ -131,7 +109,12 @@ import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.TransferBlue
 import com.example.ui.theme.accountTypeChipAccent
 import com.example.ui.theme.accountTypeChipPrimaryFill
-import com.example.ui.util.CurrencyUtils
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 private enum class OperatorTone { SOURCE, TARGET, FLOW, DATE, DESCRIPTION, NOTE }
 
@@ -144,26 +127,27 @@ private data class OperatorChipSpec(
     val tone: OperatorTone
 )
 
-private val OPERATOR_SPECS = listOf(
+// Ordered by frequency in a compact single-row horizontal strip to maximize vertical viewport above keyboard.
+private val ALL_OPERATORS = listOf(
     OperatorChipSpec("@", "@", "Kaynak", "From", true, OperatorTone.SOURCE),
     OperatorChipSpec("->", " -> ", "Akış", "Flow", false, OperatorTone.FLOW),
     OperatorChipSpec("#", "#", "Hedef", "To", true, OperatorTone.TARGET),
     OperatorChipSpec("+", " + ", "Böl", "Split", false, OperatorTone.FLOW),
-    OperatorChipSpec(":", " : ", "Yeni Kaynak", "Source", false, OperatorTone.SOURCE),
-    OperatorChipSpec(">", ">", "Alt", "Path", false, OperatorTone.FLOW),
+    OperatorChipSpec(":", " : ", "Yeni", "Next", false, OperatorTone.SOURCE),
     OperatorChipSpec("?", "? ", "Kalan", "Rest", true, OperatorTone.FLOW),
+    OperatorChipSpec(">", ">", "Alt", "Sub", false, OperatorTone.FLOW),
     OperatorChipSpec("^", "^", "Tarih", "Date", true, OperatorTone.DATE),
-    OperatorChipSpec("/", " / ", "Açıklama", "Desc", false, OperatorTone.DESCRIPTION),
+    OperatorChipSpec("/", " / ", "Açık.", "Desc", false, OperatorTone.DESCRIPTION),
     OperatorChipSpec("//", " // ", "Not", "Note", false, OperatorTone.NOTE),
     OperatorChipSpec("<-", " <- ", "Ters", "Rev", false, OperatorTone.FLOW)
 )
 
 /**
- * High-craft Smart Entry Workspace for Alvetak Ledger:
- *   - Full-canvas upper Live Preview occupying 100% of available space above the command deck
- *   - Context-Guided Autosuggestion & Nested Path Autocomplete Strip
- *   - Color-Coded Shorthand Operator Ribbon
- *   - Real-Time Syntax-Highlighted Input + Built-In Calculator Keyboard
+ * High-efficiency Smart Entry Workspace:
+ * - Upper stage uses maximum vertical height for Live Preview (while typing) or Quick-Start / Proposals (idle)
+ * - Single-row horizontally scrollable Autosuggestion strip (reclaims ~50-80dp vertical height)
+ * - Single-row horizontally scrollable Operator strip (all 11 operators ordered by frequency, 30dp tall)
+ * - Compact Composer Row + Compact Currency-Free Built-In Calculator Keyboard
  */
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -172,6 +156,7 @@ fun SmartEntryDock(
     externalDraftText: String? = null,
     focusTrigger: Int = 0,
     pendingProposalsCount: Int = 0,
+    autoSwitchKeyboard: Boolean = true,
     activeUndoBanner: (@Composable () -> Unit)? = null,
     onExternalDraftConsumed: () -> Unit = {},
     onPreviewParse: (String) -> SmartParseResult? = { null },
@@ -204,7 +189,6 @@ fun SmartEntryDock(
 
     var inputValue by remember { mutableStateOf(TextFieldValue("")) }
     var showCalculator by remember { mutableStateOf(false) }
-    var autoSwitchKeyboard by rememberSaveable { mutableStateOf(true) }
     var userInteractedKeyboard by remember { mutableStateOf(false) }
     var keyboardSwitchNonce by remember { mutableIntStateOf(0) }
     var activePickerMode by remember { mutableStateOf(PreviewPickerMode.NONE) }
@@ -230,8 +214,7 @@ fun SmartEntryDock(
             keyboardController?.hide()
             runCatching { focusRequester.requestFocus() }
         } else if (userInteractedKeyboard) {
-            // Wait one frame for InterceptPlatformTextInput's collectLatest to re-attach startInputMethod
-            delay(90)
+            delay(80)
             runCatching { focusRequester.requestFocus() }
             keyboardController?.show()
         }
@@ -239,12 +222,28 @@ fun SmartEntryDock(
 
     LaunchedEffect(externalDraftText) {
         if (!externalDraftText.isNullOrBlank()) {
-            inputValue = TextFieldValue(
+            val nextVal = TextFieldValue(
                 text = externalDraftText,
                 selection = TextRange(externalDraftText.length)
             )
+            inputValue = nextVal
             activePickerMode = PreviewPickerMode.NONE
             onExternalDraftConsumed()
+            if (autoSwitchKeyboard) {
+                val recommended = SmartKeyboardAdvisor.recommendMode(
+                    newText = nextVal.text,
+                    newCursorPos = nextVal.selection.end,
+                    currentMode = if (showCalculator) SmartKeyboardMode.CALCULATOR else SmartKeyboardMode.TEXT,
+                    trigger = SmartInputTrigger.PICKED_SUGGESTION,
+                    previousText = "",
+                    previousCursorPos = 0,
+                    insertedText = externalDraftText
+                )
+                setKeyboardMode(recommended)
+            } else {
+                userInteractedKeyboard = true
+                keyboardSwitchNonce++
+            }
         }
     }
 
@@ -274,7 +273,11 @@ fun SmartEntryDock(
     val autocompleteResult = remember(currentText, cursorPos, accountMap) {
         onSuggest(currentText, cursorPos)
     }
-    val enterArmedSuggestion = autocompleteResult.suggestions.firstOrNull()
+    val enterArmedSuggestion = if (autocompleteResult.isEnterArmed) {
+        autocompleteResult.suggestions.firstOrNull()
+    } else {
+        null
+    }
 
     LaunchedEffect(currentText.isBlank()) {
         if (currentText.isBlank()) {
@@ -421,121 +424,114 @@ fun SmartEntryDock(
     val quickSourceAccounts = remember(accountMap) {
         accountMap.values
             .filter { !it.isPlaceholder && !it.isHidden && (it.type == AccountType.ASSET || it.type == AccountType.LIABILITY) }
-            .sortedBy { it.name }
-            .take(12)
+            .sortedWith(compareByDescending<Account> { it.isFavorite }.thenBy { it.name.lowercase() })
     }
     val quickTargetAccounts = remember(accountMap) {
         accountMap.values
             .filter { !it.isPlaceholder && !it.isHidden }
             .sortedWith(
-                compareBy<Account> {
-                    when (it.type) {
-                        AccountType.EXPENSE -> 0
-                        AccountType.ASSET -> 1
-                        AccountType.INCOME -> 2
-                        AccountType.LIABILITY -> 3
-                        AccountType.EQUITY -> 4
+                compareByDescending<Account> { it.isFavorite }
+                    .thenBy {
+                        when (it.type) {
+                            AccountType.EXPENSE -> 0
+                            AccountType.ASSET -> 1
+                            AccountType.INCOME -> 2
+                            AccountType.LIABILITY -> 3
+                            AccountType.EQUITY -> 4
+                        }
                     }
-                }.thenBy { it.name }
+                    .thenBy { it.name.lowercase() }
             )
-            .take(16)
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // FULL-CANVAS UPPER STAGE: 100% of available vertical space above the command deck
+        // FULL-CANVAS UPPER STAGE: Instant zero-lag swap between Live Preview and Idle Workspace
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            AnimatedContent(
-                targetState = currentText.isNotBlank(),
-                transitionSpec = {
-                    fadeIn(tween(140)) togetherWith fadeOut(tween(100))
-                },
-                label = "SmartUpperStageTransition",
-                modifier = Modifier.fillMaxSize()
-            ) { typing ->
-                if (typing) {
-                    SmartLivePreviewCanvas(
-                        preview = livePreview,
-                        rawInput = currentText,
-                        activeMath = activeMathAtCursor,
-                        accountMap = accountMap,
-                        quickSources = quickSourceAccounts,
-                        quickTargets = quickTargetAccounts,
-                        pickerMode = activePickerMode,
-                        isTurkish = isTurkish,
-                        pendingProposalsCount = pendingProposalsCount,
-                        topBanner = activeUndoBanner,
-                        onTogglePicker = { mode ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            activePickerMode = if (activePickerMode == mode) PreviewPickerMode.NONE else mode
-                        },
-                        onPickSourceAccount = { acc ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            setFullText(
-                                SmartSyntaxEditor.replaceSourceAccount(currentText, acc.name),
-                                maybeAutoSwitchAmount = false
-                            )
-                            activePickerMode = PreviewPickerMode.NONE
-                        },
-                        onPickTargetAccount = { acc ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            setFullText(
-                                SmartSyntaxEditor.replaceTargetAccount(currentText, acc.name),
-                                maybeAutoSwitchAmount = false
-                            )
-                            activePickerMode = PreviewPickerMode.NONE
-                        },
-                        onSwapFlow = { fromName, toName ->
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            setFullText(SmartSyntaxEditor.swapFlowDirection(currentText, fromName, toName))
-                            activePickerMode = PreviewPickerMode.NONE
-                        },
-                        onPickDateToken = { token ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            setFullText(SmartSyntaxEditor.setDateSigil(currentText, token))
-                            activePickerMode = PreviewPickerMode.NONE
-                        },
-                        onOpenCalendarPicker = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            activePickerMode = PreviewPickerMode.NONE
-                            showDatePickerDialog = true
-                        },
-                        onEvaluateMath = { evaluateActiveMathInline() },
-                        onAppendBudgetRemainder = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            val base = inputValue.text.trimEnd()
-                            val suffixIdx = SmartLedgerParser.findFirstSuffixIndex(base)
-                            val updated = if (suffixIdx >= 0) {
-                                val body = base.substring(0, suffixIdx).trimEnd()
-                                val tail = base.substring(suffixIdx)
-                                val joined = "$body + ?  $tail"
-                                TextFieldValue(text = joined, selection = TextRange(body.length + 5))
-                            } else {
-                                val joined = "$base + ? "
-                                TextFieldValue(text = joined, selection = TextRange(joined.length))
-                            }
-                            inputValue = updated
-                            if (autoSwitchKeyboard) {
-                                setKeyboardMode(SmartKeyboardMode.TEXT)
-                            }
+            if (currentText.isNotBlank()) {
+                SmartLivePreviewCanvas(
+                    preview = livePreview,
+                    rawInput = currentText,
+                    activeMath = activeMathAtCursor,
+                    accountMap = accountMap,
+                    quickSources = quickSourceAccounts,
+                    quickTargets = quickTargetAccounts,
+                    pickerMode = activePickerMode,
+                    isTurkish = isTurkish,
+                    pendingProposalsCount = pendingProposalsCount,
+                    topBanner = activeUndoBanner,
+                    onTogglePicker = { mode ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        activePickerMode = if (activePickerMode == mode) PreviewPickerMode.NONE else mode
+                    },
+                    onPickSourceAccount = { acc ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        setFullText(
+                            SmartSyntaxEditor.replaceSourceAccount(currentText, acc.name),
+                            maybeAutoSwitchAmount = false
+                        )
+                        activePickerMode = PreviewPickerMode.NONE
+                    },
+                    onPickTargetAccount = { acc ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        setFullText(
+                            SmartSyntaxEditor.replaceTargetAccount(currentText, acc.name),
+                            maybeAutoSwitchAmount = false
+                        )
+                        activePickerMode = PreviewPickerMode.NONE
+                    },
+                    onSwapFlow = { fromName, toName ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        setFullText(SmartSyntaxEditor.swapFlowDirection(currentText, fromName, toName))
+                        activePickerMode = PreviewPickerMode.NONE
+                    },
+                    onPickDateToken = { token ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        setFullText(SmartSyntaxEditor.setDateSigil(currentText, token))
+                        activePickerMode = PreviewPickerMode.NONE
+                    },
+                    onOpenCalendarPicker = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        activePickerMode = PreviewPickerMode.NONE
+                        showDatePickerDialog = true
+                    },
+                    onEvaluateMath = { evaluateActiveMathInline() },
+                    onAppendBudgetRemainder = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val base = inputValue.text.trimEnd()
+                        val blockStart = SmartAutocompleteEngine.findActiveColonBlockStart(base)
+                        val activeTail = base.substring(blockStart)
+                        val relNoteMatch = Regex("""(?<!:)//""").find(activeTail)
+                        val updated = if (relNoteMatch != null) {
+                            val absNoteIdx = blockStart + relNoteMatch.range.first
+                            val body = base.substring(0, absNoteIdx).trimEnd()
+                            val tail = base.substring(absNoteIdx)
+                            val joined = "$body + ?  $tail"
+                            TextFieldValue(text = joined, selection = TextRange(body.length + 5))
+                        } else {
+                            val joined = "$base + ? "
+                            TextFieldValue(text = joined, selection = TextRange(joined.length))
                         }
-                    )
-                } else {
-                    upperIdleContent()
-                }
+                        inputValue = updated
+                        if (autoSwitchKeyboard) {
+                            setKeyboardMode(SmartKeyboardMode.TEXT)
+                        }
+                    }
+                )
+            } else {
+                upperIdleContent()
             }
         }
 
-        // BOTTOM COMMAND DECK: Suggestions + Operators + Input + Built-In Calculator
+        // BOTTOM COMMAND DECK: Wrapping Suggestions + 2-Row Complete Operator Grid + Composer + Compact Numpad
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("smart_entry_dock"),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+            color = MaterialTheme.colorScheme.surfaceContainerLow
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 HorizontalDivider(
@@ -546,421 +542,336 @@ fun SmartEntryDock(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = if (showCalculator) 6.dp else 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (showCalculator) 5.dp else 8.dp)
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    // 1. Context-Guided Autosuggestion Strip
-                    AnimatedVisibility(
-                        visible = autocompleteResult.suggestions.isNotEmpty(),
-                    enter = AlvetakMotion.panelExpandEnter(),
-                    exit = AlvetakMotion.panelExpandExit()
-                ) {
+                    // 1. Single-Row Horizontal Autosuggestion Strip (saves maximum vertical viewport!)
+                    if (autocompleteResult.suggestions.isNotEmpty()) {
+                        LazyRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("autosuggestion_strip"),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            contentPadding = PaddingValues(horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            itemsIndexed(
+                                items = autocompleteResult.suggestions,
+                                key = { _, sug -> sug.id }
+                            ) { idx, sug ->
+                                val matchedAccount = sug.accountId?.let { accountMap[it] }
+                                SuggestionChipItem(
+                                    suggestion = sug,
+                                    account = matchedAccount,
+                                    primaryAccent = sourceAccent,
+                                    dateAccent = dateAccent,
+                                    isEnterPrimary = idx == 0 && autocompleteResult.isEnterArmed,
+                                    onClick = { applySuggestion(sug) }
+                                )
+                            }
+                        }
+                    }
+
+                    // 2. Single-Row Horizontal Operator Strip (all 11 operators in 30dp vertical footprint)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .testTag("autosuggestion_strip"),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            .testTag("operator_ribbon"),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (autocompleteResult.contextLabel.isNotBlank()) {
-                            Text(
-                                text = autocompleteResult.contextLabel.uppercase(),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.6.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 2.dp, end = 4.dp),
-                                maxLines = 1
-                            )
-                        }
-
-                        autocompleteResult.suggestions.forEachIndexed { idx, sug ->
-                            val matchedAccount = sug.accountId?.let { accountMap[it] }
-                            SuggestionChipItem(
-                                suggestion = sug,
-                                account = matchedAccount,
-                                primaryAccent = sourceAccent,
-                                dateAccent = dateAccent,
-                                isEnterPrimary = idx == 0,
-                                onClick = { applySuggestion(sug) }
-                            )
+                        ALL_OPERATORS.forEach { spec ->
+                            val symbolColor = when (spec.tone) {
+                                OperatorTone.SOURCE -> sourceAccent
+                                OperatorTone.TARGET -> IncomeGreen
+                                OperatorTone.FLOW -> MaterialTheme.colorScheme.primary
+                                OperatorTone.DATE -> dateAccent
+                                OperatorTone.DESCRIPTION -> descriptionAccent
+                                OperatorTone.NOTE -> noteAccent
+                            }
+                            Surface(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val prevText = inputValue.text
+                                    val prevCursor = inputValue.selection.end
+                                    val beforeChar = inputValue.text.getOrNull(cursorPos - 1)
+                                    val prefixSpace = if (spec.needsLeadingSpace && beforeChar != null && !beforeChar.isWhitespace()) " " else ""
+                                    val inserted = prefixSpace + spec.insertText
+                                    val updated = insertAtCursor(inserted)
+                                    applyAutoSwitchIfEnabled(
+                                        newValue = updated,
+                                        trigger = SmartInputTrigger.INSERTED_OPERATOR,
+                                        previousText = prevText,
+                                        previousCursorPos = prevCursor,
+                                        insertedText = inserted,
+                                        operatorSymbol = spec.symbol
+                                    )
+                                },
+                                shape = RoundedCornerShape(7.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .testTag("syntax_chip_${spec.symbol}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = spec.symbol,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = symbolColor,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = if (isTurkish) spec.labelTr else spec.labelEn,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
-                }
 
-                // 3. Clean Tonal Shorthand Operator Ribbon + Auto Keyboard Toggle
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .testTag("operator_ribbon"),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Auto Keyboard Switch Pill (Text <-> Calculator)
-                    val autoSwitchBg by animateColorAsState(
-                        targetValue = if (autoSwitchKeyboard) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        animationSpec = tween(180),
-                        label = "autoSwitchBg"
-                    )
-                    Surface(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            autoSwitchKeyboard = !autoSwitchKeyboard
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        color = autoSwitchBg,
-                        modifier = Modifier
-                            .heightIn(min = 34.dp)
-                            .tactilePress(0.94f)
-                            .testTag("auto_keyboard_toggle_chip")
+                    // 3. Compact Primary Composer Row: [Calc/ABC] [Syntax-Highlighted Input] [Send]
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Bolt,
-                                contentDescription = if (isTurkish) "Otomatik Klavye Değişimi" else "Auto Keyboard Switch",
-                                tint = if (autoSwitchKeyboard) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = if (isTurkish) "Oto" else "Auto",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (autoSwitchKeyboard) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    OPERATOR_SPECS.forEach { spec ->
-                        val symbolColor = when (spec.tone) {
-                            OperatorTone.SOURCE -> sourceAccent
-                            OperatorTone.TARGET -> IncomeGreen
-                            OperatorTone.FLOW -> MaterialTheme.colorScheme.primary
-                            OperatorTone.DATE -> dateAccent
-                            OperatorTone.DESCRIPTION -> descriptionAccent
-                            OperatorTone.NOTE -> noteAccent
-                        }
                         Surface(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                val prevText = inputValue.text
-                                val prevCursor = inputValue.selection.end
-                                val beforeChar = inputValue.text.getOrNull(cursorPos - 1)
-                                val prefixSpace = if (spec.needsLeadingSpace && beforeChar != null && !beforeChar.isWhitespace()) " " else ""
-                                val inserted = prefixSpace + spec.insertText
-                                val updated = insertAtCursor(inserted)
-                                applyAutoSwitchIfEnabled(
-                                    newValue = updated,
-                                    trigger = SmartInputTrigger.INSERTED_OPERATOR,
-                                    previousText = prevText,
-                                    previousCursorPos = prevCursor,
-                                    insertedText = inserted,
-                                    operatorSymbol = spec.symbol
+                                setKeyboardMode(
+                                    if (showCalculator) SmartKeyboardMode.TEXT else SmartKeyboardMode.CALCULATOR
                                 )
                             },
                             shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            color = if (showCalculator) GnuCashGreen else MaterialTheme.colorScheme.surfaceContainerHighest,
                             modifier = Modifier
-                                .heightIn(min = 34.dp)
-                                .testTag("syntax_chip_${spec.symbol}")
+                                .size(44.dp)
+                                .testTag("toggle_calculator_keyboard_button")
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = spec.symbol,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = symbolColor
-                                )
-                                Text(
-                                    text = if (isTurkish) spec.labelTr else spec.labelEn,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (showCalculator) Icons.Default.Keyboard else Icons.Default.Calculate,
+                                    contentDescription = if (isTurkish) "Hesap Makinesi Klavyesi" else "Calculator Keyboard",
+                                    tint = if (showCalculator) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
                         }
-                    }
-                }
 
-                // 4. Primary Composer Row: [Calc Toggle] [Filled Syntax-Highlighted Input] [Primary Send]
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val calcToggleBg by animateColorAsState(
-                        targetValue = if (showCalculator) {
-                            GnuCashGreen
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
-                        },
-                        animationSpec = tween(180),
-                        label = "calcToggleBg"
-                    )
-                    Surface(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            setKeyboardMode(
-                                if (showCalculator) SmartKeyboardMode.TEXT else SmartKeyboardMode.CALCULATOR
-                            )
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        color = calcToggleBg,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .tactilePress(0.91f)
-                            .testTag("toggle_calculator_keyboard_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (showCalculator) Icons.Default.Keyboard else Icons.Default.Calculate,
-                                contentDescription = if (isTurkish) "Hesap Makinesi Klavyesi" else "Calculator Keyboard",
-                                tint = if (showCalculator) Color.White else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-
-                    // InterceptPlatformTextInput keeps the Android IME completely suppressed
-                    // while the built-in Calculator Keyboard is active (even when tapping to
-                    // move the cursor), and hands control straight back when switching to Text.
-                    Box(modifier = Modifier.weight(1f)) {
-                        InterceptPlatformTextInput(
-                            interceptor = { request, nextHandler ->
-                                snapshotFlow { showCalculator }.collectLatest { calcOpen ->
-                                    if (calcOpen) {
-                                        awaitCancellation()
-                                    } else {
-                                        nextHandler.startInputMethod(request)
+                        Box(modifier = Modifier.weight(1f)) {
+                            InterceptPlatformTextInput(
+                                interceptor = { request, nextHandler ->
+                                    snapshotFlow { showCalculator }.collectLatest { calcOpen ->
+                                        if (calcOpen) {
+                                            awaitCancellation()
+                                        } else {
+                                            nextHandler.startInputMethod(request)
+                                        }
                                     }
+                                    awaitCancellation()
                                 }
-                                awaitCancellation()
-                            }
-                        ) {
-                            OutlinedTextField(
-                                value = inputValue,
-                                onValueChange = { newVal ->
-                                    val prevText = inputValue.text
-                                    val prevSelection = inputValue.selection
-                                    val prevCursor = prevSelection.end
-                                    // Swallow a newly inserted Enter newline when a primary suggestion is armed
-                                    if (enterArmedSuggestion != null &&
-                                        newVal.text.length == prevText.length + 1 &&
-                                        newVal.text.count { it == '\n' } == prevText.count { it == '\n' } + 1
-                                    ) {
-                                        applySuggestion(enterArmedSuggestion)
-                                        return@OutlinedTextField
-                                    }
-                                    inputValue = newVal
-                                    val trigger = when {
-                                        newVal.text == prevText && newVal.selection != prevSelection ->
-                                            SmartInputTrigger.CURSOR_MOVED
-                                        newVal.text.length >= prevText.length ->
-                                            SmartInputTrigger.TYPED_TEXT
-                                        else ->
-                                            SmartInputTrigger.DELETED_TEXT
-                                    }
-                                    if (newVal.text != prevText || newVal.selection != prevSelection) {
-                                        applyAutoSwitchIfEnabled(
-                                            newValue = newVal,
-                                            trigger = trigger,
-                                            previousText = prevText,
-                                            previousCursorPos = prevCursor
-                                        )
-                                    }
-                                },
-                                visualTransformation = syntaxVisualTransformation,
-                                placeholder = {
-                                    Text(
-                                        text = strings.quickNotePlaceholder,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        fontSize = 13.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                                    )
-                                },
-                                trailingIcon = if (currentText.isNotEmpty()) {
-                                    {
-                                        IconButton(
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                inputValue = TextFieldValue("")
-                                                activePickerMode = PreviewPickerMode.NONE
-                                                if (showCalculator) {
-                                                    setKeyboardMode(
-                                                        SmartKeyboardMode.TEXT,
-                                                        requestFocusWhenText = false
-                                                    )
-                                                }
-                                            },
-                                            modifier = Modifier
-                                                .size(36.dp)
-                                                .testTag("clear_smart_input_button")
+                            ) {
+                                OutlinedTextField(
+                                    value = inputValue,
+                                    onValueChange = { newVal ->
+                                        val prevText = inputValue.text
+                                        val prevSelection = inputValue.selection
+                                        val prevCursor = prevSelection.end
+                                        if (enterArmedSuggestion != null &&
+                                            newVal.text.length == prevText.length + 1 &&
+                                            newVal.text.count { it == '\n' } == prevText.count { it == '\n' } + 1
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Close,
-                                                contentDescription = strings.cancel,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
+                                            applySuggestion(enterArmedSuggestion)
+                                            return@OutlinedTextField
+                                        }
+                                        inputValue = newVal
+                                        val trigger = when {
+                                            newVal.text == prevText && newVal.selection != prevSelection ->
+                                                SmartInputTrigger.CURSOR_MOVED
+                                            newVal.text.length >= prevText.length ->
+                                                SmartInputTrigger.TYPED_TEXT
+                                            else ->
+                                                SmartInputTrigger.DELETED_TEXT
+                                        }
+                                        if (newVal.text != prevText || newVal.selection != prevSelection) {
+                                            applyAutoSwitchIfEnabled(
+                                                newValue = newVal,
+                                                trigger = trigger,
+                                                previousText = prevText,
+                                                previousCursorPos = prevCursor
                                             )
                                         }
-                                    }
-                                } else null,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(focusRequester)
-                                    .onFocusChanged { state ->
-                                        if (state.isFocused && showCalculator) {
-                                            keyboardController?.hide()
+                                    },
+                                    visualTransformation = syntaxVisualTransformation,
+                                    placeholder = {
+                                        Text(
+                                            text = strings.quickNotePlaceholder,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                        )
+                                    },
+                                    trailingIcon = if (currentText.isNotEmpty()) {
+                                        {
+                                            IconButton(
+                                                onClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    inputValue = TextFieldValue("")
+                                                    activePickerMode = PreviewPickerMode.NONE
+                                                    if (showCalculator) {
+                                                        setKeyboardMode(
+                                                            SmartKeyboardMode.TEXT,
+                                                            requestFocusWhenText = false
+                                                        )
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .testTag("clear_smart_input_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Close,
+                                                    contentDescription = strings.cancel,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                            }
                                         }
-                                    }
-                                    .onPreviewKeyEvent { keyEvent ->
-                                        if (keyEvent.type == KeyEventType.KeyDown &&
-                                            (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter)
-                                        ) {
-                                            handleEnterKey()
-                                            true
-                                        } else {
-                                            false
+                                    } else null,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(focusRequester)
+                                        .onFocusChanged { state ->
+                                            if (state.isFocused && showCalculator) {
+                                                keyboardController?.hide()
+                                            }
                                         }
-                                    }
-                                    .testTag("voice_manual_input"),
-                                shape = RoundedCornerShape(14.dp),
-                                maxLines = 3,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                ),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                    cursorColor = MaterialTheme.colorScheme.primary
-                                ),
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Text,
-                                    imeAction = ImeAction.Send
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onSend = { handleEnterKey() },
-                                    onDone = { handleEnterKey() },
-                                    onGo = { handleEnterKey() },
-                                    onNext = { handleEnterKey() }
+                                        .onPreviewKeyEvent { keyEvent ->
+                                            if (keyEvent.type == KeyEventType.KeyDown &&
+                                                (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter)
+                                            ) {
+                                                handleEnterKey()
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                        .testTag("voice_manual_input"),
+                                    shape = RoundedCornerShape(10.dp),
+                                    maxLines = 3,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 13.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        focusedBorderColor = GnuCashOrange,
+                                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                        cursorColor = GnuCashOrange
+                                    ),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Text,
+                                        imeAction = ImeAction.Send
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onSend = { handleEnterKey() },
+                                        onDone = { handleEnterKey() },
+                                        onGo = { handleEnterKey() },
+                                        onNext = { handleEnterKey() }
+                                    )
                                 )
-                            )
+                            }
+                        }
+
+                        val canSubmit = currentText.isNotBlank()
+                        Surface(
+                            onClick = { if (canSubmit) submitCurrent() },
+                            enabled = canSubmit,
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (canSubmit) GnuCashGreen else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("add_voice_memo_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = strings.addNoteButton,
+                                    tint = if (canSubmit) Color.White else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     }
 
-                    val canSubmit = currentText.isNotBlank()
-                    val sendBg by animateColorAsState(
-                        targetValue = if (canSubmit) {
-                            GnuCashGreen
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        animationSpec = tween(180),
-                        label = "smartSendBg"
-                    )
-                    Surface(
-                        onClick = { if (canSubmit) submitCurrent() },
-                        enabled = canSubmit,
-                        shape = RoundedCornerShape(14.dp),
-                        color = sendBg,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .tactilePress(0.91f, enabled = canSubmit)
-                            .testTag("add_voice_memo_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = strings.addNoteButton,
-                                tint = if (canSubmit) {
-                                    Color.White
+                    // 4. Compact Built-In Calculator Keyboard (instant show/hide, zero lag)
+                    if (showCalculator) {
+                        InlineCalculatorKeyboard(
+                            activeMath = activeMathAtCursor,
+                            hasPrimarySuggestion = enterArmedSuggestion != null,
+                            isTurkish = isTurkish,
+                            onKey = { key ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val prevText = inputValue.text
+                                val prevCursor = inputValue.selection.end
+                                val updated = insertAtCursor(key)
+                                val trigger = if (key == " ") {
+                                    SmartInputTrigger.CALC_SPACE
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                },
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-
-                // 5. Sleek Borderless Full Calculator Keyboard
-                AnimatedVisibility(
-                    visible = showCalculator,
-                    enter = AlvetakMotion.keyboardEnter(),
-                    exit = AlvetakMotion.keyboardExit()
-                ) {
-                    InlineCalculatorKeyboard(
-                        activeMath = activeMathAtCursor,
-                        hasPrimarySuggestion = enterArmedSuggestion != null,
-                        isTurkish = isTurkish,
-                        onKey = { key ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            val prevText = inputValue.text
-                            val prevCursor = inputValue.selection.end
-                            val updated = insertAtCursor(key)
-                            val trigger = if (key == " ") {
-                                SmartInputTrigger.CALC_SPACE
-                            } else {
-                                SmartInputTrigger.CALC_KEY
-                            }
-                            applyAutoSwitchIfEnabled(
-                                newValue = updated,
-                                trigger = trigger,
-                                previousText = prevText,
-                                previousCursorPos = prevCursor,
-                                insertedText = key
-                            )
-                        },
-                        onSwitchToText = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            setKeyboardMode(SmartKeyboardMode.TEXT)
-                        },
-                        onSmartParen = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            smartParenthesisInsert()
-                        },
-                        onBackspace = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            backspaceAtCursor()
-                        },
-                        onClear = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val ev = activeMathAtCursor
-                            val numRange = SmartKeyboardAdvisor.findNumericTokenRangeAtCursor(currentText, cursorPos)
-                            when {
-                                ev != null -> replaceRangeAtCursor(ev.range.first, ev.range.last + 1, "")
-                                numRange != null -> replaceRangeAtCursor(numRange.first, numRange.last + 1, "")
-                                currentText.trim().all { it.isDigit() || it in ".+-*/×÷()% " } -> {
-                                    inputValue = TextFieldValue("")
+                                    SmartInputTrigger.CALC_KEY
                                 }
-                            }
-                        },
-                        onEvaluate = { evaluateActiveMathInline() },
-                        onAcceptPrimarySuggestion = { enterArmedSuggestion?.let(::applySuggestion) }
-                    )
+                                applyAutoSwitchIfEnabled(
+                                    newValue = updated,
+                                    trigger = trigger,
+                                    previousText = prevText,
+                                    previousCursorPos = prevCursor,
+                                    insertedText = key
+                                )
+                            },
+                            onSwitchToText = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                setKeyboardMode(SmartKeyboardMode.TEXT)
+                            },
+                            onSmartParen = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                smartParenthesisInsert()
+                            },
+                            onBackspace = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                backspaceAtCursor()
+                            },
+                            onClear = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val ev = activeMathAtCursor
+                                val numRange = SmartKeyboardAdvisor.findNumericTokenRangeAtCursor(currentText, cursorPos)
+                                when {
+                                    ev != null -> replaceRangeAtCursor(ev.range.first, ev.range.last + 1, "")
+                                    numRange != null -> replaceRangeAtCursor(numRange.first, numRange.last + 1, "")
+                                    currentText.trim().all { it.isDigit() || it in ".+-*/×÷()% " } -> {
+                                        inputValue = TextFieldValue("")
+                                    }
+                                }
+                            },
+                            onEvaluate = { evaluateActiveMathInline() },
+                            onAcceptPrimarySuggestion = { enterArmedSuggestion?.let(::applySuggestion) }
+                        )
+                    }
                 }
             }
         }
-    }
     }
 
     if (showDatePickerDialog) {
@@ -1033,6 +944,7 @@ fun SmartEntryDock(
     }
 }
 
+
 @Composable
 private fun SuggestionChipItem(
     suggestion: SmartSuggestion,
@@ -1058,94 +970,74 @@ private fun SuggestionChipItem(
         accent.copy(alpha = 0.16f)
     }
     val borderStroke = if (isEnterPrimary) {
-        BorderStroke(1.25.dp, Color.White.copy(alpha = 0.42f))
+        BorderStroke(1.dp, Color.White.copy(alpha = 0.42f))
     } else {
-        BorderStroke(1.dp, accent.copy(alpha = 0.36f))
+        BorderStroke(1.dp, accent.copy(alpha = 0.34f))
     }
     val labelColor = if (isEnterPrimary) Color.White else MaterialTheme.colorScheme.onSurface
-    val subtitleColor = when {
-        isEnterPrimary -> Color.White.copy(alpha = 0.86f)
-        accountTypeAccent != null -> accountTypeAccent.copy(alpha = 0.92f)
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
     val iconTint = if (isEnterPrimary) Color.White else accent
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(8.dp),
         color = containerColor,
         border = borderStroke,
         modifier = Modifier
-            .heightIn(min = 36.dp)
-            .widthIn(max = if (isEnterPrimary) 204.dp else 172.dp)
-            .tactilePress(0.95f)
+            .heightIn(min = 30.dp)
+            .widthIn(max = if (isEnterPrimary) 186.dp else 156.dp)
             .testTag("suggestion_${suggestion.id}")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             when (suggestion.kind) {
                 SuggestionKind.FOLDER_DRILLDOWN -> Icon(
                     imageVector = Icons.Default.Folder,
                     contentDescription = null,
                     tint = iconTint,
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(12.dp)
                 )
                 SuggestionKind.DATE_SHORTCUT -> Icon(
                     imageVector = Icons.Default.CalendarToday,
                     contentDescription = null,
                     tint = iconTint,
-                    modifier = Modifier.size(13.dp)
+                    modifier = Modifier.size(11.dp)
                 )
                 else -> if (accountTypeAccent != null) {
                     Box(
                         modifier = Modifier
-                            .size(7.dp)
+                            .size(6.dp)
                             .clip(CircleShape)
                             .background(if (isEnterPrimary) Color.White.copy(alpha = 0.9f) else accountTypeAccent)
                     )
                 }
             }
-            Column(modifier = Modifier.weight(1f, fill = false)) {
-                Text(
-                    text = suggestion.label,
-                    fontSize = 12.sp,
-                    fontWeight = if (isEnterPrimary) FontWeight.Bold else FontWeight.SemiBold,
-                    color = labelColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (suggestion.subtitle.isNotBlank()) {
-                    Text(
-                        text = suggestion.subtitle,
-                        fontSize = 9.sp,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = if (accountTypeAccent != null) FontWeight.SemiBold else FontWeight.Normal,
-                        color = subtitleColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+            Text(
+                text = suggestion.label,
+                fontSize = 11.5.sp,
+                fontWeight = if (isEnterPrimary) FontWeight.Bold else FontWeight.SemiBold,
+                color = labelColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
             if (isEnterPrimary) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = Color.White.copy(alpha = 0.24f),
-                    modifier = Modifier.testTag("primary_enter_badge")
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.White.copy(alpha = 0.24f))
+                        .padding(horizontal = 3.dp, vertical = 1.dp)
+                        .testTag("primary_enter_badge"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardReturn,
-                            contentDescription = "Enter",
-                            tint = Color.White,
-                            modifier = Modifier.size(12.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardReturn,
+                        contentDescription = "Enter",
+                        tint = Color.White,
+                        modifier = Modifier.size(11.dp)
+                    )
                 }
             }
         }
@@ -1165,9 +1057,8 @@ private fun InlineCalculatorKeyboard(
     onEvaluate: () -> Unit,
     onAcceptPrimarySuggestion: () -> Unit
 ) {
-    // Simplified, currency-free pill numpad & inline math pad
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = GnuCashCalcBg,
         modifier = Modifier
             .fillMaxWidth()
@@ -1176,13 +1067,13 @@ private fun InlineCalculatorKeyboard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 7.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 5.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // Clean 3-Slot Top Bar: [ABC]  [   Space   ]  [= Result / ↵]
+            // Compact 3-Slot Top Bar: [ABC]  [   Space   ]  [= Result / ↵]
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -1190,18 +1081,18 @@ private fun InlineCalculatorKeyboard(
                     shape = RoundedCornerShape(50),
                     color = GnuCashGreen.copy(alpha = 0.28f),
                     modifier = Modifier
-                        .height(36.dp)
+                        .height(33.dp)
                         .testTag("calc_switch_text_button")
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                        modifier = Modifier.padding(horizontal = 14.dp)
                     ) {
                         Text(
                             text = "ABC",
                             fontFamily = SpaceGroteskFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             color = IncomeGreen
                         )
                     }
@@ -1212,7 +1103,7 @@ private fun InlineCalculatorKeyboard(
                     shape = RoundedCornerShape(50),
                     color = GnuCashCalcNumber,
                     modifier = Modifier
-                        .height(36.dp)
+                        .height(33.dp)
                         .weight(1f)
                         .testTag("calc_space_key")
                 ) {
@@ -1225,7 +1116,7 @@ private fun InlineCalculatorKeyboard(
                             imageVector = Icons.Default.SpaceBar,
                             contentDescription = if (isTurkish) "Boşluk" else "Space",
                             tint = Color.White.copy(alpha = 0.78f),
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
@@ -1246,26 +1137,26 @@ private fun InlineCalculatorKeyboard(
                         else -> GnuCashCalcNumber
                     },
                     modifier = Modifier
-                        .height(36.dp)
+                        .height(33.dp)
                         .testTag(if (showAcceptSuggestion) "calc_accept_suggestion_button" else "calc_eval_button")
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                        modifier = Modifier.padding(horizontal = 14.dp)
                     ) {
                         if (showAcceptSuggestion) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.KeyboardReturn,
                                 contentDescription = if (isTurkish) "İlk öneriyi ekle" else "Insert top suggestion",
                                 tint = Color.White,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         } else {
                             Text(
                                 text = if (activeMath != null) "= ${activeMath.formattedResult}" else "=",
                                 fontFamily = SpaceGroteskFontFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
+                                fontSize = 12.sp,
                                 color = if (activeMath != null) Color.White else Color.White.copy(alpha = 0.35f),
                                 maxLines = 1
                             )
@@ -1274,7 +1165,7 @@ private fun InlineCalculatorKeyboard(
                 }
             }
 
-            // Clean 4×5 Pill Keycap Grid
+            // Compact 4×5 Pill Keycap Grid
             val rows = listOf(
                 listOf("AC", "()", "%", "÷"),
                 listOf("7", "8", "9", "×"),
@@ -1286,7 +1177,7 @@ private fun InlineCalculatorKeyboard(
             rows.forEach { rowKeys ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     rowKeys.forEach { key ->
                         val isOperator = key in setOf("÷", "×", "−", "+")
@@ -1315,8 +1206,7 @@ private fun InlineCalculatorKeyboard(
                             color = bg,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(40.dp)
-                                .tactilePress(0.92f)
+                                .height(36.dp)
                                 .testTag("calc_key_$key")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -1325,13 +1215,13 @@ private fun InlineCalculatorKeyboard(
                                         imageVector = Icons.AutoMirrored.Filled.Backspace,
                                         contentDescription = if (isTurkish) "Sil" else "Backspace",
                                         tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(17.dp)
                                     )
                                 } else {
                                     Text(
                                         text = key,
                                         fontFamily = SpaceGroteskFontFamily,
-                                        fontSize = if (key == "AC" || key == "()" || key == "00") 14.sp else 18.sp,
+                                        fontSize = if (key == "AC" || key == "()" || key == "00") 13.sp else 17.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color.White
                                     )

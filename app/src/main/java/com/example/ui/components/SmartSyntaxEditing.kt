@@ -30,105 +30,165 @@ class SmartSyntaxVisualTransformation(
         val raw = text.text
         if (raw.isEmpty()) return TransformedText(text, OffsetMapping.Identity)
 
-        val noteIdx = SmartLedgerParser.findNoteDoubleSlashIndex(raw)
-        val descLimit = if (noteIdx >= 0) noteIdx else raw.length
-        val descIdx = SmartLedgerParser.findDescriptionSlashIndex(raw, descLimit)
-        val bodyEnd = when {
-            descIdx >= 0 -> descIdx
-            noteIdx >= 0 -> noteIdx
-            else -> raw.length
-        }
-        val body = raw.substring(0, bodyEnd)
+        val blockRanges = findMajorBlockRanges(raw)
 
         val highlighted = buildAnnotatedString {
             append(raw)
 
-            // Collect top-level quoted ranges so `#`, `^`, operators, or math inside `@"# 121 Nakit##"` stay cleanly styled
-            val protectedTagRanges = mutableListOf<IntRange>()
-
-            // 1. `@source` / `@"Multi Word"` sigils
-            for (m in AT_HIGHLIGHT_REGEX.findAll(body)) {
-                protectedTagRanges.add(m.range)
-                addStyle(
-                    SpanStyle(color = sourceColor, fontWeight = FontWeight.Bold),
-                    m.range.first,
-                    m.range.last + 1
-                )
-            }
-
-            // 2. `#target` / `#"Multi Word"` sigils (skip `#` inside `@"..."`)
-            for (m in HASH_HIGHLIGHT_REGEX.findAll(body)) {
-                if (protectedTagRanges.any { r -> m.range.first >= r.first && m.range.first <= r.last }) continue
-                protectedTagRanges.add(m.range)
-                addStyle(
-                    SpanStyle(color = targetColor, fontWeight = FontWeight.Bold),
-                    m.range.first,
-                    m.range.last + 1
-                )
-            }
-
-            // 3. Inline math expressions (`3*450+80`, `3x1250`, `1000-10%`)
-            for (r in InlineMathEvaluator.findMathHighlightRanges(body)) {
-                if (protectedTagRanges.any { pr -> r.first <= pr.last && r.last >= pr.first }) continue
-                if (r.first >= 0 && r.last < body.length) {
+            for ((blockStart, blockEnd, separatorIdx) in blockRanges) {
+                if (separatorIdx != null && separatorIdx in raw.indices && raw[separatorIdx] == ':') {
                     addStyle(
-                        SpanStyle(color = operatorColor, fontWeight = FontWeight.Bold),
-                        r.first,
-                        r.last + 1
+                        SpanStyle(color = sourceColor, fontWeight = FontWeight.ExtraBold),
+                        separatorIdx,
+                        separatorIdx + 1
                     )
                 }
-            }
 
-            // 4. `^date` sigils (`^dün`, `^12.04`, `^-2g`)
-            for (m in DATE_HIGHLIGHT_REGEX.findAll(body)) {
-                if (protectedTagRanges.any { pr -> m.range.first <= pr.last && m.range.last >= pr.first }) continue
-                addStyle(
-                    SpanStyle(color = dateColor, fontWeight = FontWeight.Bold),
-                    m.range.first,
-                    m.range.last + 1
-                )
-            }
+                val blockText = raw.substring(blockStart, blockEnd)
+                if (blockText.isEmpty()) continue
 
-            // 5. Flow arrows (`->`, `<-`, `=>`, `<=`), `?` remainder, and nested `>`
-            for (m in OPERATOR_HIGHLIGHT_REGEX.findAll(body)) {
-                if (protectedTagRanges.any { pr -> m.range.first <= pr.last && m.range.last >= pr.first }) continue
-                addStyle(
-                    SpanStyle(color = operatorColor, fontWeight = FontWeight.ExtraBold),
-                    m.range.first,
-                    m.range.last + 1
-                )
-            }
+                val noteRel = SmartLedgerParser.findNoteDoubleSlashIndex(blockText)
+                val descLimitRel = if (noteRel >= 0) noteRel else blockText.length
+                val descRel = SmartLedgerParser.findDescriptionSlashIndex(blockText, descLimitRel)
+                val bodyEndRel = when {
+                    descRel >= 0 -> descRel
+                    noteRel >= 0 -> noteRel
+                    else -> blockText.length
+                }
+                val body = blockText.substring(0, bodyEndRel)
 
-            // 5b. Source-block separator `:` (highlighted in sourceColor; skips `14:30` times and `://` URLs)
-            for (m in COLON_SEPARATOR_REGEX.findAll(body)) {
-                if (protectedTagRanges.any { pr -> m.range.first <= pr.last && m.range.last >= pr.first }) continue
-                addStyle(
-                    SpanStyle(color = sourceColor, fontWeight = FontWeight.ExtraBold),
-                    m.range.first,
-                    m.range.last + 1
-                )
-            }
+                // Collect top-level quoted ranges so `#`, `^`, operators, or math inside `@"# 121 Nakit##"` stay cleanly styled
+                val protectedTagRanges = mutableListOf<IntRange>()
 
-            // 6. `/ description` (transaction title)
-            if (descIdx >= 0) {
-                addStyle(
-                    SpanStyle(color = descriptionColor, fontWeight = FontWeight.SemiBold),
-                    descIdx,
-                    descLimit
-                )
-            }
+                // 1. `@source` / `@"Multi Word"` sigils
+                for (m in AT_HIGHLIGHT_REGEX.findAll(body)) {
+                    protectedTagRanges.add(m.range)
+                    addStyle(
+                        SpanStyle(color = sourceColor, fontWeight = FontWeight.Bold),
+                        blockStart + m.range.first,
+                        blockStart + m.range.last + 1
+                    )
+                }
 
-            // 7. `// memo note`
-            if (noteIdx >= 0) {
-                addStyle(
-                    SpanStyle(color = noteColor, fontStyle = FontStyle.Italic),
-                    noteIdx,
-                    raw.length
-                )
+                // 2. `#target` / `#"Multi Word"` sigils (skip `#` inside `@"..."`)
+                for (m in HASH_HIGHLIGHT_REGEX.findAll(body)) {
+                    if (protectedTagRanges.any { r -> m.range.first >= r.first && m.range.first <= r.last }) continue
+                    protectedTagRanges.add(m.range)
+                    addStyle(
+                        SpanStyle(color = targetColor, fontWeight = FontWeight.Bold),
+                        blockStart + m.range.first,
+                        blockStart + m.range.last + 1
+                    )
+                }
+
+                // 3. Inline math expressions (`3*450+80`, `3x1250`, `1000-10%`)
+                for (r in InlineMathEvaluator.findMathHighlightRanges(body)) {
+                    if (protectedTagRanges.any { pr -> r.first <= pr.last && r.last >= pr.first }) continue
+                    if (r.first >= 0 && r.last < body.length) {
+                        addStyle(
+                            SpanStyle(color = operatorColor, fontWeight = FontWeight.Bold),
+                            blockStart + r.first,
+                            blockStart + r.last + 1
+                        )
+                    }
+                }
+
+                // 4. `^date` sigils (`^dün`, `^12.04`, `^-2g`)
+                for (m in DATE_HIGHLIGHT_REGEX.findAll(body)) {
+                    if (protectedTagRanges.any { pr -> m.range.first <= pr.last && m.range.last >= pr.first }) continue
+                    addStyle(
+                        SpanStyle(color = dateColor, fontWeight = FontWeight.Bold),
+                        blockStart + m.range.first,
+                        blockStart + m.range.last + 1
+                    )
+                }
+
+                // 5. Flow arrows (`->`, `<-`, `=>`, `<=`), `?` remainder, and nested `>`
+                for (m in OPERATOR_HIGHLIGHT_REGEX.findAll(body)) {
+                    if (protectedTagRanges.any { pr -> m.range.first <= pr.last && m.range.last >= pr.first }) continue
+                    addStyle(
+                        SpanStyle(color = operatorColor, fontWeight = FontWeight.ExtraBold),
+                        blockStart + m.range.first,
+                        blockStart + m.range.last + 1
+                    )
+                }
+
+                // 6. `/ description` (transaction title — strictly scoped to this block!)
+                if (descRel >= 0) {
+                    addStyle(
+                        SpanStyle(color = descriptionColor, fontWeight = FontWeight.SemiBold),
+                        blockStart + descRel,
+                        blockStart + descLimitRel
+                    )
+                }
+
+                // 7. `// memo note` (strictly scoped to this block!)
+                if (noteRel >= 0) {
+                    addStyle(
+                        SpanStyle(color = noteColor, fontStyle = FontStyle.Italic),
+                        blockStart + noteRel,
+                        blockEnd
+                    )
+                }
             }
         }
 
         return TransformedText(highlighted, OffsetMapping.Identity)
+    }
+
+    /**
+     * Splits [raw] into top-level `(startInclusive, endExclusive, trailingSeparatorIdx)` block ranges
+     * on `\n`, `;`, and source-block `:` separators while preserving quotes, times (`14:30`), URLs (`://`),
+     * leading budget prefixes (`5000:`), and prose colons inside `// notes`.
+     */
+    private fun findMajorBlockRanges(raw: String): List<Triple<Int, Int, Int?>> {
+        val out = mutableListOf<Triple<Int, Int, Int?>>()
+        var inQuotes = false
+        var inDoubleSlashNote = false
+        var blockStart = 0
+        var i = 0
+        while (i < raw.length) {
+            val ch = raw[i]
+            if (ch == '"') {
+                inQuotes = !inQuotes
+                i++
+                continue
+            }
+            if (!inQuotes && ch == '/' && i + 1 < raw.length && raw[i + 1] == '/') {
+                if (i == 0 || raw[i - 1] != ':') {
+                    inDoubleSlashNote = true
+                }
+                i += 2
+                continue
+            }
+            if (!inQuotes) {
+                if (ch == '\n' || ch == ';') {
+                    out.add(Triple(blockStart, i, i))
+                    blockStart = i + 1
+                    inDoubleSlashNote = false
+                    i++
+                    continue
+                } else if (ch == ':') {
+                    val prev = raw.getOrNull(i - 1)
+                    val next = raw.getOrNull(i + 1)
+                    val isTime = prev?.isDigit() == true && next?.isDigit() == true
+                    val isUrl = next == '/' && raw.getOrNull(i + 2) == '/'
+                    val isLeadingBudget = prev?.isDigit() == true &&
+                        raw.substring(blockStart, i).trim().matches(Regex("""^[₺$€£]?\d+(?:[.,]\d+)?$"""))
+                    val isExplicitBlockInNote = inDoubleSlashNote && prev?.isWhitespace() == true
+                    if (!isTime && !isUrl && !isLeadingBudget && (!inDoubleSlashNote || isExplicitBlockInNote)) {
+                        out.add(Triple(blockStart, i, i))
+                        blockStart = i + 1
+                        inDoubleSlashNote = false
+                        i++
+                        continue
+                    }
+                }
+            }
+            i++
+        }
+        out.add(Triple(blockStart, raw.length, null))
+        return out
     }
 
     companion object {

@@ -207,7 +207,7 @@ object SmartLedgerParser {
 
     // Regexes
     private val DATE_TOKEN_REGEX = Regex("""\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b""")
-    private val MONEY_NUMBER_REGEX = Regex("""\b\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?\b|\b\d+(?:[.,]\d{1,2})?\b""")
+    private val MONEY_NUMBER_REGEX = Regex("""(?<![\p{L}\p{N}])\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?(?![\d.,])|(?<![\p{L}\p{N}])\d+(?:[.,]\d{1,2})?(?![\d.,])""")
     private val NON_MONEY_UNIT_AFTER_REGEX = Regex(
         """^\s*(?:adet|tane|kisi|kişi|parca|parça|gun|gün|ay|yil|yıl|taksit|saat|dakika|yas|yaş|kat|no|numara|pcs|items|days|months)(?![\p{L}\p{N}])""",
         RegexOption.IGNORE_CASE
@@ -302,45 +302,64 @@ object SmartLedgerParser {
                 inheritedSource = null
             }
 
-            // Detect per-leg `/` descriptions inside `+`-delimited blocks (e.g. `@banka -> 450 #market / haftalık + 120 #kahve / arkadaş`)
-            val noteIdx = findNoteDoubleSlashIndex(blockText)
-            val blockBeforeNote = if (noteIdx >= 0) blockText.substring(0, noteIdx).trim() else blockText
-            val blockNote = if (noteIdx >= 0) blockText.substring(noteIdx + 2).trim() else ""
-            val firstSlashIdx = findDescriptionSlashIndex(blockBeforeNote)
-            val hasPerLegSlash = firstSlashIdx >= 0 && blockBeforeNote.substring(firstSlashIdx + 1).contains('+')
-
-            val (blockBodyForDate, blockDesc) = if (hasPerLegSlash) {
-                blockBeforeNote to null
+            // Detect per-leg `/` descriptions or `//` notes inside `+`-delimited blocks
+            // (e.g. `@banka -> 450 #market / haftalık + 2*60 #kahve / arkadaş` or `450 #market // fiş1 + 120 #kahve // fiş2`)
+            val firstNoteIdx = findNoteDoubleSlashIndex(blockText)
+            val hasPerLegNote = firstNoteIdx >= 0 && hasTopLevelSplitPlusAfter(blockText, firstNoteIdx + 2)
+            val blockBeforeTrailingNote = if (firstNoteIdx >= 0 && !hasPerLegNote) {
+                blockText.substring(0, firstNoteIdx).trim()
             } else {
-                val (b, d, _) = extractDescriptionAndNote(blockBeforeNote)
-                b to d
+                blockText
             }
-
-            val (lineNoDate, lineDate) = SmartDateParser.extractDateSigil(blockBodyForDate, nowMs)
-            if (lineDate != null) {
-                if (primaryResolvedDate == null) primaryResolvedDate = lineDate
-                activeResolvedDate = lineDate
-            }
-            val lineMath = InlineMathEvaluator.preprocessInlineMath(lineNoDate)
-            allMathEvaluations.addAll(lineMath.evaluations)
-            val lineBody = lineMath.resolvedText
-            val lineTags = AT_TAG_REGEX.findAll(lineBody).map { matchTagValue(it) }.toList()
-            if (lineTags.isNotEmpty() && majorBlocks.size >= 2 && !isExplicitSourceBoundary) {
-                inheritedSource = lineTags.first()
-            }
-
-            val sub = if (hasPerLegSlash) {
-                parseBlockWithPerLegDescriptions(lineBody, defaultCurrency, blockNote, inheritedSource)
+            val blockTrailingNote = if (firstNoteIdx >= 0 && !hasPerLegNote) {
+                blockText.substring(firstNoteIdx + 2).trim()
             } else {
-                splitSingleLineIntoClauses(lineBody, defaultCurrency, blockNote, inheritedSource)
+                ""
+            }
+            val firstSlashIdx = findDescriptionSlashIndex(blockBeforeTrailingNote)
+            val hasPerLegSlash = firstSlashIdx >= 0 && hasTopLevelSplitPlusAfter(blockBeforeTrailingNote, firstSlashIdx + 1)
+
+            val sub: List<ParsedClause>
+            val lineBodyForBudget: String
+            if (hasPerLegNote || hasPerLegSlash) {
+                val (perLegClauses, cleanRebuiltBody, perLegDate) = parseBlockWithPerLegSuffixes(
+                    blockBody = blockBeforeTrailingNote,
+                    defaultCurrency = defaultCurrency,
+                    sharedTrailingNote = blockTrailingNote,
+                    inheritedSourceHint = inheritedSource,
+                    nowMs = nowMs,
+                    mathOut = allMathEvaluations
+                )
+                if (perLegDate != null) {
+                    if (primaryResolvedDate == null) primaryResolvedDate = perLegDate
+                    activeResolvedDate = perLegDate
+                }
+                sub = perLegClauses
+                lineBodyForBudget = cleanRebuiltBody
+            } else {
+                val (blockBodyForDate, blockDesc, _) = extractDescriptionAndNote(blockBeforeTrailingNote)
+                val (lineNoDate, lineDate) = SmartDateParser.extractDateSigil(blockBodyForDate, nowMs)
+                if (lineDate != null) {
+                    if (primaryResolvedDate == null) primaryResolvedDate = lineDate
+                    activeResolvedDate = lineDate
+                }
+                val lineMath = InlineMathEvaluator.preprocessInlineMath(lineNoDate)
+                allMathEvaluations.addAll(lineMath.evaluations)
+                val lineBody = lineMath.resolvedText
+                val lineTags = AT_TAG_REGEX.findAll(lineBody).map { matchTagValue(it) }.toList()
+                if (lineTags.isNotEmpty() && majorBlocks.size >= 2 && !isExplicitSourceBoundary) {
+                    inheritedSource = lineTags.first()
+                }
+                sub = splitSingleLineIntoClauses(lineBody, defaultCurrency, blockTrailingNote, inheritedSource)
                     .map { cl ->
                         if (!blockDesc.isNullOrBlank()) cl.copy(explicitDescription = blockDesc) else cl
                     }
+                lineBodyForBudget = lineBody
             }
             val lineTs = activeResolvedDate?.timestampMs ?: nowMs
             sub.forEach { clausesWithTimestamps.add(it to lineTs) }
 
-            lastBlockBudgetRemainder = computeBudgetRemainderForBlock(lineBody, sub, defaultCurrency)
+            lastBlockBudgetRemainder = computeBudgetRemainderForBlock(lineBodyForBudget, sub, defaultCurrency)
         }
 
         if (clausesWithTimestamps.isEmpty()) {
@@ -566,38 +585,132 @@ object SmartLedgerParser {
     }
 
     /**
-     * Extracts per-leg `/ description` inside `+`-separated blocks such as
-     * `@banka -> 450 #market / haftalık + 120 #kahve / arkadaşla` before delegating the clean body.
+     * Returns true if [text] contains a top-level split `+` (outside quotes & parens and not tight `100+200` math)
+     * at or after [fromIndex].
      */
-    private fun parseBlockWithPerLegDescriptions(
+    private fun hasTopLevelSplitPlusAfter(text: String, fromIndex: Int): Boolean {
+        var inQuotes = false
+        var parenDepth = 0
+        for (i in text.indices) {
+            val ch = text[i]
+            if (ch == '"') {
+                inQuotes = !inQuotes
+                continue
+            }
+            if (inQuotes) continue
+            if (ch == '(') {
+                parenDepth++
+                continue
+            }
+            if (ch == ')') {
+                if (parenDepth > 0) parenDepth--
+                continue
+            }
+            if (i >= fromIndex && parenDepth == 0 && ch == '+') {
+                val prev = text.getOrNull(i - 1)
+                val next = text.getOrNull(i + 1)
+                val isTightMath = prev != null && next != null &&
+                    (prev.isDigit() || prev == ')' || prev == '%') &&
+                    (next.isDigit() || next == '(')
+                if (!isTightMath) return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Splits a block on top-level split `+` separators while preserving quotes, parentheses, and tight `100+200` math.
+     */
+    private fun splitTopLevelPlusLegs(text: String): List<String> {
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        var inQuotes = false
+        var parenDepth = 0
+        for (i in text.indices) {
+            val ch = text[i]
+            if (ch == '"') {
+                inQuotes = !inQuotes
+                cur.append(ch)
+                continue
+            }
+            if (!inQuotes) {
+                if (ch == '(') parenDepth++
+                else if (ch == ')' && parenDepth > 0) parenDepth--
+                else if (parenDepth == 0 && ch == '+') {
+                    val prev = text.getOrNull(i - 1)
+                    val next = text.getOrNull(i + 1)
+                    val isTightMath = prev != null && next != null &&
+                        (prev.isDigit() || prev == ')' || prev == '%') &&
+                        (next.isDigit() || next == '(')
+                    if (!isTightMath) {
+                        val seg = cur.toString().trim()
+                        if (seg.isNotBlank()) out.add(seg)
+                        cur.clear()
+                        continue
+                    }
+                }
+            }
+            cur.append(ch)
+        }
+        val tail = cur.toString().trim()
+        if (tail.isNotBlank()) out.add(tail)
+        return out
+    }
+
+    /**
+     * Extracts per-leg `/ description`, `// note`, `^date`, and inline math inside `+`-separated blocks such as
+     * `@banka -> 450 #market / haftalık // fiş1 + 2*60 #kahve / arkadaşla // fiş2` before delegating the clean body.
+     */
+    private fun parseBlockWithPerLegSuffixes(
         blockBody: String,
         defaultCurrency: String,
-        note: String,
-        inheritedSourceHint: String?
-    ): List<ParsedClause> {
-        val rawParts = splitRespectingQuotes(blockBody, setOf('+'))
+        sharedTrailingNote: String,
+        inheritedSourceHint: String?,
+        nowMs: Long,
+        mathOut: MutableList<InlineMathEvaluation>
+    ): Triple<List<ParsedClause>, String, ResolvedDateSigil?> {
+        val rawParts = splitTopLevelPlusLegs(blockBody)
+        var resolvedDate: ResolvedDateSigil? = null
         if (rawParts.size < 2) {
-            val (clean, desc, _) = extractDescriptionAndNote(blockBody)
-            return splitSingleLineIntoClauses(clean, defaultCurrency, note, inheritedSourceHint)
+            val (clean, desc, legNote) = extractDescriptionAndNote(blockBody)
+            val (noDate, dSigil) = SmartDateParser.extractDateSigil(clean, nowMs)
+            if (dSigil != null) resolvedDate = dSigil
+            val mathRes = InlineMathEvaluator.preprocessInlineMath(noDate)
+            mathOut.addAll(mathRes.evaluations)
+            val effNote = legNote.ifBlank { sharedTrailingNote }
+            val clauses = splitSingleLineIntoClauses(mathRes.resolvedText, defaultCurrency, effNote, inheritedSourceHint)
                 .map { if (!desc.isNullOrBlank()) it.copy(explicitDescription = desc) else it }
+            return Triple(clauses, mathRes.resolvedText, resolvedDate)
         }
+
         val cleanedParts = mutableListOf<String>()
         val partDescs = mutableListOf<String?>()
+        val partNotes = mutableListOf<String>()
         for (part in rawParts) {
-            val (clean, desc, _) = extractDescriptionAndNote(part)
-            cleanedParts.add(clean)
+            val (clean, desc, legNote) = extractDescriptionAndNote(part)
+            val (noDate, dSigil) = SmartDateParser.extractDateSigil(clean, nowMs)
+            if (dSigil != null && resolvedDate == null) resolvedDate = dSigil
+            val mathRes = InlineMathEvaluator.preprocessInlineMath(noDate)
+            mathOut.addAll(mathRes.evaluations)
+            cleanedParts.add(mathRes.resolvedText)
             partDescs.add(desc)
+            partNotes.add(legNote.ifBlank { sharedTrailingNote })
         }
         val rebuilt = cleanedParts.joinToString(" + ")
-        val clauses = splitSingleLineIntoClauses(rebuilt, defaultCurrency, note, inheritedSourceHint)
-        return if (clauses.size == partDescs.size) {
+        val clauses = splitSingleLineIntoClauses(rebuilt, defaultCurrency, sharedTrailingNote, inheritedSourceHint)
+        val mapped = if (clauses.size == partDescs.size) {
             clauses.mapIndexed { idx, cl ->
                 val d = partDescs[idx]
-                if (!d.isNullOrBlank()) cl.copy(explicitDescription = d) else cl
+                val n = partNotes[idx]
+                cl.copy(
+                    explicitDescription = if (!d.isNullOrBlank()) d else cl.explicitDescription,
+                    note = n.ifBlank { cl.note }
+                )
             }
         } else {
             clauses
         }
+        return Triple(mapped, rebuilt, resolvedDate)
     }
 
     /**
@@ -1161,7 +1274,7 @@ object SmartLedgerParser {
         // Optional leading total prefix: `5000: 3000 nakit + ? kart -> yüzük`
         var workingLine = line.trim()
         var leadingTotalCents: Long? = null
-        val budgetMatch = Regex("""^(\d+(?:[.,]\d+)?)\s*(?:₺|\$|€|£|tl|try|usd|eur|gbp)?\s*:\s*(.+)$""", RegexOption.IGNORE_CASE)
+        val budgetMatch = Regex("""^(\d+(?:[.,]\d+)?[kKmM]?)\s*(?:₺|\$|€|£|tl|try|usd|eur|gbp)?\s*:\s*(.+)$""", RegexOption.IGNORE_CASE)
             .matchEntire(workingLine)
         if (budgetMatch != null) {
             val v = findMonetaryTokens(budgetMatch.groupValues[1]).firstOrNull()?.value
@@ -1179,8 +1292,12 @@ object SmartLedgerParser {
         val right = workingLine.substring(match.range.last + 1).trim()
         if (left.isBlank() || right.isBlank()) return null
 
-        val fromSideRaw = if (isForwardActual) left else right
-        val toSideRaw = if (isForwardActual) right else left
+        val rawFromSide = if (isForwardActual) left else right
+        val rawToSide = if (isForwardActual) right else left
+
+        // Strip trailing incomplete `+ #target` or `+` legs (mid-typing resilience for Live Preview!)
+        val fromSideRaw = dropIncompleteTrailingSplitLegs(rawFromSide)
+        val toSideRaw = dropIncompleteTrailingSplitLegs(rawToSide)
 
         val globalCur = detectCurrency(line, defaultCurrency)
         val fromTokens = findMonetaryTokens(fromSideRaw)
@@ -1312,8 +1429,23 @@ object SmartLedgerParser {
         )
     }
 
+    private fun dropIncompleteTrailingSplitLegs(side: String): String {
+        val parts = splitRespectingQuotes(side, setOf(',', '+'))
+        if (parts.size < 2) return side
+        val kept = parts.toMutableList()
+        while (kept.size > 1) {
+            val last = kept.last()
+            if (findMonetaryTokens(last).isEmpty() && !hasRemainderQuestion(last)) {
+                kept.removeAt(kept.lastIndex)
+            } else {
+                break
+            }
+        }
+        return if (kept.size == parts.size) side else kept.joinToString(" + ")
+    }
+
     private fun hasRemainderQuestion(text: String): Boolean =
-        Regex("""(?:^|\s)\?(?:\s|$)""").containsMatchIn(text)
+        Regex("""(?:^|[\s+,;])\?(?=$|[\s+#@,;:₺$€£])""").containsMatchIn(text)
 
     private fun cleanAccountSigilHint(raw: String): String {
         var s = raw.trim(':', '-', ' ', '?', '+', ',')
@@ -1362,7 +1494,13 @@ object SmartLedgerParser {
             val total = totalCentsHint ?: return null
             val knownSum = legs.sumOf { it.cents ?: 0L }
             val remaining = total - knownSum
-            if (remaining <= 0L) return null
+            if (remaining <= 0L) {
+                // Over-budgeted: gracefully emit the known positive legs so Live Preview can show the over-budget warning!
+                return legs.mapNotNull { leg ->
+                    val c = leg.cents ?: return@mapNotNull null
+                    if (c > 0L) Triple(leg.label, c, leg.cur) else null
+                }.takeIf { it.isNotEmpty() }
+            }
             return legs.map { leg ->
                 Triple(leg.label, leg.cents ?: remaining, leg.cur)
             }
@@ -1729,17 +1867,34 @@ object SmartLedgerParser {
         val toPoolFiltered = toPool.filter { it.account.id != fromEntry.account.id }.ifEmpty { toPool }
         var toScore = 0.0
         var matchedByMemory = false
+        var hadExplicitSelfFlow = false
+        var hadUnmatchedExplicitTo = false
         val toEntry: AccountIndexEntry = when {
             !clause.explicitToHint.isNullOrBlank() -> {
-                toScore = 95.0
-                matchExplicitAccountHint(
+                val unfilteredMatch = matchExplicitAccountHint(
                     hint = clause.explicitToHint,
-                    preferredPool = toPoolFiltered,
-                    fallbackPool = index.filter { it.account.id != fromEntry.account.id }.ifEmpty { index },
+                    preferredPool = toPool,
+                    fallbackPool = index,
                     currency = clause.currencyCode,
                     usageCounts = usageCounts,
                     accountFlowRoles = accountFlowRoles
-                ) ?: toPoolFiltered.first()
+                )
+                when {
+                    unfilteredMatch == null -> {
+                        hadUnmatchedExplicitTo = true
+                        toScore = 20.0
+                        toPoolFiltered.first()
+                    }
+                    unfilteredMatch.account.id == fromEntry.account.id -> {
+                        hadExplicitSelfFlow = true
+                        toScore = 20.0
+                        toPoolFiltered.first()
+                    }
+                    else -> {
+                        toScore = 95.0
+                        unfilteredMatch
+                    }
+                }
             }
             matchedRule != null && matchedRule.toAccountId != fromEntry.account.id -> {
                 matchedByMemory = true
@@ -1762,7 +1917,8 @@ object SmartLedgerParser {
             }
         }
 
-        // Ensure FROM != TO
+        // Ensure FROM != TO (if user accidentally picked identical source & target or an unknown #target, drop confidence so it never auto-records)
+        val hadSelfFlowCollision = hadExplicitSelfFlow || toEntry.account.id == fromEntry.account.id
         val finalTo = if (toEntry.account.id == fromEntry.account.id && index.size > 1) {
             index.firstOrNull { it.account.id != fromEntry.account.id && !it.isParentContainer }
                 ?: index.first { it.account.id != fromEntry.account.id }
@@ -1771,6 +1927,8 @@ object SmartLedgerParser {
         }
 
         val confidence = when {
+            hadSelfFlowCollision -> 0.50f
+            hadUnmatchedExplicitTo -> 0.52f
             clause.explicitFromHint != null && clause.explicitToHint != null -> 0.98f
             matchedByMemory -> (0.92f + ((matchedRule?.hitCount ?: 1).coerceAtMost(5) * 0.012f)).coerceAtMost(0.99f)
             clause.explicitFromHint != null && toScore >= 36.0 -> 0.93f
@@ -1780,11 +1938,8 @@ object SmartLedgerParser {
             else -> 0.62f
         }
 
-        val rawTitle = clause.explicitDescription?.takeIf { it.isNotBlank() }
-            ?: clause.titleHint?.takeIf { it.isNotBlank() }
-            ?: matchedRule?.displayTitle?.takeIf { it.isNotBlank() }
-            ?: if (clause.isShorthand) "" else buildCleanTitle(clauseText, language)
-        val finalTitle = rawTitle.ifBlank { finalTo.account.name }
+        // Leave Description & Note strictly empty unless the user explicitly provided `/` or `//`.
+        val finalTitle = clause.explicitDescription?.trim().orEmpty()
 
         val reason = buildReasoningTag(
             language = language,
@@ -2441,13 +2596,22 @@ object SmartLedgerParser {
             }
             val after = text.substring(endAfter)
             if (NON_MONEY_UNIT_AFTER_REGEX.containsMatchIn(after)) continue
-            val value = parseFlexibleAmount(m.value)
-            if (value != null && value > 0.0) {
+            val baseValue = parseFlexibleAmount(m.value)
+            if (baseValue != null && baseValue > 0.0) {
+                // Support shorthand magnitude suffixes immediately attached to numbers (`5k`, `2.5k`, `1m`)
+                val scaleMatch = Regex("""^([kKmM])(?![\p{L}\p{N}])""").find(after)
+                val (scaledValue, effectiveRange, effectiveRaw) = if (scaleMatch != null) {
+                    val mult = if (scaleMatch.groupValues[1].equals("k", ignoreCase = true)) 1_000.0 else 1_000_000.0
+                    Triple(baseValue * mult, m.range.first..(m.range.last + 1), m.value + scaleMatch.groupValues[1])
+                } else {
+                    Triple(baseValue, m.range, m.value)
+                }
                 // Only flag as a possible numeric account-code prefix (e.g. `110 mal>yüzük 700`)
                 // when followed by an unquoted path segment (never `"..."`, `#...`, `@...`, or `:`)
                 // and only drop it if another non-code monetary token exists in the same segment.
-                val looksLikeCode = UNQUOTED_ACCOUNT_CODE_BEFORE_PATH_REGEX.containsMatchIn(after)
-                candidates.add(Candidate(MonetaryToken(m.range, m.value, value), segmentOf(startIdx), looksLikeCode))
+                val afterToken = text.substring((effectiveRange.last + 1).coerceAtMost(text.length))
+                val looksLikeCode = scaleMatch == null && UNQUOTED_ACCOUNT_CODE_BEFORE_PATH_REGEX.containsMatchIn(afterToken)
+                candidates.add(Candidate(MonetaryToken(effectiveRange, effectiveRaw, scaledValue), segmentOf(startIdx), looksLikeCode))
             }
         }
 
@@ -2530,8 +2694,24 @@ object SmartLedgerParser {
     }
 
     private fun detectCurrency(raw: String, defaultCurrency: String): String {
+        // Check explicit currency markers OUTSIDE quoted account names first so `850 tl #"Euro Hesabı (EUR)"`
+        // honors `tl` instead of being overridden by `(EUR)` inside the account name.
+        val unquoted = transformOutsideQuotes(raw) { it }.let {
+            val quoted = findQuotedRanges(raw)
+            if (quoted.isEmpty()) raw else {
+                val sb = StringBuilder(raw.length)
+                var cursor = 0
+                for (qr in quoted) {
+                    if (qr.first > cursor) sb.append(raw.substring(cursor, qr.first))
+                    sb.append(' ')
+                    cursor = qr.last + 1
+                }
+                if (cursor < raw.length) sb.append(raw.substring(cursor))
+                sb.toString()
+            }
+        }
         for ((regex, code) in CURRENCY_PATTERNS) {
-            if (regex.containsMatchIn(raw)) return code
+            if (regex.containsMatchIn(unquoted)) return code
         }
         return SupportedCurrencies.normalizeCode(defaultCurrency)
     }
@@ -2557,6 +2737,7 @@ object SmartLedgerParser {
     private fun stripAmountsAndCurrency(text: String): String {
         val cleaned = transformOutsideQuotes(text) { seg ->
             seg
+                .replace(Regex("""(?<![\p{L}\p{N}])\d+(?:[.,]\d+)?[kKmM](?![\p{L}\p{N}])"""), " ")
                 .replace(MONEY_NUMBER_REGEX, " ")
                 .replace(Regex("""[₺$€£]"""), " ")
                 .replace(Regex("""(?<![\p{L}\p{N}])(?:tl|try|lira\w*|usd|dolar\w*|eur|euro\w*|gbp|sterlin\w*|xau|chf|jpy)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE), " ")

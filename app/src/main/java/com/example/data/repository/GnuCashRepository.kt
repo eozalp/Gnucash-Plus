@@ -898,20 +898,22 @@ class GnuCashRepository(
 
     suspend fun acceptProposal(proposal: PendingAiProposal) = withContext(Dispatchers.IO) {
         saveSimpleTransfer(
-            title = proposal.title,
+            title = proposal.title.trim(),
             timestamp = proposal.createdAt,
-            note = proposal.note.ifBlank { proposal.sourceText },
+            note = proposal.note.trim(),
             fromAccountId = proposal.fromAccountId,
             toAccountId = proposal.toAccountId,
             amountCents = proposal.amountCents,
             currencyCode = proposal.currencyCode
         )
-        learnMerchantRule(
-            title = proposal.sourceText.ifBlank { proposal.title },
-            fromAccountId = proposal.fromAccountId,
-            toAccountId = proposal.toAccountId,
-            currencyCode = proposal.currencyCode
-        )
+        if (proposal.title.isNotBlank()) {
+            learnMerchantRule(
+                title = proposal.title.trim(),
+                fromAccountId = proposal.fromAccountId,
+                toAccountId = proposal.toAccountId,
+                currencyCode = proposal.currencyCode
+            )
+        }
         dao.deletePendingProposal(proposal.id)
     }
 

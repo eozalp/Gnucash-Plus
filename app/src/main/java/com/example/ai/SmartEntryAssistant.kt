@@ -261,7 +261,8 @@ object InlineMathEvaluator {
     fun findActiveMathAtCursor(text: String, cursorPos: Int): InlineMathEvaluation? {
         val safeCursor = cursorPos.coerceIn(0, text.length)
         val before = text.substring(0, safeCursor)
-        if (before.contains("//")) return null
+        val activeBlock = SmartAutocompleteEngine.extractActiveColonBlock(before)
+        if (SmartLedgerParser.findFirstSuffixIndex(activeBlock) >= 0) return null
         // Never evaluate math while typing inside a quoted account name (`@"# 121-2 Nakit"`)
         if (before.count { it == '"' } % 2 == 1) return null
         val match = ACTIVE_MATH_AT_CURSOR_REGEX.find(before) ?: return null
@@ -502,7 +503,8 @@ data class SmartSuggestion(
 
 data class SmartAutocompleteResult(
     val contextLabel: String = "",
-    val suggestions: List<SmartSuggestion> = emptyList()
+    val suggestions: List<SmartSuggestion> = emptyList(),
+    val isEnterArmed: Boolean = true
 )
 
 object SmartAutocompleteEngine {
@@ -524,8 +526,27 @@ object SmartAutocompleteEngine {
         val safeCursor = cursorPos.coerceIn(0, text.length)
         val beforeCursor = text.substring(0, safeCursor)
 
-        // Inside `/ description` or `// note` -> no account autocomplete suggestions
-        if (SmartLedgerParser.findFirstSuffixIndex(beforeCursor) >= 0) return SmartAutocompleteResult()
+        // Inside `/ description` or `// note` of the ACTIVE leg -> no account autocomplete suggestions.
+        // Earlier `:` blocks OR completed `+` legs (e.g. `450 #market / migros + `) never suppress suggestions
+        // in the new leg! Inside `// note`, ` + ` stays in note mode unless the tail starts a new leg token.
+        val activeColonBlock = extractActiveColonBlock(beforeCursor)
+        val activeSplitLeg = SmartKeyboardAdvisor.extractActiveSplitSegment(activeColonBlock)
+        if (SmartLedgerParser.findFirstSuffixIndex(activeSplitLeg) >= 0) {
+            return SmartAutocompleteResult()
+        }
+        val activeLegOffset = activeColonBlock.length - activeSplitLeg.length
+        if (activeLegOffset > 0) {
+            val beforeActiveLeg = activeColonBlock.substring(0, activeLegOffset)
+            val prevBlockHadNote = Regex("""(?<!:)//""").containsMatchIn(beforeActiveLeg)
+            val trimmedLeg = activeSplitLeg.trimStart()
+            if (prevBlockHadNote &&
+                trimmedLeg.isNotEmpty() &&
+                trimmedLeg[0] !in charArrayOf('#', '@', '?', '^') &&
+                !trimmedLeg[0].isDigit()
+            ) {
+                return SmartAutocompleteResult()
+            }
+        }
 
         val accountById = accounts.associateBy { it.id }
         val childrenByParent = accounts.groupBy { it.parentId }
@@ -621,17 +642,25 @@ object SmartAutocompleteEngine {
             return SmartAutocompleteResult(contextLabel = "$folderLabel ›", suggestions = list)
         }
 
-        // 5b. Right after `:` source-block separator (outside quotes and not inside a time like `14:30` or `5000:`)
-        if (beforeCursor.count { it == '"' } % 2 == 0) {
-            val afterColon = Regex("""(?<![\d:]):\s*(@?"?[^\s,+;:]*)$""").find(beforeCursor)
-            if (afterColon != null) {
-                val rawQ = afterColon.groupValues[1]
+        // 5b. Right after `:` source-block separator (handles `:`, `: `, `: na`, and `@banka -> 450:`,
+        //     while still skipping clock times `14:30`, URLs `https://`, prose colons inside `// notes`, and `5000:`)
+        val activeColonStart = findActiveColonBlockStart(beforeCursor)
+        if (beforeCursor.count { it == '"' } % 2 == 0 &&
+            activeColonStart > 0 &&
+            beforeCursor[activeColonStart - 1] == ':'
+        ) {
+            val tailAfterColon = beforeCursor.substring(activeColonStart)
+            val afterColonMatch = Regex("""^(\s*)(@?"?[^\s,+;:]*)$""").matchEntire(tailAfterColon)
+            if (afterColonMatch != null) {
+                val spaceAfterColon = afterColonMatch.groupValues[1]
+                val rawQ = afterColonMatch.groupValues[2]
                 val hasAt = rawQ.startsWith("@")
                 val stripped = if (hasAt) rawQ.drop(1) else rawQ
                 val hasOpenQuote = stripped.startsWith("\"")
                 val query = stripped.trimStart('"').trimEnd('"')
                 val qStart = safeCursor - rawQ.length
-                val list = suggestForSourceTag(
+                val needsLeadingSpace = spaceAfterColon.isEmpty() && rawQ.isEmpty()
+                val rawList = suggestForSourceTag(
                     query = query,
                     replaceRange = qStart until safeCursor,
                     activeAccounts = activeAccounts,
@@ -644,6 +673,11 @@ object SmartAutocompleteEngine {
                     includeAtPrefix = true,
                     preserveQuotes = hasOpenQuote
                 )
+                val list = if (needsLeadingSpace) {
+                    rawList.map { it.copy(insertText = " ${it.insertText}") }
+                } else {
+                    rawList
+                }
                 return SmartAutocompleteResult(
                     contextLabel = if (isTr) "Kaynak :" else "From :",
                     suggestions = list
@@ -652,49 +686,61 @@ object SmartAutocompleteEngine {
         }
 
         // 6. Right after `->` or `<-` arrow (even with 0 chars typed!)
+        //    Skip when user is actively typing an amount/math/wildcard token (e.g. `-> 450`, `-> 5k`, `-> ?`)
+        //    so Enter never overwrites the user's amount with an account chip.
         val afterForwardArrow = Regex("""(?:->|=>|➔)\s*("?[^\s,+;:]*)$""").find(beforeCursor)
         if (afterForwardArrow != null) {
             val rawQ = afterForwardArrow.groupValues[1]
-            val query = rawQ.trimStart('"')
-            val qStart = safeCursor - rawQ.length
-            val list = suggestForTargetTag(
-                query = query,
-                replaceRange = qStart until safeCursor,
-                prefix = "#",
-                activeAccounts = activeAccounts,
-                usableAccounts = usableAccounts,
-                accountById = accountById,
-                childrenByParent = childrenByParent,
-                usageCounts = usageCounts,
-                accountFlowRoles = accountFlowRoles,
-                maxSuggestions = maxSuggestions
-            )
-            return SmartAutocompleteResult(
-                contextLabel = if (isTr) "Hedef ➔" else "To ➔",
-                suggestions = list
-            )
+            val typingAmountOrWildcard = rawQ.isNotEmpty() &&
+                !rawQ.startsWith("\"") &&
+                (rawQ[0].isDigit() || rawQ[0] == '?' || rawQ[0] == '(' || rawQ[0] in charArrayOf('₺', '$', '€', '£'))
+            if (!typingAmountOrWildcard) {
+                val query = rawQ.trimStart('"')
+                val qStart = safeCursor - rawQ.length
+                val list = suggestForTargetTag(
+                    query = query,
+                    replaceRange = qStart until safeCursor,
+                    prefix = "#",
+                    activeAccounts = activeAccounts,
+                    usableAccounts = usableAccounts,
+                    accountById = accountById,
+                    childrenByParent = childrenByParent,
+                    usageCounts = usageCounts,
+                    accountFlowRoles = accountFlowRoles,
+                    maxSuggestions = maxSuggestions
+                )
+                return SmartAutocompleteResult(
+                    contextLabel = if (isTr) "Hedef ➔" else "To ➔",
+                    suggestions = list
+                )
+            }
         }
         val afterReverseArrow = Regex("""(?:<-|<=|←)\s*("?[^\s,+;:]*)$""").find(beforeCursor)
         if (afterReverseArrow != null) {
             val rawQ = afterReverseArrow.groupValues[1]
-            val query = rawQ.trimStart('"')
-            val qStart = safeCursor - rawQ.length
-            val list = suggestForSourceTag(
-                query = query,
-                replaceRange = qStart until safeCursor,
-                activeAccounts = activeAccounts,
-                usableAccounts = usableAccounts,
-                accountById = accountById,
-                childrenByParent = childrenByParent,
-                usageCounts = usageCounts,
-                accountFlowRoles = accountFlowRoles,
-                maxSuggestions = maxSuggestions,
-                includeAtPrefix = false
-            )
-            return SmartAutocompleteResult(
-                contextLabel = if (isTr) "Kaynak ←" else "From ←",
-                suggestions = list
-            )
+            val typingAmountOrWildcard = rawQ.isNotEmpty() &&
+                !rawQ.startsWith("\"") &&
+                (rawQ[0].isDigit() || rawQ[0] == '?' || rawQ[0] == '(' || rawQ[0] in charArrayOf('₺', '$', '€', '£'))
+            if (!typingAmountOrWildcard) {
+                val query = rawQ.trimStart('"')
+                val qStart = safeCursor - rawQ.length
+                val list = suggestForSourceTag(
+                    query = query,
+                    replaceRange = qStart until safeCursor,
+                    activeAccounts = activeAccounts,
+                    usableAccounts = usableAccounts,
+                    accountById = accountById,
+                    childrenByParent = childrenByParent,
+                    usageCounts = usageCounts,
+                    accountFlowRoles = accountFlowRoles,
+                    maxSuggestions = maxSuggestions,
+                    includeAtPrefix = false
+                )
+                return SmartAutocompleteResult(
+                    contextLabel = if (isTr) "Kaynak ←" else "From ←",
+                    suggestions = list
+                )
+            }
         }
 
         // 7. Guided Next-Step Suggestions when user just finished a token with a trailing space!
@@ -875,16 +921,39 @@ object SmartAutocompleteEngine {
         return listOf(calendarPickSuggestion) + presetSuggestions
     }
 
-    private fun extractActiveColonBlock(text: String): String {
+    internal fun extractActiveColonBlock(text: String): String {
+        val boundary = findActiveColonBlockStart(text)
+        return text.substring(boundary).trim()
+    }
+
+    /**
+     * Finds the start index of the active top-level flow block (`\n`, `;`, or source separator `:`).
+     * Keeps prose colons inside `// notes` (e.g. `// Fiş no: 42`) inside the note unless preceded by
+     * whitespace (` : `) as an explicit new source-block separator.
+     */
+    internal fun findActiveColonBlockStart(text: String): Int {
         var inQuotes = false
+        var inDoubleSlashNote = false
         var lastBoundary = 0
-        for (i in text.indices) {
+        var i = 0
+        while (i < text.length) {
             val ch = text[i]
             if (ch == '"') {
                 inQuotes = !inQuotes
-            } else if (!inQuotes) {
+                i++
+                continue
+            }
+            if (!inQuotes && ch == '/' && i + 1 < text.length && text[i + 1] == '/') {
+                if (i == 0 || text[i - 1] != ':') {
+                    inDoubleSlashNote = true
+                }
+                i += 2
+                continue
+            }
+            if (!inQuotes) {
                 if (ch == '\n' || ch == ';') {
                     lastBoundary = i + 1
+                    inDoubleSlashNote = false
                 } else if (ch == ':') {
                     val prev = text.getOrNull(i - 1)
                     val next = text.getOrNull(i + 1)
@@ -892,22 +961,44 @@ object SmartAutocompleteEngine {
                     val isUrl = next == '/' && text.getOrNull(i + 2) == '/'
                     val isLeadingBudget = prev?.isDigit() == true &&
                         text.substring(lastBoundary, i).trim().matches(Regex("""^[₺$€£]?\d+(?:[.,]\d+)?$"""))
-                    if (!isTime && !isUrl && !isLeadingBudget) {
+                    val isExplicitBlockInNote = inDoubleSlashNote && prev?.isWhitespace() == true
+                    if (!isTime && !isUrl && !isLeadingBudget && (!inDoubleSlashNote || isExplicitBlockInNote)) {
                         lastBoundary = i + 1
+                        inDoubleSlashNote = false
                     }
                 }
             }
+            i++
         }
-        return text.substring(lastBoundary).trim()
+        return lastBoundary
     }
 
     private fun blockHasSourceBudgetWithoutWildcard(activeBlock: String): Boolean {
-        val arrowIdx = activeBlock.indexOf("->")
-        if (arrowIdx <= 0) return false
-        val lhs = activeBlock.substring(0, arrowIdx)
-        val rhs = activeBlock.substring(arrowIdx + 2)
-        if (Regex("""(?:^|\s)\?(?:\s|$)""").containsMatchIn(rhs)) return false
+        val arrowMatch = Regex("""->|=>|➔""").find(activeBlock) ?: return false
+        if (arrowMatch.range.first <= 0) return false
+        val lhs = activeBlock.substring(0, arrowMatch.range.first)
+        val rhs = activeBlock.substring(arrowMatch.range.last + 1)
+        if (Regex("""(?:^|\s)\?(?:\s|#|@|$)""").containsMatchIn(rhs)) return false
         return SmartKeyboardAdvisor.segmentHasAmount(lhs)
+    }
+
+    private fun segmentEndsWithAmountToken(segment: String): Boolean {
+        val trimmed = segment.trimEnd()
+        if (trimmed.isEmpty()) return false
+        // Quoted account names or date sigils at the end are NEVER trailing amounts
+        if (trimmed.endsWith("\"")) return false
+        val lastToken = trimmed.substringAfterLast(' ')
+        if (lastToken.startsWith("@") || lastToken.startsWith("#") || lastToken.startsWith("^")) return false
+        // Allow trailing currency word right after a number (e.g. `450 tl `)
+        val withoutTrailingCurrency = trimmed.replace(
+            Regex("""(?i)\s+(?:tl|try|usd|eur|gbp|chf|lira|dolar|euro|₺|\$|€|£)$"""),
+            ""
+        ).trimEnd()
+        val finalTok = withoutTrailingCurrency.substringAfterLast(' ')
+        if (finalTok.startsWith("@") || finalTok.startsWith("#") || finalTok.startsWith("^") || finalTok.endsWith("\"")) {
+            return false
+        }
+        return Regex("""(?:\d[kKmM]?|\)|\?)$""").containsMatchIn(finalTok)
     }
 
     private fun buildGuidedNextStepSuggestions(
@@ -923,16 +1014,80 @@ object SmartAutocompleteEngine {
         maxSuggestions: Int
     ): SmartAutocompleteResult {
         val activeBlock = extractActiveColonBlock(trimmedBefore)
-        val hasAmount = SmartKeyboardAdvisor.segmentHasAmount(activeBlock)
-        val hasArrow = activeBlock.contains("->") || activeBlock.contains("<-")
+        val activeLeg = SmartKeyboardAdvisor.extractActiveSplitSegment(activeBlock).trim()
+        val justTypedPlus = activeBlock.trimEnd().endsWith("+")
+        val hasForwardArrow = activeBlock.contains("->") || activeBlock.contains("=>") || activeBlock.contains("➔")
+        val hasReverseArrow = activeBlock.contains("<-") || activeBlock.contains("<=") || activeBlock.contains("←")
+        val hasArrow = hasForwardArrow || hasReverseArrow
         val hasAt = activeBlock.contains("@")
-        val hasDate = trimmedBefore.contains("^")
-        val endsWithNumber = Regex("""(?:\d|\?)\s*$""").containsMatchIn(activeBlock)
+        val hasDate = activeBlock.contains("^")
+        val legHasAmount = SmartKeyboardAdvisor.segmentHasAmount(activeLeg)
+        val blockHasAmount = SmartKeyboardAdvisor.segmentHasAmount(activeBlock)
+        val legEndsWithNumber = segmentEndsWithAmountToken(activeLeg)
         val insRange = cursorPos until cursorPos
+
+        // Case 0: Right after `+ ` split delimiter (e.g. `@banka -> 450 #market + ` or `#market <- 450 @banka + `)
+        // Never repeat `+ Kalem Ekle` — immediately guide into the next leg (`? Kalan` when budgeted + `#Target` / `@Source`)!
+        if (justTypedPlus) {
+            val list = mutableListOf<SmartSuggestion>()
+            if (blockHasSourceBudgetWithoutWildcard(activeBlock)) {
+                list.add(
+                    SmartSuggestion(
+                        id = "guide_plus_remainder",
+                        label = "? ${if (isTr) "Kalan" else "Rest"}",
+                        subtitle = if (isTr) "Kalan tutarı aktar" else "Auto remainder",
+                        insertText = "? ",
+                        replaceRange = insRange,
+                        kind = SuggestionKind.ACTION_HINT
+                    )
+                )
+            }
+            if (hasReverseArrow) {
+                list.addAll(
+                    suggestForSourceTag(
+                        query = "",
+                        replaceRange = insRange,
+                        activeAccounts = activeAccounts,
+                        usableAccounts = usableAccounts,
+                        accountById = accountById,
+                        childrenByParent = childrenByParent,
+                        usageCounts = usageCounts,
+                        accountFlowRoles = accountFlowRoles,
+                        maxSuggestions = (maxSuggestions - list.size).coerceAtLeast(4),
+                        includeAtPrefix = true
+                    )
+                )
+                return SmartAutocompleteResult(
+                    contextLabel = if (isTr) "Yeni Kaynak" else "Next Source",
+                    suggestions = list.take(maxSuggestions),
+                    isEnterArmed = true
+                )
+            } else {
+                list.addAll(
+                    suggestForTargetTag(
+                        query = "",
+                        replaceRange = insRange,
+                        prefix = "#",
+                        activeAccounts = activeAccounts,
+                        usableAccounts = usableAccounts,
+                        accountById = accountById,
+                        childrenByParent = childrenByParent,
+                        usageCounts = usageCounts,
+                        accountFlowRoles = accountFlowRoles,
+                        maxSuggestions = (maxSuggestions - list.size).coerceAtLeast(4)
+                    )
+                )
+                return SmartAutocompleteResult(
+                    contextLabel = if (isTr) "Yeni Kalem" else "Next Leg",
+                    suggestions = list.take(maxSuggestions),
+                    isEnterArmed = true
+                )
+            }
+        }
 
         // Case A: User picked `@Source ` (optionally preceded by a budget `val`, e.g. `2000 @banka `)
         // and hasn't inserted `->` yet -> leftmost Enter-armed suggestion is `-> Akış`!
-        if (hasAt && !hasArrow && !endsWithNumber) {
+        if (hasAt && !hasArrow && !legEndsWithNumber) {
             val actions = mutableListOf<SmartSuggestion>()
             actions.add(
                 SmartSuggestion(
@@ -958,47 +1113,71 @@ object SmartAutocompleteEngine {
             )
             return SmartAutocompleteResult(
                 contextLabel = if (isTr) "Sonraki" else "Next",
-                suggestions = actions + targets
+                suggestions = actions + targets,
+                isEnterArmed = true
             )
         }
 
-        // Case B: Active block already has an amount or `?` wildcard
-        if (hasAmount) {
+        // Case B: Active split leg (or block) already has an amount or `?` wildcard
+        if (legHasAmount || blockHasAmount) {
             val list = mutableListOf<SmartSuggestion>()
-            if (endsWithNumber) {
-                // Standardized `val #target` rhythm: suggest `#Target` accounts right after amount!
-                val targets = suggestForTargetTag(
-                    query = "",
-                    replaceRange = insRange,
-                    prefix = "#",
-                    activeAccounts = activeAccounts,
-                    usableAccounts = usableAccounts,
-                    accountById = accountById,
-                    childrenByParent = childrenByParent,
-                    usageCounts = usageCounts,
-                    accountFlowRoles = accountFlowRoles,
-                    maxSuggestions = 5
-                )
-                if (!hasAt && !hasArrow) {
-                    // User started with a budget/amount (`2000 `): offer top `#target`s AND `@ Kaynak` for `val @kaynak -> ...`
-                    list.addAll(targets.take(2))
-                    list.add(
-                        SmartSuggestion(
-                            id = "guide_at_src_budget",
-                            label = "@ ${if (isTr) "Kaynak" else "From"}",
-                            subtitle = if (isTr) "Bütçe kaynağı" else "Budget source",
-                            insertText = "@",
+            if (legEndsWithNumber) {
+                // Standardized `val #target` (or reverse `val @source`) rhythm right after amount!
+                if (hasReverseArrow) {
+                    list.addAll(
+                        suggestForSourceTag(
+                            query = "",
                             replaceRange = insRange,
-                            kind = SuggestionKind.ACTION_HINT,
-                            keepCursorTight = true
+                            activeAccounts = activeAccounts,
+                            usableAccounts = usableAccounts,
+                            accountById = accountById,
+                            childrenByParent = childrenByParent,
+                            usageCounts = usageCounts,
+                            accountFlowRoles = accountFlowRoles,
+                            maxSuggestions = 5,
+                            includeAtPrefix = true
                         )
                     )
-                    list.addAll(targets.drop(2))
                 } else {
-                    list.addAll(targets)
+                    val targets = suggestForTargetTag(
+                        query = "",
+                        replaceRange = insRange,
+                        prefix = "#",
+                        activeAccounts = activeAccounts,
+                        usableAccounts = usableAccounts,
+                        accountById = accountById,
+                        childrenByParent = childrenByParent,
+                        usageCounts = usageCounts,
+                        accountFlowRoles = accountFlowRoles,
+                        maxSuggestions = 5
+                    )
+                    if (!hasAt && !hasArrow) {
+                        // User started with a budget/amount (`2000 `): offer top `#target`s AND `@ Kaynak` for `val @kaynak -> ...`
+                        list.addAll(targets.take(2))
+                        list.add(
+                            SmartSuggestion(
+                                id = "guide_at_src_budget",
+                                label = "@ ${if (isTr) "Kaynak" else "From"}",
+                                subtitle = if (isTr) "Bütçe kaynağı" else "Budget source",
+                                insertText = "@",
+                                replaceRange = insRange,
+                                kind = SuggestionKind.ACTION_HINT,
+                                keepCursorTight = true
+                            )
+                        )
+                        list.addAll(targets.drop(2))
+                    } else {
+                        list.addAll(targets)
+                    }
                 }
+                return SmartAutocompleteResult(
+                    contextLabel = if (hasReverseArrow) (if (isTr) "Kaynak" else "Source") else (if (isTr) "Hedef" else "Target"),
+                    suggestions = list.take(maxSuggestions),
+                    isEnterArmed = true
+                )
             } else {
-                // Completed a `val #target` leg -> offer `+ Kalem`, `+ ? Kalan` (when budgeted), `: Kaynak`, `^dün`, `/`, `//`
+                // Completed a `val #target` leg -> offer optional extensions (`+ Kalem`, `+ ? Kalan`, `: Kaynak`, `^dün`, `/`, `//`)
+                // Disarm Enter (`isEnterArmed = false`) so pressing Enter submits the finished transaction immediately!
                 list.add(
                     SmartSuggestion(
                         id = "guide_split_plus",
@@ -1076,11 +1255,12 @@ object SmartAutocompleteEngine {
                         kind = SuggestionKind.ACTION_HINT
                     )
                 )
+                return SmartAutocompleteResult(
+                    contextLabel = if (isTr) "Devam" else "Extend",
+                    suggestions = list.take(maxSuggestions),
+                    isEnterArmed = false
+                )
             }
-            return SmartAutocompleteResult(
-                contextLabel = if (endsWithNumber) (if (isTr) "Hedef" else "Target") else (if (isTr) "Devam" else "Extend"),
-                suggestions = list.take(maxSuggestions)
-            )
         }
 
         // Case C: Typed a word without `@` or amount yet (e.g. `nakit `) -> offer `->` flow arrow!
@@ -1104,7 +1284,8 @@ object SmartAutocompleteEngine {
                         replaceRange = insRange,
                         kind = SuggestionKind.ACTION_HINT
                     )
-                )
+                ),
+                isEnterArmed = true
             )
         }
 

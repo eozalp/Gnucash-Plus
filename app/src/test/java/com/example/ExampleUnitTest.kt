@@ -3229,6 +3229,238 @@ class ExampleUnitTest {
         assertEquals(listOf("t_ok"), merged.mergedTransactions.map { it.id })
         assertEquals(2, merged.mergedSplits.size)
     }
+
+    @Test
+    fun colonSourceBlockAfterDescriptionOrNote_triggersAutocompleteMathAndKeyboardAdvisor() {
+        val accounts = listOf(
+            Account(id = "cuzdan", name = "Cüzdan (Nakit TL)", type = AccountType.ASSET, currency = "TRY"),
+            Account(id = "euro", name = "Euro Hesabı (EUR)", type = AccountType.ASSET, currency = "EUR"),
+            Account(id = "banka", name = "Banka", type = AccountType.ASSET, currency = "TRY"),
+            Account(id = "bakkal", name = "Bakkal", type = AccountType.EXPENSE, currency = "TRY")
+        )
+
+        // 1. Right after `/ hjbhj : ` -> must suggest source accounts (not suppressed by earlier `/`)
+        val afterDescColon = """@"Cüzdan (Nakit TL)" -> 850 #"Euro Hesabı (EUR)" ^dün / hjbhj : """
+        val sugAfterColon = SmartAutocompleteEngine.suggestWithContext(
+            text = afterDescColon,
+            cursorPos = afterDescColon.length,
+            accounts = accounts
+        )
+        assertTrue(
+            "Expected source suggestions right after '/ desc : '",
+            sugAfterColon.suggestions.any { it.kind == SuggestionKind.SOURCE_ACCOUNT }
+        )
+
+        // 2. Exact user screenshot case: `... / hjbhj : @nakit -> b` -> must suggest target matching `b`
+        val afterDescColonArrow = """@"Cüzdan (Nakit TL)" -> 850 #"Euro Hesabı (EUR)" ^dün / hjbhj : @nakit -> b"""
+        val sugAfterArrow = SmartAutocompleteEngine.suggestWithContext(
+            text = afterDescColonArrow,
+            cursorPos = afterDescColonArrow.length,
+            accounts = accounts
+        )
+        assertTrue(
+            "Expected target suggestions for 'b' after '/ desc : @nakit -> b'",
+            sugAfterArrow.suggestions.any { it.accountId == "bakkal" || it.accountId == "banka" }
+        )
+
+        // 3. Colon right after amount without space (`@banka -> 450:`) -> suggests sources with leading space
+        val tightColon = "@banka -> 450:"
+        val sugTightColon = SmartAutocompleteEngine.suggestWithContext(
+            text = tightColon,
+            cursorPos = tightColon.length,
+            accounts = accounts
+        )
+        assertTrue(
+            "Expected source suggestions after '@banka -> 450:'",
+            sugTightColon.suggestions.isNotEmpty() && sugTightColon.suggestions.first().insertText.startsWith(" @")
+        )
+
+        // 4. SmartKeyboardAdvisor after `/ hjbhj : @nakit -> ` -> switches to CALCULATOR
+        val afterDescArrow = """@"Cüzdan (Nakit TL)" -> 850 #"Euro Hesabı (EUR)" ^dün / hjbhj : @nakit -> """
+        val mode = com.example.ai.SmartKeyboardAdvisor.recommendMode(
+            newText = afterDescArrow,
+            newCursorPos = afterDescArrow.length,
+            currentMode = com.example.ai.SmartKeyboardMode.TEXT,
+            trigger = com.example.ai.SmartInputTrigger.TYPED_TEXT
+        )
+        assertEquals(com.example.ai.SmartKeyboardMode.CALCULATOR, mode)
+
+        // 5. Inline math after `// note : @nakit -> 3*150` -> evaluates to 450
+        val afterNoteMath = """@banka -> 850 #bakkal // fiş : @nakit -> 3*150"""
+        val activeMath = com.example.ai.InlineMathEvaluator.findActiveMathAtCursor(afterNoteMath, afterNoteMath.length)
+        assertNotNull("Expected active inline math in second colon block after // note", activeMath)
+        assertEquals("450", activeMath!!.formattedResult)
+
+        // 6. Full two-block parse keeps block 1 description clean (`hjbhj`) without leaking block 2
+        val fullTwoBlocks = """@"Cüzdan (Nakit TL)" -> 850 #"Euro Hesabı (EUR)" ^dün / hjbhj : @banka -> 200 #bakkal"""
+        val parsed = SmartLedgerParser.parse("m_colon_desc", fullTwoBlocks, accounts)
+        assertEquals(2, parsed.proposals.size)
+        assertEquals("hjbhj", parsed.proposals[0].title)
+        assertEquals("banka", parsed.proposals[1].fromAccountId)
+        assertEquals("bakkal", parsed.proposals[1].toAccountId)
+    }
+
+    @Test
+    fun smartEntry_blankDescriptionAndNoteByDefaultUnlessExplicit() {
+        val accounts = listOf(
+            Account(id = "banka", name = "Banka", type = AccountType.ASSET, currency = "TRY"),
+            Account(id = "nakit", name = "Nakit", type = AccountType.ASSET, currency = "TRY"),
+            Account(id = "market", name = "Market", type = AccountType.EXPENSE, currency = "TRY"),
+            Account(id = "kahve", name = "Kahve", type = AccountType.EXPENSE, currency = "TRY")
+        )
+
+        // Simple shorthand without / or // -> both title and note MUST be blank
+        val simple = SmartLedgerParser.parse("b1", "450 #market", accounts)
+        assertEquals(1, simple.proposals.size)
+        assertEquals("", simple.proposals[0].title)
+        assertEquals("", simple.proposals[0].note)
+
+        // Single arrow without / or // -> both blank
+        val arrow = SmartLedgerParser.parse("b2", "@banka -> 450 #market", accounts)
+        assertEquals(1, arrow.proposals.size)
+        assertEquals("", arrow.proposals[0].title)
+        assertEquals("", arrow.proposals[0].note)
+
+        // Multi-split without / or // -> all legs blank
+        val split = SmartLedgerParser.parse("b3", "@banka -> 450 #market + 120 #kahve", accounts)
+        assertEquals(2, split.proposals.size)
+        assertTrue(split.proposals.all { it.title.isEmpty() && it.note.isEmpty() })
+
+        // Explicit / description ONLY -> title set, note remains blank
+        val descOnly = SmartLedgerParser.parse("b4", "@banka -> 450 #market / Haftalık alışveriş", accounts)
+        assertEquals("Haftalık alışveriş", descOnly.proposals[0].title)
+        assertEquals("", descOnly.proposals[0].note)
+
+        // Explicit // note ONLY -> title remains blank, note set
+        val noteOnly = SmartLedgerParser.parse("b5", "@banka -> 450 #market // Fiş no: 42", accounts)
+        assertEquals("", noteOnly.proposals[0].title)
+        assertEquals("Fiş no: 42", noteOnly.proposals[0].note)
+
+        // Both / desc and // note -> both set accurately
+        val both = SmartLedgerParser.parse("b6", "@banka -> 450 #market / Migros // Kredi kartı puanı", accounts)
+        assertEquals("Migros", both.proposals[0].title)
+        assertEquals("Kredi kartı puanı", both.proposals[0].note)
+    }
+
+    @Test
+    fun smartEntry_allMultiEntryEdgeCases_perLegSuffixMathMultipliersWildcardsAndGuards() {
+        val accounts = listOf(
+            Account(id = "cuzdan", name = "Cüzdan (Nakit TL)", type = AccountType.ASSET, currency = "TRY"),
+            Account(id = "euro", name = "Euro Hesabı (EUR)", type = AccountType.ASSET, currency = "EUR"),
+            Account(id = "banka", name = "Banka", type = AccountType.ASSET, currency = "TRY"),
+            Account(id = "market", name = "Market", type = AccountType.EXPENSE, currency = "TRY"),
+            Account(id = "kahve", name = "Kahve", type = AccountType.EXPENSE, currency = "TRY"),
+            Account(id = "kira", name = "Kira", type = AccountType.EXPENSE, currency = "TRY"),
+            Account(id = "elektrik", name = "Elektrik", type = AccountType.EXPENSE, currency = "TRY")
+        )
+
+        // 1. Per-leg / description + per-leg // note + per-leg inline math inside + splits
+        val perLeg = SmartLedgerParser.parse(
+            "e1",
+            "@banka -> 450 #market / migros // fiş1 + 2*60 #kahve / starbucks // fiş2",
+            accounts
+        )
+        assertEquals(2, perLeg.proposals.size)
+        assertEquals(45_000L, perLeg.proposals[0].amountCents)
+        assertEquals("migros", perLeg.proposals[0].title)
+        assertEquals("fiş1", perLeg.proposals[0].note)
+        assertEquals(12_000L, perLeg.proposals[1].amountCents)
+        assertEquals("starbucks", perLeg.proposals[1].title)
+        assertEquals("fiş2", perLeg.proposals[1].note)
+
+        // 2. Tight `?#kira` AND `?` placed FIRST in a budgeted split
+        val wildcardFirst = SmartLedgerParser.parse(
+            "e2",
+            "2000 @banka -> ?#kira + 850 #elektrik",
+            accounts
+        )
+        assertEquals(2, wildcardFirst.proposals.size)
+        assertEquals("kira", wildcardFirst.proposals[0].toAccountId)
+        assertEquals(115_000L, wildcardFirst.proposals[0].amountCents)
+        assertEquals("elektrik", wildcardFirst.proposals[1].toAccountId)
+        assertEquals(85_000L, wildcardFirst.proposals[1].amountCents)
+
+        // 3. Over-budget `?` degrades gracefully by emitting known positive legs (never crashes/drops all)
+        val overBudget = SmartLedgerParser.parse(
+            "e3",
+            "500 @banka -> 800 #kira + ? #elektrik",
+            accounts
+        )
+        assertEquals(1, overBudget.proposals.size)
+        assertEquals("kira", overBudget.proposals[0].toAccountId)
+        assertEquals(80_000L, overBudget.proposals[0].amountCents)
+
+        // 4. Shorthand `k` / `m` multipliers (`5k @banka -> 3.5k #kira + ? #elektrik`)
+        val multipliers = SmartLedgerParser.parse(
+            "e4",
+            "5k @banka -> 3.5k #kira + ? #elektrik",
+            accounts
+        )
+        assertEquals(2, multipliers.proposals.size)
+        assertEquals(350_000L, multipliers.proposals[0].amountCents)
+        assertEquals(150_000L, multipliers.proposals[1].amountCents)
+
+        // 5. Quote-safe currency detection: `850 tl #"Euro Hesabı (EUR)"` resolves TRY (not EUR from quoted name)
+        val quoteSafeCur = SmartLedgerParser.parse(
+            "e5",
+            """@"Cüzdan (Nakit TL)" -> 850 tl #"Euro Hesabı (EUR)"""",
+            accounts
+        )
+        assertEquals(1, quoteSafeCur.proposals.size)
+        assertEquals("TRY", quoteSafeCur.proposals[0].currencyCode)
+        assertEquals(85_000L, quoteSafeCur.proposals[0].amountCents)
+
+        // 6. Mid-typing incomplete trailing split leg (`@banka -> 450 #market + #kahve`) preserves leg 1 cleanly
+        val midTypingSplit = SmartLedgerParser.parse(
+            "e6",
+            "@banka -> 450 #market + #kahve",
+            accounts
+        )
+        assertEquals(1, midTypingSplit.proposals.size)
+        assertEquals("market", midTypingSplit.proposals[0].toAccountId)
+        assertEquals(45_000L, midTypingSplit.proposals[0].amountCents)
+
+        // 7. Same-account self-flow guard drops confidence so it never silently auto-records
+        val selfFlow = SmartLedgerParser.parse("e7", "@banka -> 500 #banka", accounts)
+        assertEquals(1, selfFlow.proposals.size)
+        assertTrue(
+            "Same-account flow must lower confidence <= 0.6f, was ${selfFlow.proposals[0].confidence}",
+            selfFlow.proposals[0].confidence <= 0.6f
+        )
+    }
+
+    @Test
+    fun smartAutocomplete_splitLegErgonomicsAndEnterToSubmit() {
+        val accounts = listOf(
+            Account(id = "banka", name = "Banka", type = AccountType.ASSET, currency = "TRY"),
+            Account(id = "market", name = "Market", type = AccountType.EXPENSE, currency = "TRY"),
+            Account(id = "kahve", name = "Kahve", type = AccountType.EXPENSE, currency = "TRY")
+        )
+
+        // 1. Completed leg (`@banka -> 450 #market `) disarms Enter so Enter submits immediately
+        val completed = "@banka -> 450 #market "
+        val completedRes = SmartAutocompleteEngine.suggestWithContext(completed, completed.length, accounts)
+        assertTrue(completedRes.suggestions.isNotEmpty())
+        assertFalse("Completed leg should disarm Enter so pressing Enter submits", completedRes.isEnterArmed)
+
+        // 2. Right after `+ ` -> offers `#Target` (and `? Kalan` when budgeted), NEVER `+ Kalem Ekle`, and arms Enter
+        val afterPlus = "2000 @banka -> 450 #market + "
+        val afterPlusRes = SmartAutocompleteEngine.suggestWithContext(afterPlus, afterPlus.length, accounts)
+        assertTrue("After '+ ' Enter should be armed", afterPlusRes.isEnterArmed)
+        assertEquals("guide_plus_remainder", afterPlusRes.suggestions.first().id)
+        assertTrue(afterPlusRes.suggestions.none { it.id == "guide_split_plus" })
+
+        // 3. Typing an amount right after `->` (`@banka -> 450`) must NOT arm a target suggestion overwriting `450`
+        val midAmount = "@banka -> 450"
+        val midAmountRes = SmartAutocompleteEngine.suggestWithContext(midAmount, midAmount.length, accounts)
+        assertTrue("Typing digits after -> should not suggest replacement chips", midAmountRes.suggestions.isEmpty())
+
+        // 4. Per-leg `/ desc` followed by `+ ` resumes autocomplete cleanly for leg 2
+        val afterPerLegDescPlus = "@banka -> 450 #market / migros + "
+        val afterPerLegRes = SmartAutocompleteEngine.suggestWithContext(afterPerLegDescPlus, afterPerLegDescPlus.length, accounts)
+        assertTrue("Expected target suggestions after '/ desc + '", afterPerLegRes.suggestions.any { it.kind == SuggestionKind.TARGET_ACCOUNT })
+        assertTrue(afterPerLegRes.isEnterArmed)
+    }
 }
 
 
