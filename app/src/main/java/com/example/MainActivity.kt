@@ -558,6 +558,7 @@ class MainActivity : ComponentActivity() {
                                                     ledgerCurrency = ledgerCurrency,
                                                     allCurrencies = allCurrencies,
                                                     ratesMap = ratesMap,
+                                                    allTransactions = allTransactions,
                                                     quickTemplates = quickTemplates,
                                                     onBack = { viewModel.closeTransactionEditor() },
                                                     onSaveSimple = { title, time, note, fromAcc, toAcc, amt, curr, num, amtMicros ->

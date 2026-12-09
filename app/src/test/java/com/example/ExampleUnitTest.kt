@@ -3785,4 +3785,132 @@ class ExampleUnitTest {
         assertEquals(16_129L, decodedSplit.effectiveAmountMicros)
         assertEquals(16_129L, decodedSplit.effectiveValueMicros)
     }
+
+    @Test
+    fun dateFormatUtils_yesterdayEveningViewedTodayAfternoon_displaysDunNotBugun() {
+        val tz = java.util.TimeZone.getTimeZone("Europe/Istanbul")
+        fun ts(year: Int, month1Based: Int, day: Int, hour: Int, minute: Int): Long =
+            java.util.Calendar.getInstance(tz).apply {
+                set(year, month1Based - 1, day, hour, minute, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }.timeInMillis
+
+        val now = ts(2026, 12, 9, 17, 9) // 9 Ara 2026, 17:09
+
+        // Yesterday 19:30 is only 21h 39m ago, yet it is a DIFFERENT calendar day ("Dün")!
+        val yesterdayEvening = ts(2026, 12, 8, 19, 30)
+        assertEquals(1L, com.example.ui.util.DateFormatUtils.calendarDaysAgo(yesterdayEvening, now, tz))
+        assertEquals(
+            "Dün, 19:30",
+            com.example.ui.util.DateFormatUtils.formatRelativeDateTime(yesterdayEvening, com.example.ui.i18n.AppLanguage.TURKISH, now, tz)
+        )
+        assertEquals(
+            "Dün",
+            com.example.ui.util.DateFormatUtils.formatRelativeShortDate(yesterdayEvening, com.example.ui.i18n.AppLanguage.TURKISH, now, tz)
+        )
+
+        // Same day early morning -> "Bugün"
+        val todayEarly = ts(2026, 12, 9, 0, 5)
+        assertEquals(0L, com.example.ui.util.DateFormatUtils.calendarDaysAgo(todayEarly, now, tz))
+        assertEquals(
+            "Bugün, 00:05",
+            com.example.ui.util.DateFormatUtils.formatRelativeDateTime(todayEarly, com.example.ui.i18n.AppLanguage.TURKISH, now, tz)
+        )
+
+        // 2 calendar days ago late night (only ~41h ago) -> must be "2 gün önce", not "Dün"
+        val twoDaysAgoLate = ts(2026, 12, 7, 23, 55)
+        assertEquals(2L, com.example.ui.util.DateFormatUtils.calendarDaysAgo(twoDaysAgoLate, now, tz))
+        assertEquals(
+            "2 gün önce, 23:55",
+            com.example.ui.util.DateFormatUtils.formatRelativeDateTime(twoDaysAgoLate, com.example.ui.i18n.AppLanguage.TURKISH, now, tz)
+        )
+
+        // 3 calendar days ago (6 Ara 11:45) -> "3 gün önce, 11:45"
+        val threeDaysAgo = ts(2026, 12, 6, 11, 45)
+        assertEquals(
+            "3 gün önce, 11:45",
+            com.example.ui.util.DateFormatUtils.formatRelativeDateTime(threeDaysAgo, com.example.ui.i18n.AppLanguage.TURKISH, now, tz)
+        )
+
+        // Tomorrow -> "Yarın"
+        val tomorrow = ts(2026, 12, 10, 9, 0)
+        assertEquals(
+            "Yarın, 09:00",
+            com.example.ui.util.DateFormatUtils.formatRelativeDateTime(tomorrow, com.example.ui.i18n.AppLanguage.TURKISH, now, tz)
+        )
+    }
+
+    @Test
+    fun transactionSuggestionEngine_fullTextSearch_matchesTurkishTitleNoteAccountAndDeduplicates() {
+        val accZiraat = Account("acc_ziraat", "Ziraat", AccountType.ASSET, null, "TRY")
+        val accNakit = Account("acc_nakit", "Nakit", AccountType.ASSET, null, "TRY")
+        val accMutfak = Account("acc_mutfak", "Mutfak Ve Temizlik", AccountType.EXPENSE, null, "TRY")
+        val accGiysi = Account("acc_giysi", "Giysi", AccountType.EXPENSE, null, "TRY")
+        val accountMap = listOf(accZiraat, accNakit, accMutfak, accGiysi).associateBy { it.id }
+        val fullPathMap = mapOf(
+            accZiraat.id to "Varlık:Ziraat",
+            accNakit.id to "Varlık:Nakit",
+            accMutfak.id to "Gider:Mutfak Ve Temizlik",
+            accGiysi.id to "Gider:Giysi"
+        )
+
+        fun makeTxn(id: String, title: String, note: String, ts: Long, from: String, to: String, cents: Long) =
+            TransactionWithSplits(
+                id = id,
+                title = title,
+                timestamp = ts,
+                note = note,
+                currencyCode = "TRY",
+                splits = listOf(
+                    Split("${id}_d", id, to, cents, SplitType.DEBIT, "TRY", valueCents = cents),
+                    Split("${id}_c", id, from, cents, SplitType.CREDIT, "TRY", valueCents = cents)
+                )
+            )
+
+        val history = listOf(
+            makeTxn("t1", "toplu mutfak", "", 1765200000000L, accZiraat.id, accMutfak.id, 11_689_600L),
+            makeTxn("t2", "toplu mutfak", "", 1765100000000L, accZiraat.id, accMutfak.id, 500_000L),
+            makeTxn("t3", "Eda emir giysi", "kışlık mont alışverişi", 1765000000000L, accNakit.id, accGiysi.id, 500_000L),
+            makeTxn("t4", "Şok Market", "", 1764900000000L, accZiraat.id, accMutfak.id, 45_000L)
+        )
+
+        // 1. Multi-token cross-field full-text search (title + account path) & deduplication
+        val mutfakMatches = com.example.ui.util.TransactionSuggestionEngine.search(
+            query = "toplu temizlik",
+            allTransactions = history,
+            accountMap = accountMap,
+            fullPathMap = fullPathMap,
+            primaryAccountId = accZiraat.id
+        )
+        assertEquals(1, mutfakMatches.size)
+        val top = mutfakMatches.first()
+        assertEquals("toplu mutfak", top.displayTitle)
+        assertEquals(2, top.usageCount) // t1 + t2 grouped together
+        assertEquals(accMutfak.id, top.transferAccountId)
+        assertEquals(true, top.isCreditOnPrimary) // Harca from Ziraat
+        assertEquals(116_896_000_000L, top.primaryAmountMicros) // Most recent (t1) amount preserved
+
+        // 2. Turkish diacritic-insensitive matching ("sok" matches "Şok Market")
+        val sokMatches = com.example.ui.util.TransactionSuggestionEngine.search(
+            query = "sok",
+            allTransactions = history,
+            accountMap = accountMap,
+            fullPathMap = fullPathMap,
+            primaryAccountId = accZiraat.id
+        )
+        assertEquals(1, sokMatches.size)
+        assertEquals("Şok Market", sokMatches.first().displayTitle)
+
+        // 3. Full-text note matching ("kislik mont" matches "Eda emir giysi")
+        val noteMatches = com.example.ui.util.TransactionSuggestionEngine.search(
+            query = "kislik mont",
+            allTransactions = history,
+            accountMap = accountMap,
+            fullPathMap = fullPathMap,
+            primaryAccountId = accZiraat.id
+        )
+        assertEquals(1, noteMatches.size)
+        assertEquals("Eda emir giysi", noteMatches.first().displayTitle)
+        assertEquals(com.example.ui.util.SuggestionMatchSource.NOTE, noteMatches.first().matchSource)
+    }
 }

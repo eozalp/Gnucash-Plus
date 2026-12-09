@@ -37,7 +37,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.DatePicker
@@ -113,6 +115,10 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.resolveAccountHeaderBarColor
 import com.example.ui.util.AccountSearchUtils
 import com.example.ui.util.CurrencyUtils
+import com.example.ui.util.DateFormatUtils
+import com.example.ui.util.SuggestionMatchSource
+import com.example.ui.util.TransactionSuggestion
+import com.example.ui.util.TransactionSuggestionEngine
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.filled.Bolt
@@ -151,6 +157,7 @@ fun TransactionEditorScreen(
     ledgerCurrency: String = baseCurrency,
     allCurrencies: List<CurrencyInfo> = SupportedCurrencies.ALL,
     ratesMap: Map<String, Double>,
+    allTransactions: List<TransactionWithSplits> = emptyList(),
     quickTemplates: List<QuickTxnTemplate> = emptyList(),
     onBack: () -> Unit,
     onSaveSimple: (title: String, timestamp: Long, note: String, fromAccountId: String, toAccountId: String, amountCents: Long, currencyCode: String, transactionNumber: String, amountMicros: Long) -> Unit,
@@ -206,6 +213,7 @@ fun TransactionEditorScreen(
     // Core form state
     var description by remember(editingTransaction) { mutableStateOf(editingTransaction?.title ?: "") }
     var descriptionFocused by remember { mutableStateOf(false) }
+    var dismissedSuggestionsForText by remember(editingTransaction) { mutableStateOf<String?>(editingTransaction?.title) }
 
     val initialAmountText = remember(editingTransaction, primaryAccount, inputCurrency, ratesMap) {
         if (editingTransaction != null) {
@@ -336,6 +344,105 @@ fun TransactionEditorScreen(
                 }
             }
         }
+    }
+
+    fun applyTransactionSuggestion(suggestion: TransactionSuggestion) {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        description = suggestion.displayTitle
+        dismissedSuggestionsForText = suggestion.displayTitle
+
+        if (suggestion.isMultiSplit && suggestion.transaction.splits.size > 2) {
+            hasCustomMultiSplits = true
+            splitRows.clear()
+            suggestion.transaction.splits.forEach { s ->
+                splitRows.add(
+                    EditableSplitRow(
+                        id = GnuCashRepository.newGnuCashGuid(),
+                        accountId = s.accountId,
+                        amountText = if (s.effectiveAmountMicros > 0L) {
+                            CurrencyUtils.formatEditableMicros(s.effectiveAmountMicros, s.currencyCode, ratesMap)
+                        } else "",
+                        type = s.type,
+                        memo = s.memo
+                    )
+                )
+            }
+            if (amountExpression.isBlank() && suggestion.primaryAmountMicros > 0L) {
+                val displayMicros = CurrencyUtils.convertMicros(
+                    suggestion.primaryAmountMicros,
+                    suggestion.currencyCode,
+                    activeInputCurrency,
+                    ratesMap
+                )
+                if (displayMicros > 0L) {
+                    amountExpression = CurrencyUtils.formatEditableMicros(displayMicros, activeInputCurrency, ratesMap)
+                }
+            }
+        } else {
+            hasCustomMultiSplits = false
+            val currPrimaryId = effectivePrimaryAccount?.id
+            val fromId = suggestion.fromAccountId
+            val toId = suggestion.toAccountId
+            when {
+                currPrimaryId != null && currPrimaryId == toId && !fromId.isNullOrBlank() -> {
+                    transferAccountId = fromId
+                    isCreditOnPrimary = false
+                }
+                currPrimaryId != null && currPrimaryId == fromId && !toId.isNullOrBlank() -> {
+                    transferAccountId = toId
+                    isCreditOnPrimary = true
+                }
+                contextAccountId != null && currPrimaryId != null -> {
+                    // Opened inside a specific account: keep active account and adopt the matched category/counterparty + direction
+                    val toAcc = toId?.let { accountMap[it] }
+                    val fromAcc = fromId?.let { accountMap[it] }
+                    when {
+                        toAcc != null && toAcc.id != currPrimaryId && toAcc.type == AccountType.EXPENSE -> {
+                            transferAccountId = toAcc.id
+                            isCreditOnPrimary = true
+                        }
+                        fromAcc != null && fromAcc.id != currPrimaryId && fromAcc.type == AccountType.INCOME -> {
+                            transferAccountId = fromAcc.id
+                            isCreditOnPrimary = false
+                        }
+                        toAcc != null && toAcc.id != currPrimaryId -> {
+                            transferAccountId = toAcc.id
+                            isCreditOnPrimary = true
+                        }
+                        fromAcc != null && fromAcc.id != currPrimaryId -> {
+                            transferAccountId = fromAcc.id
+                            isCreditOnPrimary = false
+                        }
+                    }
+                }
+                !fromId.isNullOrBlank() && !toId.isNullOrBlank() -> {
+                    selectedPrimaryAccountId = fromId
+                    transferAccountId = toId
+                    isCreditOnPrimary = true
+                }
+            }
+
+            if (amountExpression.isBlank() && suggestion.primaryAmountMicros > 0L) {
+                val targetCurr = activeInputCurrency
+                val displayMicros = CurrencyUtils.convertMicros(
+                    suggestion.primaryAmountMicros,
+                    suggestion.currencyCode,
+                    targetCurr,
+                    ratesMap
+                )
+                if (displayMicros > 0L) {
+                    amountExpression = CurrencyUtils.formatEditableMicros(displayMicros, targetCurr, ratesMap)
+                }
+            }
+        }
+
+        if (notes.isBlank() && suggestion.transaction.note.isNotBlank()) {
+            notes = suggestion.transaction.note
+        }
+
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        showFormCalculator = true
     }
 
     // Pickers
@@ -872,12 +979,30 @@ fun TransactionEditorScreen(
             evaluateAmountMicros(amountExpression) > 0L && effectivePrimaryAccount != null && transferAccountId.isNotBlank() && transferAccountId != effectivePrimaryAccount.id
         }
 
-        val matchingPayees = remember(description, quickTemplates, descriptionFocused) {
-            val q = description.trim().lowercase()
-            if (!descriptionFocused || q.length < 2) emptyList()
-            else quickTemplates.filter {
-                it.title.lowercase().contains(q) && !it.title.equals(description.trim(), ignoreCase = true)
-            }.take(4)
+        val transactionSuggestions = remember(
+            description,
+            allTransactions,
+            accountMap,
+            fullPathMap,
+            effectivePrimaryAccount?.id,
+            editingTransaction?.id,
+            descriptionFocused,
+            dismissedSuggestionsForText
+        ) {
+            val trimmed = description.trim()
+            if (!descriptionFocused || trimmed.isEmpty() || description == dismissedSuggestionsForText) {
+                emptyList()
+            } else {
+                TransactionSuggestionEngine.search(
+                    query = trimmed,
+                    allTransactions = allTransactions,
+                    accountMap = accountMap,
+                    fullPathMap = fullPathMap,
+                    primaryAccountId = effectivePrimaryAccount?.id,
+                    excludeTransactionId = editingTransaction?.id,
+                    maxResults = 6
+                )
+            }
         }
 
         Scaffold(
@@ -958,7 +1083,12 @@ fun TransactionEditorScreen(
                         Spacer(modifier = Modifier.height(6.dp))
                         BasicTextField(
                             value = description,
-                            onValueChange = { description = it },
+                            onValueChange = {
+                                description = it
+                                if (it != dismissedSuggestionsForText) {
+                                    dismissedSuggestionsForText = null
+                                }
+                            },
                             singleLine = true,
                             cursorBrush = SolidColor(GnuCashOrange),
                             textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 18.sp),
@@ -975,6 +1105,193 @@ fun TransactionEditorScreen(
                             color = if (descriptionFocused) GnuCashOrange else MaterialTheme.colorScheme.outline,
                             thickness = if (descriptionFocused) 2.dp else 1.dp
                         )
+
+                        AnimatedVisibility(visible = transactionSuggestions.isNotEmpty()) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp)
+                                    .testTag("txn_description_suggestions_panel"),
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                tonalElevation = 3.dp,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.History,
+                                            contentDescription = null,
+                                            tint = GnuCashOrange,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (isTr) {
+                                                "Geçmiş işlemlerden öneriler (${transactionSuggestions.size})"
+                                            } else {
+                                                "Past transaction matches (${transactionSuggestions.size})"
+                                            },
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { dismissedSuggestionsForText = description },
+                                            modifier = Modifier.testTag("txn_suggestions_dismiss")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = if (isTr) "Önerileri kapat" else "Dismiss suggestions",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                    transactionSuggestions.forEachIndexed { idx, suggestion ->
+                                        val displayViewMicros = CurrencyUtils.convertMicros(
+                                            suggestion.primaryAmountMicros,
+                                            suggestion.currencyCode,
+                                            activeInputCurrency,
+                                            ratesMap
+                                        )
+                                        val formattedAmt = CurrencyUtils.formatMicros(
+                                            displayViewMicros,
+                                            activeInputCurrency,
+                                            strings.language.locale
+                                        )
+                                        val dateShort = DateFormatUtils.formatRelativeShortDate(
+                                            suggestion.lastTimestamp,
+                                            strings.language
+                                        )
+                                        val dirColor = when (suggestion.isCreditOnPrimary) {
+                                            true -> ExpenseRed
+                                            false -> IncomeGreen
+                                            null -> MaterialTheme.colorScheme.onSurface
+                                        }
+                                        val dirLabel = when (suggestion.isCreditOnPrimary) {
+                                            true -> creditLabel
+                                            false -> debitLabel
+                                            null -> null
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { applyTransactionSuggestion(suggestion) }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                                .testTag("txn_suggestion_item_$idx"),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        text = suggestion.displayTitle,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    if (suggestion.usageCount > 1) {
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Surface(
+                                                            shape = RoundedCornerShape(4.dp),
+                                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                                        ) {
+                                                            Text(
+                                                                text = "${suggestion.usageCount}×",
+                                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    if (suggestion.isMultiSplit) {
+                                                        Spacer(modifier = Modifier.width(5.dp))
+                                                        Surface(
+                                                            shape = RoundedCornerShape(4.dp),
+                                                            color = MaterialTheme.colorScheme.secondaryContainer
+                                                        ) {
+                                                            Text(
+                                                                text = "⑂ ${suggestion.transaction.splits.size}",
+                                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    if (dirLabel != null) {
+                                                        Text(
+                                                            text = dirLabel,
+                                                            color = dirColor,
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                        Text(
+                                                            text = " · ",
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            fontSize = 11.sp
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = suggestion.accountSummaryPath,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        fontSize = 11.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                if (suggestion.matchSource == SuggestionMatchSource.NOTE && suggestion.transaction.note.isNotBlank()) {
+                                                    Text(
+                                                        text = "${if (isTr) "Not" else "Note"}: ${suggestion.transaction.note}",
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                                        fontSize = 11.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Column(horizontalAlignment = Alignment.End) {
+                                                Text(
+                                                    text = formattedAmt,
+                                                    color = dirColor,
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = dateShort,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    fontSize = 10.sp,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                        if (idx < transactionSuggestions.lastIndex) {
+                                            HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                                modifier = Modifier.padding(horizontal = 12.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

@@ -1007,26 +1007,5 @@ private fun groupLedgerTransactionsByDay(
     }
 }
 
-private fun formatLedgerRelativeDateTime(timestampMs: Long, language: AppLanguage): String {
-    val now = System.currentTimeMillis()
-    val diffMs = now - timestampMs
-    val timeFmt = SimpleDateFormat(
-        if (language == AppLanguage.TURKISH) "HH:mm" else "h:mm a",
-        language.locale
-    )
-    val timeStr = timeFmt.format(Date(timestampMs))
-
-    if (diffMs >= 0L) {
-        val days = TimeUnit.MILLISECONDS.toDays(diffMs)
-        when {
-            days == 0L -> return if (language == AppLanguage.TURKISH) "Bugün, $timeStr" else "Today, $timeStr"
-            days == 1L -> return if (language == AppLanguage.TURKISH) "Dün, $timeStr" else "Yesterday, $timeStr"
-            days in 2L..6L -> return if (language == AppLanguage.TURKISH) "$days gün önce, $timeStr" else "$days days ago, $timeStr"
-        }
-    }
-    val dateFmt = SimpleDateFormat(
-        if (language == AppLanguage.TURKISH) "dd MMM, HH:mm" else "MMM d, h:mm a",
-        language.locale
-    )
-    return dateFmt.format(Date(timestampMs))
-}
+private fun formatLedgerRelativeDateTime(timestampMs: Long, language: AppLanguage): String =
+    com.example.ui.util.DateFormatUtils.formatRelativeDateTime(timestampMs, language)
