@@ -63,6 +63,7 @@ import com.example.ui.theme.GnuCashGreen
 import com.example.ui.theme.GnuCashOrange
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.TransferBlue
 import com.example.ui.viewmodel.DriveSaveConflict
 import com.example.ui.viewmodel.ReloadGuardPrompt
 import java.text.SimpleDateFormat
@@ -270,7 +271,7 @@ fun LocalBackupsSheet(
                     val isConfirmingDelete = confirmingDeletePath == snap.file.absolutePath
                     val badgeColor = when (snap.trigger) {
                         BackupTrigger.MANUAL -> IncomeGreen
-                        BackupTrigger.PRE_DRIVE_SAVE -> Color(0xFF42A5F5)
+                        BackupTrigger.PRE_DRIVE_SAVE -> TransferBlue
                         BackupTrigger.EXTERNAL_DRIVE_COPY -> GnuCashOrange
                         BackupTrigger.PRE_IMPORT, BackupTrigger.PRE_RESET, BackupTrigger.PRE_DELETE_BOOK -> GnuCashOrange
                         BackupTrigger.DAILY_AUTO -> Color(0xFF90A4AE)
@@ -585,7 +586,7 @@ fun ReloadGuardSheet(
         Card(
             onClick = onMergeWithFile,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            border = BorderStroke(1.dp, Color(0xFF42A5F5).copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, TransferBlue.copy(alpha = 0.55f)),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -596,7 +597,7 @@ fun ReloadGuardSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.AutoMirrored.Filled.MergeType, contentDescription = null, tint = Color(0xFF42A5F5), modifier = Modifier.size(22.dp))
+                Icon(Icons.AutoMirrored.Filled.MergeType, contentDescription = null, tint = TransferBlue, modifier = Modifier.size(22.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (isTr) "Dosyayla Birleştir (Veri Kaybı Yok)" else "Merge with File (No Data Loss)",
@@ -839,10 +840,10 @@ fun DriveConflictDialog(
                                             perItemSelections[item.entityId] = com.example.data.git.MergeConflictStrategy.KEEP_REMOTE
                                         },
                                         shape = RoundedCornerShape(8.dp),
-                                        color = if (!isLocal) Color(0xFF42A5F5).copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                                        color = if (!isLocal) TransferBlue.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerLow,
                                         border = BorderStroke(
                                             1.dp,
-                                            if (!isLocal) Color(0xFF42A5F5) else MaterialTheme.colorScheme.outlineVariant
+                                            if (!isLocal) TransferBlue else MaterialTheme.colorScheme.outlineVariant
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
@@ -853,7 +854,7 @@ fun DriveConflictDialog(
                                                 text = if (isTr) "Dosya" else "File",
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (!isLocal) Color(0xFF42A5F5) else MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = if (!isLocal) TransferBlue else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                             Text(
                                                 text = item.remoteSummary,
@@ -935,7 +936,7 @@ fun DriveConflictDialog(
             Card(
                 onClick = onMergeKeepRemote,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                border = BorderStroke(1.dp, Color(0xFF42A5F5).copy(alpha = 0.55f)),
+                border = BorderStroke(1.dp, TransferBlue.copy(alpha = 0.55f)),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -946,7 +947,7 @@ fun DriveConflictDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.MergeType, contentDescription = null, tint = Color(0xFF42A5F5), modifier = Modifier.size(22.dp))
+                    Icon(Icons.AutoMirrored.Filled.MergeType, contentDescription = null, tint = TransferBlue, modifier = Modifier.size(22.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (isTr) "3-Yönlü Birleştir · Dosya Öncelikli" else "3-Way Merge · Keep File Version",
@@ -1015,7 +1016,7 @@ fun DriveConflictDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.Default.Sync, contentDescription = null, tint = Color(0xFF42A5F5), modifier = Modifier.size(22.dp))
+                Icon(Icons.Default.Sync, contentDescription = null, tint = TransferBlue, modifier = Modifier.size(22.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (isTr) "Dışarıdaki Güncel Dosyayı Yükle" else "Reload Newer File",

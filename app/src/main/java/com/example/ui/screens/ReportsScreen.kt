@@ -106,8 +106,9 @@ import com.example.ui.theme.ForestGreenPrimary
 import com.example.ui.theme.GoldShimmer
 import com.example.ui.theme.GoldenCoin
 import com.example.ui.theme.IncomeGreen
-import com.example.ui.util.AccountSearchUtils
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalFinanceColors
+import com.example.ui.util.AccountSearchUtils
 import com.example.ui.util.CurrencyUtils
 import com.example.ui.viewmodel.ReportPeriod
 import java.text.SimpleDateFormat
@@ -838,30 +839,32 @@ private fun CashFlowHeroCard(
                     letterSpacing = 1.sp
                 )
 
+                val financeColors = LocalFinanceColors.current
                 summary.savingsRatePct?.let { rate ->
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (rate >= 0f) Color(0xFF22C55E).copy(alpha = 0.22f) else Color(0xFFEF4444).copy(alpha = 0.25f)
+                        color = if (rate >= 0f) financeColors.onDarkCardIncome.copy(alpha = 0.18f) else financeColors.onDarkCardExpense.copy(alpha = 0.22f)
                     ) {
                         Text(
                             text = "${strings.savingsRateLabel}: ${String.format(Locale.US, "%+.0f%%", rate)}",
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (rate >= 0f) Color(0xFFA7F3D0) else Color(0xFFFECACA),
+                            color = if (rate >= 0f) financeColors.onDarkCardIncome else financeColors.onDarkCardExpense,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
                 }
             }
 
+            val heroFinanceColors = LocalFinanceColors.current
             Text(
                 text = (if (summary.netCashFlowCents >= 0L) "+" else "") +
                     CurrencyUtils.formatCents(summary.netCashFlowCents, baseCurrency, locale),
                 fontFamily = JetBrainsMonoFontFamily,
                 fontSize = 30.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = Color.White
+                color = Color(0xFFFCFBF8)
             )
 
             // Income vs Expense Proportion Bar
@@ -879,7 +882,7 @@ private fun CashFlowHeroCard(
                                 modifier = Modifier
                                     .weight(incomeShare)
                                     .fillMaxHeight()
-                                    .background(Color(0xFF4ADE80))
+                                    .background(IncomeGreen)
                             )
                         }
                         if (1f - incomeShare > 0.01f) {
@@ -887,7 +890,7 @@ private fun CashFlowHeroCard(
                                 modifier = Modifier
                                     .weight((1f - incomeShare).coerceAtLeast(0.01f))
                                     .fillMaxHeight()
-                                    .background(Color(0xFFF87171))
+                                    .background(ExpenseRed)
                             )
                         }
                     }
@@ -899,23 +902,23 @@ private fun CashFlowHeroCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column {
-                    Text(strings.totalIncome, fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f))
+                    Text(strings.totalIncome, fontSize = 11.sp, color = Color.White.copy(alpha = 0.76f))
                     Text(
                         text = CurrencyUtils.formatCents(summary.incomeCents, baseCurrency, locale),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
-                        color = Color(0xFFA7F3D0)
+                        color = heroFinanceColors.onDarkCardIncome
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(strings.totalExpenses, fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f))
+                    Text(strings.totalExpenses, fontSize = 11.sp, color = Color.White.copy(alpha = 0.76f))
                     Text(
                         text = CurrencyUtils.formatCents(summary.expenseCents, baseCurrency, locale),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
-                        color = Color(0xFFFECACA)
+                        color = heroFinanceColors.onDarkCardExpense
                     )
                 }
             }

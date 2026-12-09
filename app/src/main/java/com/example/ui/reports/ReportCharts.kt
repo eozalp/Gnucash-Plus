@@ -53,6 +53,7 @@ import com.example.ui.theme.ForestGreenPrimary
 import com.example.ui.theme.GoldenCoin
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalFinanceColors
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -516,16 +517,17 @@ fun InteractiveMonthlyFlowChart(
                         )
                     }
                 }
+                val financeColors = LocalFinanceColors.current
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    MetricMini(incomeLabel, formatAmount(activeBar.incomeCents), IncomeGreen)
-                    MetricMini(expenseLabel, formatAmount(activeBar.expenseCents), ExpenseRed)
+                    MetricMini(incomeLabel, formatAmount(activeBar.incomeCents), financeColors.income)
+                    MetricMini(expenseLabel, formatAmount(activeBar.expenseCents), financeColors.expense)
                     MetricMini(
                         netLabel,
                         (if (activeBar.netCents >= 0) "+" else "") + formatAmount(activeBar.netCents),
-                        if (activeBar.netCents >= 0) ForestGreenPrimary else ExpenseRed
+                        if (activeBar.netCents >= 0) financeColors.income else financeColors.expense
                     )
                 }
             }

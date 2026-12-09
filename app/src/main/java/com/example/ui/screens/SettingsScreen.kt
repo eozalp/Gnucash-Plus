@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
@@ -111,6 +112,7 @@ import com.example.ui.theme.GnuCashGreen
 import com.example.ui.theme.GnuCashOrange
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.TransferBlue
 import com.example.ui.util.CurrencyUtils
 import com.example.ui.viewmodel.AppThemeMode
 import java.text.SimpleDateFormat
@@ -138,6 +140,9 @@ fun SettingsScreen(
     fxSyncError: String? = null,
     onFetchLiveRates: () -> Unit = {},
     onOpenAiDiagnostics: () -> Unit = {},
+    onOpenMcpServer: () -> Unit = {},
+    mcpServerRunning: Boolean = false,
+    mcpPendingReviewCount: Int = 0,
     onOpenFilePicker: () -> Unit,
     onOpenExportDialog: () -> Unit,
     onSaveToLinkedDrive: () -> Unit,
@@ -293,7 +298,7 @@ fun SettingsScreen(
                         }
                         val statusColor = when {
                             !autoSyncError.isNullOrBlank() -> ExpenseRed
-                            isAutoSyncing -> Color(0xFF42A5F5)
+                            isAutoSyncing -> TransferBlue
                             activeBook.hasUnsyncedChanges -> GnuCashOrange
                             else -> IncomeGreen
                         }
@@ -311,7 +316,7 @@ fun SettingsScreen(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(20.dp),
                                         strokeWidth = 2.dp,
-                                        color = Color(0xFF42A5F5)
+                                        color = TransferBlue
                                     )
                                 } else {
                                     Icon(
@@ -1058,6 +1063,63 @@ fun SettingsScreen(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (mcpServerRunning) ForestGreenPrimary.copy(alpha = 0.55f)
+                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onOpenMcpServer() }
+                            .testTag("open_mcp_server_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Hub,
+                                contentDescription = null,
+                                tint = if (mcpServerRunning) IncomeGreen else ForestGreenPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isTr) "Gömülü MCP Sunucusu" else "Embedded MCP Server",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(
+                                            if (mcpServerRunning) {
+                                                if (isTr) "Aktif" else "Running"
+                                            } else {
+                                                if (isTr) "Kapalı · İzinleri yapılandır" else "Stopped · Configure permissions"
+                                            }
+                                        )
+                                        if (mcpPendingReviewCount > 0) {
+                                            append(
+                                                if (isTr) " · $mcpPendingReviewCount onay bekliyor"
+                                                else " · $mcpPendingReviewCount pending review"
+                                            )
+                                        }
+                                    },
+                                    fontSize = 11.5.sp,
+                                    color = if (mcpPendingReviewCount > 0) GnuCashOrange else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)

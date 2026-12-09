@@ -63,6 +63,7 @@ import com.example.ui.theme.GnuCashDarkBg
 import com.example.ui.theme.GnuCashDarkCard
 import com.example.ui.theme.GnuCashDarkDivider
 import com.example.ui.theme.GnuCashGreen
+import com.example.ui.theme.TransferBlue
 import com.example.ui.theme.GnuCashOrange
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -226,7 +227,7 @@ fun GitHistorySheet(
                     val isConfirmingRevert = confirmingRevertHash == commit.hash
                     val nodeColor = when (commit.origin) {
                         CommitOrigin.LOCAL_EDIT -> IncomeGreen
-                        CommitOrigin.SYNC_MERGE -> Color(0xFF42A5F5)
+                        CommitOrigin.SYNC_MERGE -> TransferBlue
                         CommitOrigin.REVERT -> GnuCashOrange
                         CommitOrigin.IMPORT, CommitOrigin.CHECKPOINT -> Color(0xFF90A4AE)
                     }
@@ -302,7 +303,7 @@ fun GitHistorySheet(
                                     Icon(
                                         imageVector = Icons.Default.CheckCircle,
                                         contentDescription = null,
-                                        tint = Color(0xFF42A5F5),
+                                        tint = TransferBlue,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }

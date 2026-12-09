@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
@@ -140,6 +141,7 @@ import com.example.ui.i18n.stringsFor
 import com.example.ui.screens.AccountRegisterScreen
 import com.example.ui.screens.AccountsScreen
 import com.example.ui.screens.AiAndDiagnosticsScreen
+import com.example.ui.screens.McpServerScreen
 import com.example.ui.screens.PasscodeScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.ScheduledScreen
@@ -205,6 +207,11 @@ class MainActivity : ComponentActivity() {
             "com.example.ACTION_SMART_INPUT" -> {
                 viewModel.navigateTo(AppScreen.VOICE_AI)
                 focusInputTrigger.intValue += 1
+                intent.action = null
+                return
+            }
+            com.example.mcp.McpForegroundService.ACTION_OPEN_MCP_SERVER -> {
+                viewModel.navigateTo(AppScreen.MCP_SERVER)
                 intent.action = null
                 return
             }
@@ -377,6 +384,7 @@ class MainActivity : ComponentActivity() {
                             currentScreen == AppScreen.TRANSACTION_EDITOR && transactionEditorRequest != null -> NavBucket.EDITOR
                             currentScreen == AppScreen.VOICE_AI -> NavBucket.SMART_INPUT
                             currentScreen == AppScreen.AI_DIAGNOSTICS -> NavBucket.AI_DIAGNOSTICS
+                            currentScreen == AppScreen.MCP_SERVER -> NavBucket.MCP_SERVER
                             currentScreen == AppScreen.ACCOUNTS || currentScreen == AppScreen.LEDGER || currentScreen == AppScreen.REPORTS -> NavBucket.MAIN_TABS
                             currentScreen == AppScreen.ACCOUNT_REGISTER && selectedAccountId != null -> NavBucket.REGISTER
                             else -> NavBucket.SECONDARY
@@ -396,7 +404,7 @@ class MainActivity : ComponentActivity() {
                         Box(modifier = Modifier.fillMaxSize()) {
                             ModalNavigationDrawer(
                                 drawerState = drawerState,
-                                gesturesEnabled = activeBucket != NavBucket.EDITOR && activeBucket != NavBucket.SMART_INPUT && activeBucket != NavBucket.AI_DIAGNOSTICS,
+                                gesturesEnabled = activeBucket != NavBucket.EDITOR && activeBucket != NavBucket.SMART_INPUT && activeBucket != NavBucket.AI_DIAGNOSTICS && activeBucket != NavBucket.MCP_SERVER,
                                 drawerContent = {
                                     DrawerSheetRoute(
                                         viewModel = viewModel,
@@ -417,8 +425,8 @@ class MainActivity : ComponentActivity() {
                                         when {
                                             targetState.bucket == NavBucket.EDITOR || targetState.bucket == NavBucket.SMART_INPUT -> AlvetakMotion.modalSlideUpTransition()
                                             initialState.bucket == NavBucket.EDITOR || initialState.bucket == NavBucket.SMART_INPUT -> AlvetakMotion.modalSlideDownTransition()
-                                            targetState.bucket == NavBucket.AI_DIAGNOSTICS -> AlvetakMotion.drillInTransition()
-                                            initialState.bucket == NavBucket.AI_DIAGNOSTICS -> AlvetakMotion.drillOutTransition()
+                                            targetState.bucket == NavBucket.AI_DIAGNOSTICS || targetState.bucket == NavBucket.MCP_SERVER -> AlvetakMotion.drillInTransition()
+                                            initialState.bucket == NavBucket.AI_DIAGNOSTICS || initialState.bucket == NavBucket.MCP_SERVER -> AlvetakMotion.drillOutTransition()
                                             initialState.bucket == NavBucket.MAIN_TABS && targetState.bucket == NavBucket.REGISTER ->
                                                 AlvetakMotion.drillInTransition()
                                             initialState.bucket == NavBucket.REGISTER && targetState.bucket == NavBucket.MAIN_TABS ->
@@ -459,6 +467,13 @@ class MainActivity : ComponentActivity() {
 
                                         NavBucket.AI_DIAGNOSTICS -> {
                                             AiDiagnosticsRoute(
+                                                viewModel = viewModel,
+                                                showFeedback = ::showFeedback
+                                            )
+                                        }
+
+                                        NavBucket.MCP_SERVER -> {
+                                            McpServerRoute(
                                                 viewModel = viewModel,
                                                 showFeedback = ::showFeedback
                                             )
@@ -754,12 +769,19 @@ private fun DrawerSheetRoute(
     val books by viewModel.books.collectAsStateWithLifecycle()
     val pendingProposals by viewModel.pendingProposals.collectAsStateWithLifecycle()
     val isAutoSyncing by viewModel.isAutoSyncing.collectAsStateWithLifecycle()
+    val mcpRuntime by viewModel.mcpRuntimeState.collectAsStateWithLifecycle()
+    val mcpPendingActions by viewModel.mcpPendingActions.collectAsStateWithLifecycle()
+    val mcpPendingCount = remember(mcpPendingActions) {
+        mcpPendingActions.count { it.status == com.example.mcp.McpActionStatus.PENDING }
+    }
 
     GnuCashDrawerSheet(
         books = books,
         activeBook = activeBook,
         currentScreen = currentScreen,
         pendingProposalCount = pendingProposals.size,
+        mcpServerRunning = mcpRuntime.isRunning,
+        mcpPendingReviewCount = mcpPendingCount,
         isAutoSyncing = isAutoSyncing,
         onSwitchBook = { bookId ->
             val chosenName = books.firstOrNull { it.id == bookId }?.name.orEmpty()
@@ -1011,6 +1033,65 @@ private fun AiDiagnosticsRoute(
             showFeedback("Kayıt günlüğü temizlendi", "Debug log cleared", false, false)
         },
         onBack = { viewModel.navigateTo(AppScreen.SETTINGS) }
+    )
+}
+
+@Composable
+private fun McpServerRoute(
+    viewModel: GnuCashViewModel,
+    showFeedback: (String, String, Boolean, Boolean) -> Unit
+) {
+    val mcpConfig by viewModel.mcpConfig.collectAsStateWithLifecycle()
+    val mcpRuntime by viewModel.mcpRuntimeState.collectAsStateWithLifecycle()
+    val mcpPendingActions by viewModel.mcpPendingActions.collectAsStateWithLifecycle()
+    val mcpAuditLog by viewModel.mcpAuditLog.collectAsStateWithLifecycle()
+    val baseCurrency by viewModel.baseCurrency.collectAsStateWithLifecycle()
+
+    McpServerScreen(
+        config = mcpConfig,
+        runtime = mcpRuntime,
+        pendingActions = mcpPendingActions,
+        auditLog = mcpAuditLog,
+        baseCurrency = baseCurrency,
+        onSetEnabled = { enabled ->
+            viewModel.setMcpServerEnabled(enabled)
+            showFeedback(
+                if (enabled) "MCP sunucusu başlatıldı" else "MCP sunucusu durduruldu",
+                if (enabled) "MCP server started" else "MCP server stopped",
+                enabled,
+                false
+            )
+        },
+        onSetBindMode = { viewModel.setMcpBindMode(it) },
+        onSetPort = { viewModel.setMcpPort(it) },
+        onApplyPreset = { viewModel.applyMcpSafetyPreset(it) },
+        onSetCapabilityPolicy = { cap, pol -> viewModel.setMcpCapabilityPolicy(cap, pol) },
+        onSetAutoAcceptCapCents = { viewModel.setMcpAutoAcceptCapCents(it) },
+        onSetProtectHiddenAccounts = { viewModel.setMcpProtectHiddenAccounts(it) },
+        onSetPauseWhenAppLocked = { viewModel.setMcpPauseWhenAppLocked(it) },
+        onSetKeepAwakeWithWakeLock = { viewModel.setMcpKeepAwakeWithWakeLock(it) },
+        onRotateToken = { viewModel.rotateMcpBearerToken() },
+        onApproveAction = { id ->
+            viewModel.approveMcpAction(id)
+            showFeedback("Ajan işlemi onaylandı ve deftere işlendi", "Agent action approved & posted", true, false)
+        },
+        onRejectAction = { id ->
+            viewModel.rejectMcpAction(id)
+            showFeedback("Ajan işlemi reddedildi", "Agent action rejected", false, false)
+        },
+        onApproveAllActions = {
+            viewModel.approveAllMcpActions()
+            showFeedback("Bekleyen tüm işlemler onaylandı", "All pending actions approved", true, false)
+        },
+        onRejectAllActions = {
+            viewModel.rejectAllMcpActions()
+            showFeedback("Bekleyen tüm işlemler reddedildi", "All pending actions rejected", false, false)
+        },
+        onClearResolvedActions = { viewModel.clearResolvedMcpActions() },
+        onClearAuditLog = { viewModel.clearMcpAuditLog() },
+        onRunSelfTest = { cb -> viewModel.runMcpAgentSelfTest(cb) },
+        onRefreshNetwork = { viewModel.refreshMcpNetworkInfo() },
+        onBack = { viewModel.navigateTo(AppScreen.ACCOUNTS) }
     )
 }
 
@@ -1348,6 +1429,11 @@ private fun SettingsRoute(
     val integrityReport by viewModel.integrityReport.collectAsStateWithLifecycle()
     val isBackupBusy by viewModel.isBackupBusy.collectAsStateWithLifecycle()
     val gitStats by viewModel.gitStats.collectAsStateWithLifecycle()
+    val mcpRuntime by viewModel.mcpRuntimeState.collectAsStateWithLifecycle()
+    val mcpPendingActions by viewModel.mcpPendingActions.collectAsStateWithLifecycle()
+    val mcpPendingCount = remember(mcpPendingActions) {
+        mcpPendingActions.count { it.status == com.example.mcp.McpActionStatus.PENDING }
+    }
 
     SettingsScreen(
         activeBook = activeBook,
@@ -1381,6 +1467,9 @@ private fun SettingsRoute(
         fxSyncError = fxSyncError,
         onFetchLiveRates = { viewModel.fetchLiveExchangeRates() },
         onOpenAiDiagnostics = { viewModel.navigateTo(AppScreen.AI_DIAGNOSTICS) },
+        onOpenMcpServer = { viewModel.navigateTo(AppScreen.MCP_SERVER) },
+        mcpServerRunning = mcpRuntime.isRunning,
+        mcpPendingReviewCount = mcpPendingCount,
         onOpenFilePicker = onOpenFilePicker,
         onOpenExportDialog = onOpenExportDialog,
         onSaveToLinkedDrive = { viewModel.saveToLinkedDriveFile() },
@@ -1627,7 +1716,8 @@ private enum class NavBucket {
     SECONDARY,
     EDITOR,
     SMART_INPUT,
-    AI_DIAGNOSTICS
+    AI_DIAGNOSTICS,
+    MCP_SERVER
 }
 
 private data class RootNavKey(
@@ -1647,6 +1737,8 @@ private fun GnuCashDrawerSheet(
     activeBook: LedgerBook,
     currentScreen: AppScreen,
     pendingProposalCount: Int,
+    mcpServerRunning: Boolean = false,
+    mcpPendingReviewCount: Int = 0,
     isAutoSyncing: Boolean = false,
     onSwitchBook: (String) -> Unit,
     onOpenManageBooks: () -> Unit,
@@ -1817,7 +1909,7 @@ private fun GnuCashDrawerSheet(
                                     modifier = Modifier
                                         .size(7.dp)
                                         .clip(CircleShape)
-                                        .background(if (activeBook.hasUnsyncedChanges) GnuCashOrange else Color(0xFF81C784))
+                                        .background(if (activeBook.hasUnsyncedChanges) GnuCashOrange else com.example.ui.theme.OnVaultIncomeTint)
                                 )
                             }
                             Spacer(modifier = Modifier.width(8.dp))
@@ -1920,6 +2012,19 @@ private fun GnuCashDrawerSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(vertical = 8.dp))
 
+            DrawerNavRow(
+                icon = Icons.Default.Hub,
+                label = if (isTr) {
+                    if (mcpServerRunning) "MCP Sunucusu (Aktif)" else "MCP Sunucusu"
+                } else {
+                    if (mcpServerRunning) "MCP Server (Live)" else "MCP Server"
+                },
+                selected = currentScreen == AppScreen.MCP_SERVER,
+                badgeCount = mcpPendingReviewCount,
+                iconTint = if (mcpServerRunning) com.example.ui.theme.IncomeGreen else null,
+                testTag = "drawer_nav_mcp_server",
+                onClick = { onNavigate(AppScreen.MCP_SERVER) }
+            )
             DrawerNavRow(
                 icon = Icons.Default.Settings,
                 label = if (isTr) "Ayarlar" else "Settings",

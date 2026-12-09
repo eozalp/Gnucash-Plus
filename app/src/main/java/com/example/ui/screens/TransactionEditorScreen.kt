@@ -112,6 +112,7 @@ import com.example.ui.theme.GnuCashGreen
 import com.example.ui.theme.GnuCashOrange
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.resolveAccountHeaderBarColor
 import com.example.ui.util.AccountSearchUtils
 import com.example.ui.util.CurrencyUtils
@@ -791,7 +792,8 @@ fun TransactionEditorScreen(
                         val isCredit = row.type == SplitType.CREDIT
                         val (debitLabel, creditLabel) = splitToggleLabels(rowAccount?.type, isTr)
                         val activeLabel = if (isCredit) creditLabel else debitLabel
-                        val amountColor = if (isCredit) ExpenseRed else IncomeGreen
+                        val financeColors = LocalFinanceColors.current
+                        val amountColor = if (isCredit) financeColors.expense else financeColors.income
                         val signedDisplay = if (row.amountText.isBlank()) "" else if (isCredit) "-${row.amountText}" else row.amountText
 
                         val rowBg by animateColorAsState(
@@ -950,8 +952,9 @@ fun TransactionEditorScreen(
         // =====================================================================
         val (debitLabel, creditLabel) = splitToggleLabels(primaryAccount?.type, isTr)
         val switchLabel = if (isCreditOnPrimary) creditLabel else debitLabel
+        val financeColors = LocalFinanceColors.current
         val amountAccentColor by animateColorAsState(
-            targetValue = if (isCreditOnPrimary) ExpenseRed else IncomeGreen,
+            targetValue = if (isCreditOnPrimary) financeColors.expense else financeColors.income,
             animationSpec = tween(200),
             label = "txnEditorAccentColor"
         )
@@ -1184,8 +1187,8 @@ fun TransactionEditorScreen(
                                             strings.language
                                         )
                                         val dirColor = when (suggestion.isCreditOnPrimary) {
-                                            true -> ExpenseRed
-                                            false -> IncomeGreen
+                                            true -> financeColors.expense
+                                            false -> financeColors.income
                                             null -> MaterialTheme.colorScheme.onSurface
                                         }
                                         val dirLabel = when (suggestion.isCreditOnPrimary) {
@@ -1504,7 +1507,7 @@ fun TransactionEditorScreen(
                         Icon(
                             imageVector = Icons.Default.AccountBalance,
                             contentDescription = null,
-                            tint = Color(0xFF9E9E9E),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(16.dp))
@@ -1540,7 +1543,7 @@ fun TransactionEditorScreen(
                         Icon(
                             imageVector = Icons.Default.CalendarToday,
                             contentDescription = null,
-                            tint = Color(0xFF9E9E9E),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(22.dp)
                         )
                         Spacer(modifier = Modifier.width(16.dp))
@@ -1961,7 +1964,7 @@ fun GnuCashCalculatorKeyboard(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Backspace,
                                     contentDescription = "Backspace",
-                                    tint = Color(0xFFE0E0E0),
+                                    tint = Color(0xFFE6ECE8),
                                     modifier = Modifier.size(22.dp)
                                 )
                             } else {

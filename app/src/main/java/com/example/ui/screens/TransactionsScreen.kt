@@ -83,6 +83,7 @@ import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.GnuCashGreen
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.LocalHideBalances
 import com.example.ui.theme.maskIfPrivate
 import com.example.ui.util.CurrencyUtils
@@ -515,11 +516,12 @@ private fun LedgerDateSectionHeader(
         }
     }.maskIfPrivate(hideBalances)
 
+    val financeColors = LocalFinanceColors.current
     val amountColor = if (!isSignedNet) {
         MaterialTheme.colorScheme.onSurfaceVariant
     } else when {
-        dailyAmountViewCents > 0L -> IncomeGreen
-        dailyAmountViewCents < 0L -> ExpenseRed
+        dailyAmountViewCents > 0L -> financeColors.income
+        dailyAmountViewCents < 0L -> financeColors.expense
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
@@ -578,9 +580,10 @@ private fun LedgerTransactionCard(
         )
     }
 
+    val financeColors = LocalFinanceColors.current
     val amountColor = when (amountSpec.polarity) {
-        1 -> IncomeGreen
-        -1 -> ExpenseRed
+        1 -> financeColors.income
+        -1 -> financeColors.expense
         else -> MaterialTheme.colorScheme.onSurface
     }
 
@@ -866,7 +869,7 @@ private fun LedgerTransactionCard(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (split.type == SplitType.DEBIT) IncomeGreen else ExpenseRed,
+                                color = if (split.type == SplitType.DEBIT) financeColors.income else financeColors.expense,
                                 maxLines = 1
                             )
                         }

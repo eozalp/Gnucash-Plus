@@ -89,9 +89,9 @@ fun AccountDialog(
     var showParentPicker by remember { mutableStateOf(false) }
 
     val availableColors = listOf(
-        "#2E7D32", "#388E3C", "#00897B", "#00ACC1",
-        "#1565C0", "#5E35B1", "#C2185B", "#C62828",
-        "#D84315", "#E65100", "#F9A825", "#455A64"
+        "#236B46", "#35855A", "#0E7870", "#2C8FA3",
+        "#236BA8", "#5E4BB3", "#A6456F", "#B53D37",
+        "#B85C28", "#C4731B", "#B58E24", "#475C6C"
     )
 
     val potentialParents = remember(flatAccounts, type) {

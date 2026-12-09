@@ -119,6 +119,7 @@ import com.example.ui.theme.GnuCashGreen
 import com.example.ui.theme.GnuCashOrange
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.LocalHideBalances
 import com.example.ui.theme.maskIfPrivate
 import com.example.ui.theme.resolveAccountAccentColor
@@ -792,6 +793,7 @@ fun GnuCashAccountCard(
     val isTr = strings.language == AppLanguage.TURKISH
     val haptic = LocalHapticFeedback.current
     val hideBalances = LocalHideBalances.current
+    val financeColors = LocalFinanceColors.current
     val stripColor = resolveAccountAccentColor(account)
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -799,10 +801,10 @@ fun GnuCashAccountCard(
     val displayCurrency = baseCurrency
     val balanceColor = when {
         displayCents == 0L -> MaterialTheme.colorScheme.onSurfaceVariant
-        account.type == AccountType.EXPENSE -> ExpenseRed
-        account.type == AccountType.LIABILITY -> if (displayCents > 0L) ExpenseRed else IncomeGreen
-        account.type == AccountType.INCOME -> if (displayCents >= 0L) IncomeGreen else ExpenseRed
-        account.type == AccountType.ASSET -> if (displayCents >= 0L) IncomeGreen else ExpenseRed
+        account.type == AccountType.EXPENSE -> financeColors.expense
+        account.type == AccountType.LIABILITY -> if (displayCents > 0L) financeColors.expense else financeColors.income
+        account.type == AccountType.INCOME -> if (displayCents >= 0L) financeColors.income else financeColors.expense
+        account.type == AccountType.ASSET -> if (displayCents >= 0L) financeColors.income else financeColors.expense
         else -> MaterialTheme.colorScheme.onSurface
     }
 
@@ -878,7 +880,7 @@ fun GnuCashAccountCard(
                             active = account.isFavorite,
                             activeIcon = Icons.Default.Favorite,
                             inactiveIcon = Icons.Default.FavoriteBorder,
-                            activeTint = Color(0xFFE53935),
+                            activeTint = financeColors.expense,
                             inactiveTint = MaterialTheme.colorScheme.onSurfaceVariant,
                             contentDescription = if (isTr) "Favori" else "Favorite",
                             iconSize = 21.dp

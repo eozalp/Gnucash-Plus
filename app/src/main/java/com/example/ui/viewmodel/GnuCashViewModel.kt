@@ -95,6 +95,7 @@ enum class AppScreen {
     REPORTS,
     SETTINGS,
     AI_DIAGNOSTICS,
+    MCP_SERVER,
     ACCOUNT_REGISTER,
     TRANSACTION_EDITOR
 }
@@ -1754,6 +1755,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         _language.value = lang
         sharedPrefs.edit().putString("app_language", lang.code).apply()
         GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
+        mcpController.refreshBackgroundService(getApplication())
     }
 
     fun setViewCurrency(code: String) {
@@ -3490,5 +3492,318 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             ReportPeriod.ALL_TIME -> 0L to Long.MAX_VALUE
             ReportPeriod.CUSTOM -> _customReportRange.value
         }
+    }
+
+    // --- Embedded MCP Server (Granular Permissions + Human Review / Auto-Accept + Foreground Service) ---
+
+    private val mcpController: com.example.mcp.McpServiceController by lazy {
+        com.example.mcp.McpServiceController.getInstance(getApplication())
+    }
+
+    private val mcpStore: com.example.mcp.McpStore
+        get() = mcpController.store
+
+    private val mcpToolEngine: com.example.mcp.McpToolEngine
+        get() = mcpController.toolEngine
+
+    private val mcpServer: com.example.mcp.EmbeddedMcpHttpServer
+        get() = mcpController.server
+
+    private val mcpBridge: com.example.mcp.McpLedgerBridge by lazy {
+        object : com.example.mcp.McpLedgerBridge {
+            override fun getActiveBookName(): String = _activeBook.value.name
+            override fun getBaseCurrency(): String = _baseCurrency.value
+            override fun getLedgerCurrency(): String = _activeBook.value.ledgerCurrency
+            override fun isAppLocked(): Boolean = _isLocked.value
+            override fun getAccounts(): List<Account> = flatAccounts.value
+            override fun getAccountFullPathMap(): Map<String, String> = accountLookups.value.fullPathMap
+            override fun getTransactions(): List<TransactionWithSplits> = allTransactions.value
+            override fun getScheduledTransactions(): List<ScheduledTransaction> = scheduledTransactions.value
+            override fun getRatesMap(): Map<String, Double> = ratesMap.value
+            override fun getTotalAssetsCents(): Long = totalAssets.value
+            override fun getTotalLiabilitiesCents(): Long = totalLiabilities.value
+            override fun getNetWorthCents(): Long = netWorth.value
+
+            override suspend fun createSimpleTransaction(
+                title: String,
+                timestampMs: Long,
+                note: String,
+                fromAccountId: String,
+                toAccountId: String,
+                amountCents: Long,
+                currencyCode: String,
+                transactionNumber: String
+            ): String {
+                val id = GnuCashRepository.newGnuCashGuid()
+                repository.saveSimpleTransfer(
+                    id = id,
+                    title = title,
+                    timestamp = timestampMs,
+                    note = note,
+                    fromAccountId = fromAccountId,
+                    toAccountId = toAccountId,
+                    amountCents = amountCents,
+                    currencyCode = currencyCode,
+                    transactionNumber = transactionNumber
+                )
+                markActiveBookDirty()
+                return id
+            }
+
+            override suspend fun updateTransaction(txn: TransactionWithSplits) {
+                repository.saveTransaction(txn)
+                markActiveBookDirty()
+            }
+
+            override suspend fun updateSplitReconciledState(splitId: String, state: String) {
+                repository.updateSplitReconciledState(splitId, state)
+                markActiveBookDirty()
+            }
+
+            override suspend fun deleteTransaction(transactionId: String): Boolean {
+                repository.deleteTransaction(transactionId)
+                markActiveBookDirty()
+                return true
+            }
+
+            override suspend fun createAccount(account: Account): String {
+                val id = if (account.id.isBlank()) GnuCashRepository.newGnuCashGuid() else account.id
+                repository.saveAccount(account.copy(id = id))
+                markActiveBookDirty()
+                return id
+            }
+
+            override suspend fun deleteAccount(accountId: String): String {
+                return when (repository.deleteAccount(accountId)) {
+                    is com.example.data.repository.AccountDeleteResult.Deleted -> {
+                        markActiveBookDirty()
+                        "deleted"
+                    }
+                    is com.example.data.repository.AccountDeleteResult.BlockedHasChildren -> "blocked_has_children"
+                    com.example.data.repository.AccountDeleteResult.NotFound -> "not_found"
+                }
+            }
+        }
+    }
+
+    init {
+        mcpController.attachBridge(mcpBridge)
+        if (mcpStore.config.value.enabled) {
+            viewModelScope.launch(Dispatchers.IO) {
+                mcpController.ensureRunningIfEnabled(getApplication())
+            }
+        }
+    }
+
+    val mcpConfig: StateFlow<com.example.mcp.McpServerConfig>
+        get() = mcpController.config
+
+    val mcpRuntimeState: StateFlow<com.example.mcp.McpServerRuntimeState>
+        get() = mcpController.runtimeState
+
+    val mcpPendingActions: StateFlow<List<com.example.mcp.McpPendingAction>>
+        get() = mcpController.pendingActions
+
+    val mcpAuditLog: StateFlow<List<com.example.mcp.McpAuditEntry>>
+        get() = mcpController.auditLog
+
+    fun setMcpServerEnabled(enabled: Boolean) {
+        mcpStore.updateConfig { it.copy(enabled = enabled) }
+        viewModelScope.launch(Dispatchers.IO) {
+            if (enabled) {
+                mcpController.startServer(getApplication())
+            } else {
+                mcpController.stopServer(getApplication(), disableInConfig = true)
+            }
+        }
+    }
+
+    fun setMcpBindMode(mode: com.example.mcp.McpBindMode) {
+        mcpStore.updateConfig { it.copy(bindMode = mode) }
+        viewModelScope.launch(Dispatchers.IO) {
+            mcpController.restartIfRunning(getApplication())
+        }
+    }
+
+    fun setMcpPort(port: Int) {
+        val valid = port.coerceIn(
+            com.example.mcp.McpServerConfig.MIN_PORT,
+            com.example.mcp.McpServerConfig.MAX_PORT
+        )
+        mcpStore.updateConfig { it.copy(port = valid) }
+        viewModelScope.launch(Dispatchers.IO) {
+            mcpController.restartIfRunning(getApplication())
+        }
+    }
+
+    fun setMcpKeepAwakeWithWakeLock(keepAwake: Boolean) {
+        mcpStore.updateConfig { it.copy(keepAwakeWithWakeLock = keepAwake) }
+        mcpController.refreshBackgroundService(getApplication())
+    }
+
+    fun setMcpCapabilityPolicy(
+        capability: com.example.mcp.McpCapability,
+        policy: com.example.mcp.McpAccessPolicy
+    ) {
+        if (policy !in capability.allowedPolicies()) return
+        mcpStore.updateConfig { cfg ->
+            cfg.copy(policies = cfg.policies + (capability to policy))
+        }
+    }
+
+    fun applyMcpSafetyPreset(preset: com.example.mcp.McpSafetyPreset) {
+        mcpStore.updateConfig { it.withPreset(preset) }
+    }
+
+    fun setMcpAutoAcceptCapCents(capCents: Long) {
+        mcpStore.updateConfig { it.copy(autoAcceptMaxAmountCents = capCents.coerceAtLeast(0L)) }
+    }
+
+    fun setMcpProtectHiddenAccounts(protect: Boolean) {
+        mcpStore.updateConfig { it.copy(protectHiddenAccounts = protect) }
+    }
+
+    fun setMcpPauseWhenAppLocked(pause: Boolean) {
+        mcpStore.updateConfig { it.copy(pauseWhenAppLocked = pause) }
+    }
+
+    fun rotateMcpBearerToken() {
+        mcpStore.rotateBearerToken()
+        mcpServer.invalidateAllSessions()
+        mcpStore.recordAudit(
+            method = "security/rotate_token",
+            clientLabel = "Local User",
+            outcome = com.example.mcp.McpAuditOutcome.EXECUTED,
+            summary = "Bearer token rotated; active sessions invalidated"
+        )
+    }
+
+    fun approveMcpAction(actionId: String) {
+        viewModelScope.launch {
+            mcpToolEngine.approvePendingAction(actionId)
+        }
+    }
+
+    fun rejectMcpAction(actionId: String) {
+        val reason = if (_language.value == AppLanguage.TURKISH) {
+            "Kullanıcı tarafından reddedildi"
+        } else {
+            "Rejected by user"
+        }
+        mcpToolEngine.rejectPendingAction(actionId, reason)
+    }
+
+    fun approveAllMcpActions() {
+        viewModelScope.launch {
+            val pending = mcpStore.pendingActions.value
+                .filter { it.status == com.example.mcp.McpActionStatus.PENDING }
+            for (action in pending) {
+                mcpToolEngine.approvePendingAction(action.id)
+            }
+        }
+    }
+
+    fun rejectAllMcpActions() {
+        val reason = if (_language.value == AppLanguage.TURKISH) {
+            "Toplu olarak reddedildi"
+        } else {
+            "Batch rejected by user"
+        }
+        val pending = mcpStore.pendingActions.value
+            .filter { it.status == com.example.mcp.McpActionStatus.PENDING }
+        for (action in pending) {
+            mcpToolEngine.rejectPendingAction(action.id, reason)
+        }
+    }
+
+    fun clearResolvedMcpActions() {
+        mcpStore.clearResolvedActions()
+    }
+
+    fun clearMcpAuditLog() {
+        mcpStore.clearAuditLog()
+    }
+
+    fun refreshMcpNetworkInfo() {
+        mcpServer.refreshLanIp()
+    }
+
+    /**
+     * Runs a safe in-app MCP self-test tool call so users can verify their current
+     * Human Review vs Auto-Accept vs Deny policy immediately without an external client.
+     */
+    fun runMcpAgentSelfTest(onOutcome: (String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val postable = accountLookups.value.postableAccounts.filterNot { it.isHidden }
+            val assetAcc = postable.firstOrNull { it.type == AccountType.ASSET } ?: postable.firstOrNull()
+            val expenseAcc = postable.firstOrNull { it.type == AccountType.EXPENSE && it.id != assetAcc?.id }
+                ?: postable.firstOrNull { it.id != assetAcc?.id }
+
+            val isTr = _language.value == AppLanguage.TURKISH
+            if (assetAcc == null || expenseAcc == null) {
+                withContext(Dispatchers.Main) {
+                    onOutcome(
+                        if (isTr) "Test için en az 2 kayıt yapılabilir hesap gerekli."
+                        else "At least 2 postable accounts are needed for self-test."
+                    )
+                }
+                return@launch
+            }
+
+            val reqJson = com.example.mcp.McpJsonObj().apply {
+                put("jsonrpc", "2.0")
+                put("id", "selftest-${System.currentTimeMillis()}")
+                put("method", "tools/call")
+                put(
+                    "params",
+                    com.example.mcp.McpJsonObj().apply {
+                        put("name", "create_transaction")
+                        put(
+                            "arguments",
+                            com.example.mcp.McpJsonObj().apply {
+                                put("title", if (isTr) "MCP Test İşlemi (Kahve)" else "MCP Test Transaction (Coffee)")
+                                put("amount", 45.0)
+                                put("currency", _activeBook.value.ledgerCurrency)
+                                put("fromAccount", assetAcc.id)
+                                put("toAccount", expenseAcc.id)
+                                put("note", "Embedded MCP self-test")
+                            }
+                        )
+                    }
+                )
+            }.toJsonString()
+
+            val res = mcpToolEngine.handleJsonRpc(reqJson, clientLabel = "MCP Self-Test")
+            val msg = runCatching {
+                val obj = com.example.mcp.McpJsonObj.parse(res.responseJson ?: "{}")
+                if (obj.has("error")) {
+                    val errMsg = obj.getObject("error").optString("message", "Denied")
+                    if (isTr) "Engellendi: $errMsg" else "Blocked: $errMsg"
+                } else {
+                    val structured = obj.optObject("result")?.optObject("structuredContent")
+                    when (structured?.optString("status")) {
+                        "pending_human_review" ->
+                            if (isTr) "İnsan Onayı kuyruğuna alındı (Onay sekmesini kontrol edin)"
+                            else "Queued for Human Review (check Review tab)"
+                        "executed" ->
+                            if (isTr) "Otomatik kabul ile deftere işlendi"
+                            else "Auto-accepted and posted to ledger"
+                        else ->
+                            if (isTr) "MCP çağrısı tamamlandı" else "MCP call completed"
+                    }
+                }
+            }.getOrDefault(if (isTr) "Test tamamlandı" else "Self-test completed")
+
+            withContext(Dispatchers.Main) {
+                onOutcome(msg)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        // Detach the ViewModel bridge without stopping the MCP server;
+        // McpForegroundService keeps the server alive in the background until explicitly stopped.
+        mcpController.detachBridge(mcpBridge)
     }
 }

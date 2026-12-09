@@ -257,18 +257,18 @@ class HistoricalRateLookup(
 object ReportAnalytics {
 
     private val EXPENSE_PALETTE = listOf(
-        "#DC2626", "#EA580C", "#D97706", "#DB2777",
-        "#7C3AED", "#0284C7", "#0D9488", "#4F46E5"
+        "#E06C65", "#E39A3B", "#3BA89E", "#4B92D8",
+        "#9D7AD6", "#D9689A", "#6EA86F", "#7C93A6"
     )
 
     private val INCOME_PALETTE = listOf(
-        "#0B5D4B", "#16A34A", "#059669", "#0D9488",
-        "#2563EB", "#D97706", "#7C3AED", "#0891B2"
+        "#236B46", "#4BBF82", "#3BA89E", "#4B92D8",
+        "#DF8F35", "#9D7AD6", "#5C9E74", "#6B8AA3"
     )
 
     private val CURRENCY_PALETTE = listOf(
-        "#0B5D4B", "#F2B705", "#2563EB", "#7C3AED",
-        "#0D9488", "#EA580C", "#DB2777"
+        "#236B46", "#E39A3B", "#4B92D8", "#9D7AD6",
+        "#3BA89E", "#E06C65", "#D9689A"
     )
 
     private val MONTHS_TR = listOf("Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara")
