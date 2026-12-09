@@ -560,7 +560,7 @@ class MainActivity : ComponentActivity() {
                                                     ratesMap = ratesMap,
                                                     quickTemplates = quickTemplates,
                                                     onBack = { viewModel.closeTransactionEditor() },
-                                                    onSaveSimple = { title, time, note, fromAcc, toAcc, amt, curr, num ->
+                                                    onSaveSimple = { title, time, note, fromAcc, toAcc, amt, curr, num, amtMicros ->
                                                         viewModel.saveTransaction(
                                                             title = title,
                                                             timestamp = time,
@@ -569,7 +569,8 @@ class MainActivity : ComponentActivity() {
                                                             toAccountId = toAcc,
                                                             amountCents = amt,
                                                             currencyCode = curr,
-                                                            transactionNumber = num
+                                                            transactionNumber = num,
+                                                            amountMicros = amtMicros
                                                         )
                                                         viewModel.closeTransactionEditor()
                                                         showFeedback("İşlem kaydedildi", "Transaction saved", strongHaptic = true, allowUndo = true)

@@ -17,8 +17,44 @@ import kotlin.math.roundToLong
 
 object CurrencyUtils {
 
+    const val MICROS_PER_MAJOR = 1_000_000L
+    const val MICROS_PER_CENT = 10_000L
+
+    fun centsToMicros(cents: Long): Long = cents * MICROS_PER_CENT
+
+    fun microsToCents(micros: Long): Long {
+        if (micros % MICROS_PER_CENT == 0L) return micros / MICROS_PER_CENT
+        return (micros.toDouble() / MICROS_PER_CENT.toDouble()).roundToLong()
+    }
+
+    /**
+     * Returns true for high-value commodities/currencies (e.g. ALT, XAU, BTC) where
+     * 2 decimal places cannot represent 1 kuruş/cent accurately.
+     */
+    fun needsHighPrecision(currencyCode: String, ratesToTry: Map<String, Double> = emptyMap()): Boolean {
+        val code = currencyCode.trim().uppercase(Locale.US)
+        if (code == "XAU" || code == "XAG" || code == "XPT" || code == "XPD" || code == "BTC" || code == "ETH") {
+            return true
+        }
+        val rate = ratesToTry[code] ?: SupportedCurrencies.byCode(code).defaultRateToTry
+        return rate >= 200.0
+    }
+
     fun formatCents(
         cents: Long,
+        currencyCodeOrSymbol: String = SupportedCurrencies.DEFAULT_CODE,
+        locale: Locale = Locale("tr", "TR")
+    ): String {
+        return formatMicros(cents * MICROS_PER_CENT, currencyCodeOrSymbol, locale)
+    }
+
+    /**
+     * Formats micro-units (1 major unit = 1,000,000 micros).
+     * Uses standard 2 decimal places when exact to cents (e.g. ₺100,00), and expands up to
+     * 6 decimal places automatically when sub-cent precision is present (e.g. ALT 0,016129).
+     */
+    fun formatMicros(
+        micros: Long,
         currencyCodeOrSymbol: String = SupportedCurrencies.DEFAULT_CODE,
         locale: Locale = Locale("tr", "TR")
     ): String {
@@ -27,14 +63,84 @@ object CurrencyUtils {
         } else {
             currencyCodeOrSymbol
         }
-        val absCents = abs(cents)
-        val major = absCents / 100.0
+        val absMicros = abs(micros)
+        val major = absMicros / MICROS_PER_MAJOR.toDouble()
+        val hasSubCent = (absMicros % MICROS_PER_CENT) != 0L
         val formatter = NumberFormat.getNumberInstance(locale).apply {
             minimumFractionDigits = 2
-            maximumFractionDigits = 2
+            maximumFractionDigits = if (hasSubCent) 6 else 2
         }
         val formatted = "$symbol${formatter.format(major)}"
-        return if (cents < 0) "-$formatted" else formatted
+        return if (micros < 0L) "-$formatted" else formatted
+    }
+
+    /**
+     * Formats a micro-unit amount as a clean dot-decimal input string for editor fields.
+     * Standard fiat currencies snap to 2 decimal places (cents) so round-trips like
+     * 100 TRY -> 0.016129 ALT -> 99.9998 TRY cleanly display as "100".
+     */
+    fun formatEditableMicros(
+        micros: Long,
+        currencyCode: String,
+        ratesToTry: Map<String, Double> = emptyMap()
+    ): String {
+        val absMicros = abs(micros)
+        if (absMicros == 0L) return ""
+        val effectiveMicros = if (needsHighPrecision(currencyCode, ratesToTry)) {
+            absMicros
+        } else {
+            microsToCents(absMicros) * MICROS_PER_CENT
+        }
+        if (effectiveMicros == 0L) return ""
+        val major = effectiveMicros / MICROS_PER_MAJOR
+        val frac = effectiveMicros % MICROS_PER_MAJOR
+        if (frac == 0L) return major.toString()
+        val fracStr = frac.toString().padStart(6, '0').trimEnd('0')
+        return "$major.$fracStr"
+    }
+
+    /**
+     * Converts micro-units (1 major unit = 1,000,000 micros) from [fromCurrency] to [toCurrency]
+     * using [ratesToTry] where each entry represents how many TRY equal 1 unit of that currency.
+     */
+    fun convertMicros(
+        amountMicros: Long,
+        fromCurrency: String,
+        toCurrency: String,
+        ratesToTry: Map<String, Double>
+    ): Long {
+        if (fromCurrency.equals(toCurrency, ignoreCase = true) || amountMicros == 0L) {
+            return amountMicros
+        }
+        val fromRate = ratesToTry[fromCurrency.uppercase()]
+            ?: SupportedCurrencies.byCode(fromCurrency).defaultRateToTry
+        val toRate = ratesToTry[toCurrency.uppercase()]
+            ?: SupportedCurrencies.byCode(toCurrency).defaultRateToTry
+        if (toRate <= 0.0) return amountMicros
+        val inTry = amountMicros.toDouble() * fromRate
+        return (inTry / toRate).roundToLong()
+    }
+
+    /**
+     * Converts micro-units directly to target cents (1/100) in a single rounding step.
+     */
+    fun convertMicrosToCents(
+        amountMicros: Long,
+        fromCurrency: String,
+        toCurrency: String,
+        ratesToTry: Map<String, Double>
+    ): Long {
+        if (amountMicros == 0L) return 0L
+        if (fromCurrency.equals(toCurrency, ignoreCase = true)) {
+            return microsToCents(amountMicros)
+        }
+        val fromRate = ratesToTry[fromCurrency.uppercase()]
+            ?: SupportedCurrencies.byCode(fromCurrency).defaultRateToTry
+        val toRate = ratesToTry[toCurrency.uppercase()]
+            ?: SupportedCurrencies.byCode(toCurrency).defaultRateToTry
+        if (toRate <= 0.0) return microsToCents(amountMicros)
+        val inTryCents = (amountMicros.toDouble() / MICROS_PER_CENT.toDouble()) * fromRate
+        return (inTryCents / toRate).roundToLong()
     }
 
     /**

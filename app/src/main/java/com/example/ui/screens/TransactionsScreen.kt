@@ -584,7 +584,13 @@ private fun LedgerTransactionCard(
     }
 
     val formattedAmount = remember(amountSpec, viewCurrency, language) {
-        val absFormatted = CurrencyUtils.formatCents(abs(amountSpec.viewCents), viewCurrency, language.locale)
+        val absFormatted = if (amountSpec.nativeCurrency.equals(viewCurrency, ignoreCase = true) &&
+            abs(amountSpec.nativeMicros) % CurrencyUtils.MICROS_PER_CENT != 0L
+        ) {
+            CurrencyUtils.formatMicros(abs(amountSpec.nativeMicros), viewCurrency, language.locale)
+        } else {
+            CurrencyUtils.formatCents(abs(amountSpec.viewCents), viewCurrency, language.locale)
+        }
         when (amountSpec.polarity) {
             -1 -> "-$absFormatted"
             1 -> "+$absFormatted"
@@ -592,11 +598,11 @@ private fun LedgerTransactionCard(
         }
     }.maskIfPrivate(hideBalances)
 
-    val showNativeSubtitle = !amountSpec.nativeCurrency.equals(viewCurrency, ignoreCase = true) && amountSpec.nativeCents != 0L
+    val showNativeSubtitle = !amountSpec.nativeCurrency.equals(viewCurrency, ignoreCase = true) && amountSpec.nativeMicros != 0L
     val formattedNativeAmount = remember(amountSpec, language, showNativeSubtitle) {
         if (!showNativeSubtitle) ""
         else {
-            val absFormatted = CurrencyUtils.formatCents(abs(amountSpec.nativeCents), amountSpec.nativeCurrency, language.locale)
+            val absFormatted = CurrencyUtils.formatMicros(abs(amountSpec.nativeMicros), amountSpec.nativeCurrency, language.locale)
             when (amountSpec.polarity) {
                 -1 -> "-$absFormatted"
                 1 -> "+$absFormatted"
@@ -855,7 +861,7 @@ private fun LedgerTransactionCard(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "${if (split.type == SplitType.DEBIT) "→ " else "← "}${CurrencyUtils.formatCents(split.amountCents, split.currencyCode, language.locale).maskIfPrivate(hideBalances)}",
+                                text = "${if (split.type == SplitType.DEBIT) "→ " else "← "}${CurrencyUtils.formatMicros(split.effectiveAmountMicros, split.currencyCode, language.locale).maskIfPrivate(hideBalances)}",
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -882,7 +888,7 @@ private fun LedgerTransactionCard(
 
 private data class LedgerAmountDisplay(
     val viewCents: Long,
-    val nativeCents: Long,
+    val nativeMicros: Long,
     val nativeCurrency: String,
     val polarity: Int // 1 = positive/income, -1 = negative/expense, 0 = neutral transfer
 )
@@ -897,7 +903,7 @@ private fun computeLedgerDisplayAmount(
     if (contextAccount != null) {
         val accountSplits = transaction.splits.filter { it.accountId == contextAccount.id }
         val netDebitMinusCredit = accountSplits.sumOf { s ->
-            if (s.type == SplitType.DEBIT) s.amountCents else -s.amountCents
+            if (s.type == SplitType.DEBIT) s.effectiveAmountMicros else -s.effectiveAmountMicros
         }
         val signedNative = when (contextAccount.type) {
             AccountType.EXPENSE -> -netDebitMinusCredit
@@ -908,9 +914,9 @@ private fun computeLedgerDisplayAmount(
         }
         val splitCurrency = accountSplits.firstOrNull()?.currencyCode ?: contextAccount.currency
         val convertedMag = if (splitCurrency.equals(viewCurrency, ignoreCase = true)) {
-            abs(signedNative)
+            CurrencyUtils.microsToCents(abs(signedNative))
         } else {
-            CurrencyUtils.convertCents(abs(signedNative), splitCurrency, viewCurrency, ratesMap)
+            CurrencyUtils.convertMicrosToCents(abs(signedNative), splitCurrency, viewCurrency, ratesMap)
         }
         val polarity = when {
             signedNative > 0L -> 1
@@ -919,23 +925,23 @@ private fun computeLedgerDisplayAmount(
         }
         return LedgerAmountDisplay(
             viewCents = if (signedNative < 0L) -convertedMag else convertedMag,
-            nativeCents = signedNative,
+            nativeMicros = signedNative,
             nativeCurrency = splitCurrency,
             polarity = polarity
         )
     }
 
-    val nativeCents = transaction.totalAmountCents
+    val nativeMicros = transaction.totalAmountMicros
     val nativeCurrency = transaction.primaryCurrencyCode
-    val viewCents = CurrencyUtils.convertCents(nativeCents, nativeCurrency, viewCurrency, ratesMap)
+    val viewCents = CurrencyUtils.convertMicrosToCents(nativeMicros, nativeCurrency, viewCurrency, ratesMap)
 
     var expenseNet = 0L
     var incomeNet = 0L
     for (s in transaction.splits) {
         val acc = accountMap[s.accountId] ?: continue
         when (acc.type) {
-            AccountType.EXPENSE -> expenseNet += if (s.type == SplitType.DEBIT) s.amountCents else -s.amountCents
-            AccountType.INCOME -> incomeNet += if (s.type == SplitType.CREDIT) s.amountCents else -s.amountCents
+            AccountType.EXPENSE -> expenseNet += if (s.type == SplitType.DEBIT) s.effectiveAmountMicros else -s.effectiveAmountMicros
+            AccountType.INCOME -> incomeNet += if (s.type == SplitType.CREDIT) s.effectiveAmountMicros else -s.effectiveAmountMicros
             else -> Unit
         }
     }
@@ -946,7 +952,7 @@ private fun computeLedgerDisplayAmount(
     }
     return LedgerAmountDisplay(
         viewCents = if (polarity < 0) -viewCents else viewCents,
-        nativeCents = if (polarity < 0) -nativeCents else nativeCents,
+        nativeMicros = if (polarity < 0) -nativeMicros else nativeMicros,
         nativeCurrency = nativeCurrency,
         polarity = polarity
     )
@@ -988,7 +994,7 @@ private fun groupLedgerTransactionsByDay(
             }
         } else {
             list.sumOf { txn ->
-                CurrencyUtils.convertCents(txn.totalAmountCents, txn.primaryCurrencyCode, baseCurrency, ratesMap)
+                CurrencyUtils.convertMicrosToCents(txn.totalAmountMicros, txn.primaryCurrencyCode, baseCurrency, ratesMap)
             }
         }
         LedgerDayGroup(

@@ -706,9 +706,9 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 val acc = accMap[split.accountId] ?: continue
                 when {
                     acc.type == AccountType.INCOME && split.type == SplitType.CREDIT ->
-                        income += CurrencyUtils.convertCents(split.amountCents, split.currencyCode, baseCurr, rates)
+                        income += CurrencyUtils.convertMicrosToCents(split.effectiveAmountMicros, split.currencyCode, baseCurr, rates)
                     acc.type == AccountType.EXPENSE && split.type == SplitType.DEBIT ->
-                        expense += CurrencyUtils.convertCents(split.amountCents, split.currencyCode, baseCurr, rates)
+                        expense += CurrencyUtils.convertMicrosToCents(split.effectiveAmountMicros, split.currencyCode, baseCurr, rates)
                 }
             }
         }
@@ -739,7 +739,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             for (split in txn.splits) {
                 val acc = accountMap[split.accountId]
                 if (acc != null && acc.type == AccountType.EXPENSE && split.type == SplitType.DEBIT) {
-                    val converted = CurrencyUtils.convertCents(split.amountCents, split.currencyCode, baseCurr, rates)
+                    val converted = CurrencyUtils.convertMicrosToCents(split.effectiveAmountMicros, split.currencyCode, baseCurr, rates)
                     expenseSums[acc.name] = expenseSums.getOrDefault(acc.name, 0L) + converted
                     totalExp += converted
                 }
@@ -773,7 +773,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             for (split in txn.splits) {
                 val acc = accMap[split.accountId]
                 if (acc != null && acc.type == AccountType.INCOME && split.type == SplitType.CREDIT) {
-                    sum += CurrencyUtils.convertCents(split.amountCents, split.currencyCode, baseCurr, rates)
+                    sum += CurrencyUtils.convertMicrosToCents(split.effectiveAmountMicros, split.currencyCode, baseCurr, rates)
                 }
             }
         }
@@ -795,7 +795,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             for (split in txn.splits) {
                 val acc = accMap[split.accountId]
                 if (acc != null && acc.type == AccountType.EXPENSE && split.type == SplitType.DEBIT) {
-                    sum += CurrencyUtils.convertCents(split.amountCents, split.currencyCode, baseCurr, rates)
+                    sum += CurrencyUtils.convertMicrosToCents(split.effectiveAmountMicros, split.currencyCode, baseCurr, rates)
                 }
             }
         }
@@ -839,7 +839,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 for (s in t.splits) {
                     val a = accMap[s.accountId]
                     if (a != null) {
-                        val converted = CurrencyUtils.convertCents(s.amountCents, s.currencyCode, baseCurr, rates)
+                        val converted = CurrencyUtils.convertMicrosToCents(s.effectiveAmountMicros, s.currencyCode, baseCurr, rates)
                         if (a.type == AccountType.INCOME && s.type == SplitType.CREDIT) inc += converted
                         if (a.type == AccountType.EXPENSE && s.type == SplitType.DEBIT) exp += converted
                     }
@@ -2009,8 +2009,26 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     } ?: throw IllegalStateException("Cannot open selected file.")
                 }
 
+                val txnCurrCounts = parsedBook.transactions
+                    .asSequence()
+                    .map { it.currencyCode.trim() }
+                    .filter { it.isNotBlank() }
+                    .groupingBy { it }
+                    .eachCount()
                 val detectedBookCurrency = parsedBook.accounts
-                    .firstOrNull { !it.isPlaceholder && it.currency.isNotBlank() }?.currency
+                    .asSequence()
+                    .filter { !it.isPlaceholder && it.currency.isNotBlank() }
+                    .map { it.currency.trim() }
+                    .groupingBy { it }
+                    .eachCount()
+                    .entries
+                    .sortedWith(
+                        compareByDescending<Map.Entry<String, Int>> { it.value }
+                            .thenByDescending { txnCurrCounts[it.key] ?: 0 }
+                            .thenByDescending { if (SupportedCurrencies.isIso4217(it.key)) 1 else 0 }
+                    )
+                    .firstOrNull()?.key
+                    ?: parsedBook.detectedCurrencies.firstOrNull { SupportedCurrencies.isIso4217(it) }
                     ?: parsedBook.detectedCurrencies.firstOrNull()
                     ?: _activeBook.value.ledgerCurrency
 
@@ -3216,7 +3234,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         toAccountId: String,
         amountCents: Long,
         currencyCode: String = _inputCurrency.value,
-        transactionNumber: String = ""
+        transactionNumber: String = "",
+        amountMicros: Long = 0L
     ) {
         viewModelScope.launch {
             try {
@@ -3229,7 +3248,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     toAccountId = toAccountId,
                     amountCents = amountCents,
                     currencyCode = currencyCode,
-                    transactionNumber = transactionNumber
+                    transactionNumber = transactionNumber,
+                    amountMicros = amountMicros
                 )
                 markActiveBookDirty()
             } catch (e: IllegalArgumentException) {

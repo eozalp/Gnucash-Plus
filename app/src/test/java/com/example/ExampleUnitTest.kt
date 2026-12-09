@@ -3650,4 +3650,139 @@ class ExampleUnitTest {
         val reEditedDebit = reimported.splits.first { it.transactionId == editedBackdatedId && it.type == SplitType.DEBIT }
         assertEquals(42_500L, reEditedDebit.amountCents)
     }
+
+    @Test
+    fun highValueCurrency_tryToAltAndBack_preservesExact100TryWithoutRoundingTo124() {
+        val rates = mapOf("TRY" to 1.0, "ALT" to 6200.0)
+
+        // 100 TRY -> ALT -> TRY must stay exactly 100.00 TRY (not 124.00 TRY from 0.02 ALT rounding)
+        val try100Micros = CurrencyUtils.centsToMicros(10_000L) // 100_000_000 micros
+        val altMicros = CurrencyUtils.convertMicros(try100Micros, "TRY", "ALT", rates)
+        assertEquals(16_129L, altMicros) // 0.016129 ALT
+
+        val backToTryCents = CurrencyUtils.convertMicrosToCents(altMicros, "ALT", "TRY", rates)
+        assertEquals(10_000L, backToTryCents) // Exact 100.00 TRY!
+        assertEquals("100", CurrencyUtils.formatEditableMicros(CurrencyUtils.convertMicros(altMicros, "ALT", "TRY", rates), "TRY", rates))
+
+        // Smaller TRY amounts (10 TRY, 1 TRY) must also round-trip accurately through ALT
+        val altFor10Try = CurrencyUtils.convertMicros(CurrencyUtils.centsToMicros(1_000L), "TRY", "ALT", rates)
+        assertEquals(1_000L, CurrencyUtils.convertMicrosToCents(altFor10Try, "ALT", "TRY", rates))
+        val altFor1Try = CurrencyUtils.convertMicros(CurrencyUtils.centsToMicros(100L), "TRY", "ALT", rates)
+        assertEquals(100L, CurrencyUtils.convertMicrosToCents(altFor1Try, "ALT", "TRY", rates))
+
+        // Formatting must display full sub-cent precision for ALT and normal 2 decimals for TRY
+        val altFormatted = CurrencyUtils.formatMicros(altMicros, "ALT", java.util.Locale("tr", "TR"))
+        assertTrue("Expected 0,016129 in formatted ALT: $altFormatted", altFormatted.contains("0,016129"))
+
+        // GnuCash XML + GZIP export -> re-import round-trip must preserve 16129/1000000 ALT micro precision
+        val altAccId = com.example.data.repository.GnuCashRepository.newGnuCashGuid()
+        val expAccId = com.example.data.repository.GnuCashRepository.newGnuCashGuid()
+        val txnId = com.example.data.repository.GnuCashRepository.newGnuCashGuid()
+
+        val accounts = listOf(
+            com.example.data.local.AccountEntity(altAccId, "Altın Hesabı", AccountType.ASSET, null, "ALT", "#D97706", commoditySpace = "USER", commodityScu = 100),
+            com.example.data.local.AccountEntity(expAccId, "Market Alışverişi", AccountType.EXPENSE, null, "TRY", "#DC2626")
+        )
+        val txns = listOf(
+            com.example.data.local.TransactionEntity(txnId, "Market", 1765000000000L, currencyCode = "TRY", dateEntered = 1765000000000L)
+        )
+        val splitsByTxn = mapOf(
+            txnId to listOf(
+                com.example.data.local.SplitEntity(
+                    id = com.example.data.repository.GnuCashRepository.newGnuCashGuid(),
+                    transactionId = txnId,
+                    accountId = expAccId,
+                    amountCents = 10_000L,
+                    type = SplitType.DEBIT,
+                    currencyCode = "TRY",
+                    valueCents = 10_000L,
+                    amountMicros = 100_000_000L,
+                    valueMicros = 100_000_000L
+                ),
+                com.example.data.local.SplitEntity(
+                    id = com.example.data.repository.GnuCashRepository.newGnuCashGuid(),
+                    transactionId = txnId,
+                    accountId = altAccId,
+                    amountCents = 2L,
+                    type = SplitType.CREDIT,
+                    currencyCode = "ALT",
+                    valueCents = 10_000L,
+                    amountMicros = 16_129L,
+                    valueMicros = 100_000_000L
+                )
+            )
+        )
+
+        val xmlWriter = java.io.StringWriter()
+        com.example.data.repository.GnuCashRepository.writeExportToWriter(
+            format = com.example.data.repository.ExportFormat.GNUCASH_XML,
+            writer = xmlWriter,
+            accountsList = accounts,
+            accountsById = accounts.associateBy { it.id },
+            transactions = txns,
+            splitsByTxn = splitsByTxn,
+            bookId = "alt_precision_book"
+        )
+        val exportedXml = xmlWriter.toString()
+        assertTrue("Expected 1000000 fraction for ALT commodity", exportedXml.contains("<cmdty:fraction>1000000</cmdty:fraction>"))
+        assertTrue("Expected exact micro fraction -16129/1000000 in split:quantity", exportedXml.contains("<split:quantity>-16129/1000000</split:quantity>"))
+
+        val reimported = com.example.data.importexport.GnuCashImporter.parseStream(
+            inputStream = exportedXml.byteInputStream(Charsets.UTF_8),
+            fileName = "alt_precision.gnucash",
+            defaultCurrency = "TRY"
+        )
+        val reAltSplit = reimported.splits.first { it.accountId == altAccId }
+        assertEquals(SplitType.CREDIT, reAltSplit.type)
+        assertEquals(16_129L, reAltSplit.effectiveAmountMicros)
+        assertEquals(100_000_000L, reAltSplit.effectiveValueMicros)
+        assertEquals(10_000L, CurrencyUtils.convertMicrosToCents(reAltSplit.effectiveAmountMicros, "ALT", "TRY", rates))
+    }
+
+    @Test
+    fun gitSnapshotSerialization_preservesMicroUnitPrecisionForSubCentAltSplits() {
+        val txnId = com.example.data.repository.GnuCashRepository.newGnuCashGuid()
+        val split1 = com.example.data.local.SplitEntity(
+            id = com.example.data.repository.GnuCashRepository.newGnuCashGuid(),
+            transactionId = txnId,
+            accountId = "acc_alt",
+            amountCents = 2L,
+            type = SplitType.CREDIT,
+            currencyCode = "ALT",
+            valueCents = 2L,
+            amountMicros = 16_129L,
+            valueMicros = 16_129L
+        )
+        val splitRounded = split1.copy(amountMicros = 20_000L, valueMicros = 20_000L)
+        val txnEntity = com.example.data.local.TransactionEntity(txnId, "Altın Harcama", 1765000000000L, currencyCode = "ALT")
+        val snap = com.example.data.git.TransactionSnapshot(transaction = txnEntity, splits = listOf(split1))
+        val snapRounded = com.example.data.git.TransactionSnapshot(transaction = txnEntity, splits = listOf(splitRounded))
+        assertFalse(
+            "TransactionSnapshot.semanticallyEquals must distinguish 0.016129 ALT from 0.020000 ALT",
+            snap.semanticallyEquals(snapRounded)
+        )
+
+        val commit = com.example.data.git.LedgerCommit(
+            hash = "c_alt_micro",
+            parentHash = "",
+            timestampMs = 1765000000000L,
+            origin = com.example.data.git.CommitOrigin.LOCAL_EDIT,
+            message = "+ Altın Harcama",
+            ops = listOf(
+                com.example.data.git.LedgerDiffOp(
+                    entityKind = com.example.data.git.DiffEntityKind.TRANSACTION,
+                    entityId = txnId,
+                    opKind = com.example.data.git.DiffOpKind.ADD,
+                    summaryLabel = "Altın Harcama",
+                    beforeTxn = null,
+                    afterTxn = snap
+                )
+            )
+        )
+        val json = com.example.data.git.LedgerGitJson.commitToJsonString(commit)
+        val decoded = com.example.data.git.LedgerGitJson.commitFromJsonString(json)
+        val decodedSplit = decoded.ops.single().afterTxn!!.splits.single()
+        assertEquals(16_129L, decodedSplit.effectiveAmountMicros)
+        assertEquals(16_129L, decodedSplit.effectiveValueMicros)
+    }
 }

@@ -153,7 +153,7 @@ fun TransactionEditorScreen(
     ratesMap: Map<String, Double>,
     quickTemplates: List<QuickTxnTemplate> = emptyList(),
     onBack: () -> Unit,
-    onSaveSimple: (title: String, timestamp: Long, note: String, fromAccountId: String, toAccountId: String, amountCents: Long, currencyCode: String, transactionNumber: String) -> Unit,
+    onSaveSimple: (title: String, timestamp: Long, note: String, fromAccountId: String, toAccountId: String, amountCents: Long, currencyCode: String, transactionNumber: String, amountMicros: Long) -> Unit,
     onSaveSplits: (TransactionWithSplits) -> Unit,
     onSaveSchedule: (ScheduledTransaction) -> Unit
 ) {
@@ -178,16 +178,10 @@ fun TransactionEditorScreen(
     }
 
     val headerColor = resolveAccountHeaderBarColor(primaryAccount)
-    val txnCurrency = remember(editingTransaction, primaryAccount, ledgerCurrency) {
-        editingTransaction?.primaryCurrencyCode?.ifBlank { null }
-            ?: primaryAccount?.currency?.ifBlank { null }
-            ?: ledgerCurrency
-    }
     var activeInputCurrency by remember(inputCurrency, editingTransaction) {
         mutableStateOf(inputCurrency)
     }
     var showInputCurrencyMenu by remember { mutableStateOf(false) }
-    val currencySymbol = SupportedCurrencies.symbolFor(txnCurrency)
     val activeInputSymbol = SupportedCurrencies.symbolFor(activeInputCurrency).trim()
 
     // Determine initial transfer account & direction from editingTransaction or smart default
@@ -213,19 +207,35 @@ fun TransactionEditorScreen(
     var description by remember(editingTransaction) { mutableStateOf(editingTransaction?.title ?: "") }
     var descriptionFocused by remember { mutableStateOf(false) }
 
-    val initialAmountText = remember(editingTransaction, primaryAccount, inputCurrency) {
+    val initialAmountText = remember(editingTransaction, primaryAccount, inputCurrency, ratesMap) {
         if (editingTransaction != null) {
             val primarySplit = primaryAccount?.let { pa ->
                 editingTransaction.splits.firstOrNull { it.accountId == pa.id }
             } ?: editingTransaction.splits.firstOrNull()
-            val storedCents = primarySplit?.amountCents ?: editingTransaction.totalAmountCents
-            val storedCurr = primarySplit?.currencyCode ?: txnCurrency
-            val displayCents = if (storedCurr.equals(inputCurrency, ignoreCase = true)) {
-                storedCents
-            } else {
-                CurrencyUtils.convertCents(storedCents, storedCurr, inputCurrency, ratesMap)
+            val otherSplit = if (editingTransaction.splits.size == 2 && primarySplit != null) {
+                editingTransaction.splits.firstOrNull { it.id != primarySplit.id }
+            } else null
+
+            val txnCurr = editingTransaction.primaryCurrencyCode
+            val primarySplitCurr = primarySplit?.currencyCode?.ifBlank { txnCurr } ?: txnCurr
+
+            // Prefer exact un-converted currency match first (value in inputCurrency, primary split in inputCurrency,
+            // or counterparty split in inputCurrency for 2-split cross-currency txns), otherwise convert using exact micros.
+            val displayMicros = when {
+                primarySplit != null && txnCurr.equals(inputCurrency, ignoreCase = true) && primarySplit.effectiveValueMicros > 0L ->
+                    primarySplit.effectiveValueMicros
+                primarySplit != null && primarySplitCurr.equals(inputCurrency, ignoreCase = true) ->
+                    primarySplit.effectiveAmountMicros
+                otherSplit != null && otherSplit.currencyCode.equals(inputCurrency, ignoreCase = true) ->
+                    otherSplit.effectiveAmountMicros
+                primarySplit != null ->
+                    CurrencyUtils.convertMicros(primarySplit.effectiveAmountMicros, primarySplitCurr, inputCurrency, ratesMap)
+                else ->
+                    CurrencyUtils.convertMicros(editingTransaction.totalAmountMicros, txnCurr, inputCurrency, ratesMap)
             }
-            if (displayCents > 0L) InlineMathEvaluator.formatNumberClean(displayCents / 100.0) else ""
+            if (displayMicros > 0L) {
+                CurrencyUtils.formatEditableMicros(displayMicros, inputCurrency, ratesMap)
+            } else ""
         } else ""
     }
     var amountExpression by remember(editingTransaction) { mutableStateOf(initialAmountText) }
@@ -247,6 +257,21 @@ fun TransactionEditorScreen(
     val effectivePrimaryAccount = selectedPrimaryAccountId?.let { accountMap[it] } ?: primaryAccount
 
     var transferAccountId by remember(editingTransaction) { mutableStateOf(defaultTransferAccountId) }
+    val primaryCurr = effectivePrimaryAccount?.currency?.ifBlank { null } ?: ledgerCurrency
+    val transferCurr = accountMap[transferAccountId]?.currency?.ifBlank { null } ?: primaryCurr
+    val txnCurrency = remember(primaryCurr, transferCurr, activeInputCurrency) {
+        when {
+            primaryCurr.equals(transferCurr, ignoreCase = true) -> primaryCurr
+            activeInputCurrency.equals(primaryCurr, ignoreCase = true) -> primaryCurr
+            activeInputCurrency.equals(transferCurr, ignoreCase = true) -> transferCurr
+            else -> primaryCurr
+        }
+    }
+    val previewTargetCurr = when {
+        !activeInputCurrency.equals(primaryCurr, ignoreCase = true) -> primaryCurr
+        !activeInputCurrency.equals(transferCurr, ignoreCase = true) -> transferCurr
+        else -> null
+    }
     var timestampMs by remember(editingTransaction) { mutableLongStateOf(editingTransaction?.timestamp ?: System.currentTimeMillis()) }
     var txnNumber by remember(editingTransaction) { mutableStateOf(editingTransaction?.transactionNumber ?: "") }
     var notes by remember(editingTransaction) { mutableStateOf(editingTransaction?.note ?: "") }
@@ -301,7 +326,9 @@ fun TransactionEditorScreen(
                         EditableSplitRow(
                             id = s.id,
                             accountId = s.accountId,
-                            amountText = if (s.amountCents > 0L) InlineMathEvaluator.formatNumberClean(s.amountCents / 100.0) else "",
+                            amountText = if (s.effectiveAmountMicros > 0L) {
+                                CurrencyUtils.formatEditableMicros(s.effectiveAmountMicros, s.currencyCode, ratesMap)
+                            } else "",
                             type = s.type,
                             memo = s.memo
                         )
@@ -318,31 +345,40 @@ fun TransactionEditorScreen(
     var showTimePicker by remember { mutableStateOf(false) }
     var showRecurrenceDialog by remember { mutableStateOf(false) }
 
-    fun evaluateAmountCents(expr: String): Long {
+    fun evaluateAmountMicros(expr: String): Long {
         val trimmed = expr.trim()
         if (trimmed.isEmpty()) return 0L
         val direct = trimmed.replace(',', '.').toDoubleOrNull()
         val value = direct ?: InlineMathEvaluator.evaluateExpression(trimmed) ?: 0.0
-        return (abs(value) * 100.0).roundToLong()
+        return (abs(value) * CurrencyUtils.MICROS_PER_MAJOR.toDouble()).roundToLong()
     }
+
+    fun evaluateAmountCents(expr: String): Long =
+        CurrencyUtils.microsToCents(evaluateAmountMicros(expr))
 
     fun syncSimpleToSplitRows() {
         if (hasCustomMultiSplits && splitRows.size >= 2) return
-        val enteredCents = evaluateAmountCents(amountExpression)
-        val nativeCents = if (enteredCents > 0L) {
-            CurrencyUtils.convertCents(enteredCents, activeInputCurrency, txnCurrency, ratesMap)
-        } else 0L
-        val amtText = if (nativeCents > 0L) InlineMathEvaluator.formatNumberClean(nativeCents / 100.0) else ""
-        val pId = primaryAccount?.id ?: postableAccounts.firstOrNull()?.id.orEmpty()
+        val enteredMicros = evaluateAmountMicros(amountExpression)
+        val pId = effectivePrimaryAccount?.id ?: postableAccounts.firstOrNull()?.id.orEmpty()
         val tId = transferAccountId.ifBlank { postableAccounts.firstOrNull { it.id != pId }?.id.orEmpty() }
+        val pAccCurr = accountMap[pId]?.currency?.ifBlank { txnCurrency } ?: txnCurrency
+        val tAccCurr = accountMap[tId]?.currency?.ifBlank { txnCurrency } ?: txnCurrency
+        val pAmtText = if (enteredMicros > 0L) {
+            val pMicros = CurrencyUtils.convertMicros(enteredMicros, activeInputCurrency, pAccCurr, ratesMap)
+            CurrencyUtils.formatEditableMicros(pMicros, pAccCurr, ratesMap)
+        } else ""
+        val tAmtText = if (enteredMicros > 0L) {
+            val tMicros = CurrencyUtils.convertMicros(enteredMicros, activeInputCurrency, tAccCurr, ratesMap)
+            CurrencyUtils.formatEditableMicros(tMicros, tAccCurr, ratesMap)
+        } else ""
         val pType = if (isCreditOnPrimary) SplitType.CREDIT else SplitType.DEBIT
         val tType = if (pType == SplitType.DEBIT) SplitType.CREDIT else SplitType.DEBIT
         splitRows.clear()
         if (pId.isNotBlank()) {
-            splitRows.add(EditableSplitRow(GnuCashRepository.newGnuCashGuid(), pId, amtText, pType, ""))
+            splitRows.add(EditableSplitRow(GnuCashRepository.newGnuCashGuid(), pId, pAmtText, pType, ""))
         }
         if (tId.isNotBlank()) {
-            splitRows.add(EditableSplitRow(GnuCashRepository.newGnuCashGuid(), tId, amtText, tType, ""))
+            splitRows.add(EditableSplitRow(GnuCashRepository.newGnuCashGuid(), tId, tAmtText, tType, ""))
         }
         activeSplitCalcIndex = splitRows.lastIndex.coerceAtLeast(0)
     }
@@ -353,20 +389,23 @@ fun TransactionEditorScreen(
         if (hasCustomMultiSplits && splitRows.size >= 2) {
             val txnId = editingTransaction?.id ?: GnuCashRepository.newGnuCashGuid()
             val builtSplits = splitRows.mapNotNull { row ->
-                val cents = evaluateAmountCents(row.amountText)
-                if (row.accountId.isBlank() || cents <= 0L) null
+                val rowMicros = evaluateAmountMicros(row.amountText)
+                if (row.accountId.isBlank() || rowMicros <= 0L) null
                 else {
-                    val rowCurr = accountMap[row.accountId]?.currency ?: txnCurrency
-                    val valCents = CurrencyUtils.convertCents(cents, rowCurr, txnCurrency, ratesMap)
+                    val rowCurr = accountMap[row.accountId]?.currency?.ifBlank { txnCurrency } ?: txnCurrency
+                    val valMicros = if (rowCurr.equals(txnCurrency, ignoreCase = true)) rowMicros
+                    else CurrencyUtils.convertMicros(rowMicros, rowCurr, txnCurrency, ratesMap)
                     Split(
                         id = row.id.ifBlank { GnuCashRepository.newGnuCashGuid() },
                         transactionId = txnId,
                         accountId = row.accountId,
-                        amountCents = cents,
+                        amountCents = CurrencyUtils.microsToCents(rowMicros),
                         type = row.type,
                         currencyCode = rowCurr,
                         memo = row.memo.trim(),
-                        valueCents = if (rowCurr.equals(txnCurrency, ignoreCase = true)) cents else valCents
+                        valueCents = CurrencyUtils.microsToCents(valMicros),
+                        amountMicros = rowMicros,
+                        valueMicros = valMicros
                     )
                 }
             }
@@ -388,35 +427,39 @@ fun TransactionEditorScreen(
             return
         }
 
-        val enteredCents = evaluateAmountCents(amountExpression)
+        val enteredMicros = evaluateAmountMicros(amountExpression)
         val pId = effectivePrimaryAccount?.id ?: return
         val tId = transferAccountId.ifBlank { return }
-        if (enteredCents <= 0L || pId == tId) return
-
-        // Auto-convert from user's activeInputCurrency into the native ledger/account currency on save
-        val amountCents = CurrencyUtils.convertCents(enteredCents, activeInputCurrency, txnCurrency, ratesMap)
-            .coerceAtLeast(1L)
+        if (enteredMicros <= 0L || pId == tId) return
 
         // From = CREDIT account, To = DEBIT account
         val fromId = if (isCreditOnPrimary) pId else tId
         val toId = if (isCreditOnPrimary) tId else pId
 
+        val fromCurr = accountMap[fromId]?.currency?.ifBlank { txnCurrency } ?: txnCurrency
+        val toCurr = accountMap[toId]?.currency?.ifBlank { txnCurrency } ?: txnCurrency
+
+        // Direct single-hop conversion from (enteredMicros, activeInputCurrency) to each split currency
+        // avoids quantizing through an intermediate high-value currency (like ALT/XAU/BTC).
+        val fromMicros = CurrencyUtils.convertMicros(enteredMicros, activeInputCurrency, fromCurr, ratesMap)
+        val toMicros = CurrencyUtils.convertMicros(enteredMicros, activeInputCurrency, toCurr, ratesMap)
+        val (effectiveTxnCurr, effectiveValueMicros) = when {
+            fromCurr.equals(toCurr, ignoreCase = true) -> fromCurr to toMicros
+            activeInputCurrency.equals(toCurr, ignoreCase = true) -> toCurr to toMicros
+            activeInputCurrency.equals(fromCurr, ignoreCase = true) -> fromCurr to fromMicros
+            else -> toCurr to toMicros
+        }
+        val effectiveValueCents = CurrencyUtils.microsToCents(effectiveValueMicros)
+
         if (editingTransaction != null) {
             val txnId = editingTransaction.id
-            val fromCurr = accountMap[fromId]?.currency ?: txnCurrency
-            val toCurr = accountMap[toId]?.currency ?: txnCurrency
-            val fromQty = if (fromCurr.equals(txnCurrency, ignoreCase = true)) amountCents
-            else CurrencyUtils.convertCents(amountCents, txnCurrency, fromCurr, ratesMap)
-            val toQty = if (toCurr.equals(txnCurrency, ignoreCase = true)) amountCents
-            else CurrencyUtils.convertCents(amountCents, txnCurrency, toCurr, ratesMap)
-
             onSaveSplits(
                 editingTransaction.copy(
                     title = cleanTitle,
                     timestamp = timestampMs,
                     note = notes.trim(),
                     transactionNumber = txnNumber.trim(),
-                    currencyCode = txnCurrency,
+                    currencyCode = effectiveTxnCurr,
                     isRecurring = selectedRecurrence != null || editingTransaction.isRecurring,
                     recurrenceRule = selectedRecurrence?.name ?: editingTransaction.recurrenceRule,
                     splits = listOf(
@@ -424,19 +467,23 @@ fun TransactionEditorScreen(
                             id = GnuCashRepository.newGnuCashGuid(),
                             transactionId = txnId,
                             accountId = toId,
-                            amountCents = toQty,
+                            amountCents = CurrencyUtils.microsToCents(toMicros),
                             type = SplitType.DEBIT,
                             currencyCode = toCurr,
-                            valueCents = amountCents
+                            valueCents = effectiveValueCents,
+                            amountMicros = toMicros,
+                            valueMicros = effectiveValueMicros
                         ),
                         Split(
                             id = GnuCashRepository.newGnuCashGuid(),
                             transactionId = txnId,
                             accountId = fromId,
-                            amountCents = fromQty,
+                            amountCents = CurrencyUtils.microsToCents(fromMicros),
                             type = SplitType.CREDIT,
                             currencyCode = fromCurr,
-                            valueCents = amountCents
+                            valueCents = effectiveValueCents,
+                            amountMicros = fromMicros,
+                            valueMicros = effectiveValueMicros
                         )
                     )
                 )
@@ -448,9 +495,10 @@ fun TransactionEditorScreen(
                 notes.trim(),
                 fromId,
                 toId,
-                amountCents,
-                txnCurrency,
-                txnNumber.trim()
+                CurrencyUtils.microsToCents(enteredMicros),
+                activeInputCurrency,
+                txnNumber.trim(),
+                enteredMicros
             )
         }
 
@@ -464,8 +512,8 @@ fun TransactionEditorScreen(
                     nextRunDate = freq.nextRunDateFrom(timestampMs),
                     fromAccountId = fromId,
                     toAccountId = toId,
-                    amountCents = amountCents,
-                    currencyCode = txnCurrency,
+                    amountCents = effectiveValueCents.coerceAtLeast(1L),
+                    currencyCode = effectiveTxnCurr,
                     isEnabled = true,
                     note = notes.trim()
                 )
@@ -487,10 +535,18 @@ fun TransactionEditorScreen(
         // =====================================================================
         // MODE 2: FULL-SCREEN SPLIT EDITOR + 5x4 PILL CALCULATOR (Screenshot 8)
         // =====================================================================
-        val debitSumCents = splitRows.filter { it.type == SplitType.DEBIT }.sumOf { evaluateAmountCents(it.amountText) }
-        val creditSumCents = splitRows.filter { it.type == SplitType.CREDIT }.sumOf { evaluateAmountCents(it.amountText) }
-        val imbalanceCents = debitSumCents - creditSumCents
-        val isBalanced = imbalanceCents == 0L && debitSumCents > 0L
+        val debitSumMicros = splitRows.filter { it.type == SplitType.DEBIT }.sumOf { row ->
+            val m = evaluateAmountMicros(row.amountText)
+            val rowCurr = accountMap[row.accountId]?.currency?.ifBlank { txnCurrency } ?: txnCurrency
+            CurrencyUtils.convertMicros(m, rowCurr, txnCurrency, ratesMap)
+        }
+        val creditSumMicros = splitRows.filter { it.type == SplitType.CREDIT }.sumOf { row ->
+            val m = evaluateAmountMicros(row.amountText)
+            val rowCurr = accountMap[row.accountId]?.currency?.ifBlank { txnCurrency } ?: txnCurrency
+            CurrencyUtils.convertMicros(m, rowCurr, txnCurrency, ratesMap)
+        }
+        val imbalanceMicros = debitSumMicros - creditSumMicros
+        val isBalanced = abs(imbalanceMicros) <= CurrencyUtils.MICROS_PER_CENT && debitSumMicros > 0L
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -526,13 +582,15 @@ fun TransactionEditorScreen(
                         )
                         IconButton(
                             onClick = {
-                                val nextType = if (imbalanceCents > 0L) SplitType.CREDIT else SplitType.DEBIT
-                                val autoAmt = if (imbalanceCents != 0L) {
-                                    InlineMathEvaluator.formatNumberClean(abs(imbalanceCents) / 100.0)
-                                } else ""
+                                val nextType = if (imbalanceMicros > 0L) SplitType.CREDIT else SplitType.DEBIT
                                 val defaultAcc = postableAccounts.firstOrNull { acc ->
                                     splitRows.none { it.accountId == acc.id }
                                 }?.id ?: postableAccounts.firstOrNull()?.id.orEmpty()
+                                val defaultAccCurr = accountMap[defaultAcc]?.currency?.ifBlank { txnCurrency } ?: txnCurrency
+                                val autoAmt = if (imbalanceMicros != 0L) {
+                                    val targetMicros = CurrencyUtils.convertMicros(abs(imbalanceMicros), txnCurrency, defaultAccCurr, ratesMap)
+                                    CurrencyUtils.formatEditableMicros(targetMicros, defaultAccCurr, ratesMap)
+                                } else ""
                                 splitRows.add(
                                     EditableSplitRow(
                                         id = UUID.randomUUID().toString(),
@@ -554,11 +612,19 @@ fun TransactionEditorScreen(
                                 if (splitRows.size == 2) {
                                     val first = splitRows.first()
                                     val second = splitRows.last()
-                                    amountExpression = first.amountText
-                                    transferAccountId = if (first.accountId == primaryAccount?.id) second.accountId else first.accountId
-                                    isCreditOnPrimary = (if (first.accountId == primaryAccount?.id) first.type else second.type) == SplitType.CREDIT
+                                    val firstCurr = accountMap[first.accountId]?.currency?.ifBlank { txnCurrency } ?: txnCurrency
+                                    val firstMicros = evaluateAmountMicros(first.amountText)
+                                    val displayMicros = CurrencyUtils.convertMicros(firstMicros, firstCurr, activeInputCurrency, ratesMap)
+                                    amountExpression = if (displayMicros > 0L) {
+                                        CurrencyUtils.formatEditableMicros(displayMicros, activeInputCurrency, ratesMap)
+                                    } else ""
+                                    transferAccountId = if (first.accountId == effectivePrimaryAccount?.id) second.accountId else first.accountId
+                                    isCreditOnPrimary = (if (first.accountId == effectivePrimaryAccount?.id) first.type else second.type) == SplitType.CREDIT
                                 } else {
-                                    amountExpression = InlineMathEvaluator.formatNumberClean(debitSumCents / 100.0)
+                                    val displayMicros = CurrencyUtils.convertMicros(debitSumMicros, txnCurrency, activeInputCurrency, ratesMap)
+                                    amountExpression = if (displayMicros > 0L) {
+                                        CurrencyUtils.formatEditableMicros(displayMicros, activeInputCurrency, ratesMap)
+                                    } else ""
                                 }
                                 isSplitEditorMode = false
                             },
@@ -590,10 +656,10 @@ fun TransactionEditorScreen(
                         fontSize = 15.sp
                     )
                     Text(
-                        text = CurrencyUtils.formatCents(abs(imbalanceCents), txnCurrency, strings.language.locale),
-                        color = if (imbalanceCents == 0L) MaterialTheme.colorScheme.onSurface else ExpenseRed,
+                        text = CurrencyUtils.formatMicros(abs(imbalanceMicros), txnCurrency, strings.language.locale),
+                        color = if (isBalanced || imbalanceMicros == 0L) MaterialTheme.colorScheme.onSurface else ExpenseRed,
                         fontSize = 15.sp,
-                        fontWeight = if (imbalanceCents == 0L) FontWeight.Normal else FontWeight.Bold
+                        fontWeight = if (isBalanced || imbalanceMicros == 0L) FontWeight.Normal else FontWeight.Bold
                     )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
@@ -791,11 +857,19 @@ fun TransactionEditorScreen(
         }
 
         val canSave = if (hasCustomMultiSplits && splitRows.size >= 2) {
-            val d = splitRows.filter { it.type == SplitType.DEBIT }.sumOf { evaluateAmountCents(it.amountText) }
-            val c = splitRows.filter { it.type == SplitType.CREDIT }.sumOf { evaluateAmountCents(it.amountText) }
+            val d = splitRows.filter { it.type == SplitType.DEBIT }.sumOf { row ->
+                val m = evaluateAmountMicros(row.amountText)
+                val rowCurr = accountMap[row.accountId]?.currency?.ifBlank { txnCurrency } ?: txnCurrency
+                CurrencyUtils.convertMicros(m, rowCurr, txnCurrency, ratesMap)
+            }
+            val c = splitRows.filter { it.type == SplitType.CREDIT }.sumOf { row ->
+                val m = evaluateAmountMicros(row.amountText)
+                val rowCurr = accountMap[row.accountId]?.currency?.ifBlank { txnCurrency } ?: txnCurrency
+                CurrencyUtils.convertMicros(m, rowCurr, txnCurrency, ratesMap)
+            }
             d == c && d > 0L
         } else {
-            evaluateAmountCents(amountExpression) > 0L && effectivePrimaryAccount != null && transferAccountId.isNotBlank() && transferAccountId != effectivePrimaryAccount.id
+            evaluateAmountMicros(amountExpression) > 0L && effectivePrimaryAccount != null && transferAccountId.isNotBlank() && transferAccountId != effectivePrimaryAccount.id
         }
 
         val matchingPayees = remember(description, quickTemplates, descriptionFocused) {
@@ -966,10 +1040,10 @@ fun TransactionEditorScreen(
                                             )
                                         },
                                         onClick = {
-                                            val oldEntered = evaluateAmountCents(amountExpression)
-                                            if (oldEntered > 0L && !curr.code.equals(activeInputCurrency, ignoreCase = true)) {
-                                                val converted = CurrencyUtils.convertCents(oldEntered, activeInputCurrency, curr.code, ratesMap)
-                                                amountExpression = InlineMathEvaluator.formatNumberClean(converted / 100.0)
+                                            val oldEnteredMicros = evaluateAmountMicros(amountExpression)
+                                            if (oldEnteredMicros > 0L && !curr.code.equals(activeInputCurrency, ignoreCase = true)) {
+                                                val convertedMicros = CurrencyUtils.convertMicros(oldEnteredMicros, activeInputCurrency, curr.code, ratesMap)
+                                                amountExpression = CurrencyUtils.formatEditableMicros(convertedMicros, curr.code, ratesMap)
                                             }
                                             activeInputCurrency = curr.code
                                             showInputCurrencyMenu = false
@@ -1042,21 +1116,21 @@ fun TransactionEditorScreen(
                         }
                     }
 
-                    // Live FX Conversion Pill when entering in a different Input Currency
-                    if (!activeInputCurrency.equals(txnCurrency, ignoreCase = true)) {
-                        val previewEnteredCents = evaluateAmountCents(amountExpression)
-                        val previewSavedCents = if (previewEnteredCents > 0L) {
-                            CurrencyUtils.convertCents(previewEnteredCents, activeInputCurrency, txnCurrency, ratesMap)
+                    // Live FX Conversion Pill when entering in a currency different from either account
+                    if (previewTargetCurr != null) {
+                        val previewEnteredMicros = evaluateAmountMicros(amountExpression)
+                        val previewSavedMicros = if (previewEnteredMicros > 0L) {
+                            CurrencyUtils.convertMicros(previewEnteredMicros, activeInputCurrency, previewTargetCurr, ratesMap)
                         } else 0L
-                        val relRate = CurrencyUtils.rateRelativeTo(activeInputCurrency, txnCurrency, ratesMap)
-                        val rateText = "1 $activeInputCurrency = ${CurrencyUtils.formatRate(relRate, txnCurrency, strings.language.locale)}"
-                        val savedText = if (previewSavedCents > 0L) {
-                            val enteredFmt = CurrencyUtils.formatCents(previewEnteredCents, activeInputCurrency, strings.language.locale)
-                            val savedFmt = CurrencyUtils.formatCents(previewSavedCents, txnCurrency, strings.language.locale)
+                        val relRate = CurrencyUtils.rateRelativeTo(activeInputCurrency, previewTargetCurr, ratesMap)
+                        val rateText = "1 $activeInputCurrency = ${CurrencyUtils.formatRate(relRate, previewTargetCurr, strings.language.locale)}"
+                        val savedText = if (previewSavedMicros > 0L) {
+                            val enteredFmt = CurrencyUtils.formatMicros(previewEnteredMicros, activeInputCurrency, strings.language.locale)
+                            val savedFmt = CurrencyUtils.formatMicros(previewSavedMicros, previewTargetCurr, strings.language.locale)
                             "$enteredFmt ≈ $savedFmt · $rateText"
                         } else {
-                            if (isTr) "⇄ Otomatik çeviri → $txnCurrency · $rateText"
-                            else "⇄ Auto-converts → $txnCurrency · $rateText"
+                            if (isTr) "⇄ Otomatik çeviri → $previewTargetCurr · $rateText"
+                            else "⇄ Auto-converts → $previewTargetCurr · $rateText"
                         }
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),

@@ -502,9 +502,11 @@ object GnuCashImporter {
                                 if (splitAccountId.isNotBlank()) {
                                     val effectiveValueStr = splitValueStr.ifBlank { splitQuantityStr }
                                     val effectiveQtyStr = splitQuantityStr.ifBlank { splitValueStr }
+                                    val signedValueMicros = parseGnuCashFractionToMicros(effectiveValueStr)
+                                    val signedQtyMicros = parseGnuCashFractionToMicros(effectiveQtyStr)
                                     val signedValueCents = parseGnuCashFractionToCents(effectiveValueStr)
                                     val signedQtyCents = parseGnuCashFractionToCents(effectiveQtyStr)
-                                    val signReference = if (signedValueCents != 0L) signedValueCents else signedQtyCents
+                                    val signReference = if (signedValueMicros != 0L) signedValueMicros else signedQtyMicros
                                     currentTxnSplits.add(
                                         SplitEntity(
                                             id = splitId.ifBlank { UUID.randomUUID().toString() },
@@ -516,7 +518,9 @@ object GnuCashImporter {
                                             memo = splitMemo,
                                             reconciledState = splitReconciled,
                                             valueCents = abs(signedValueCents),
-                                            action = splitAction
+                                            action = splitAction,
+                                            amountMicros = abs(signedQtyMicros),
+                                            valueMicros = abs(signedValueMicros)
                                         )
                                     )
                                 }
@@ -818,9 +822,11 @@ object GnuCashImporter {
                     val qtyNum = c.getLong(8)
                     val qtyDen = c.getLong(9).takeIf { it != 0L } ?: 100L
 
+                    val signedValueMicros = scaleFractionToMicros(valNum, valDen)
+                    val signedQtyMicros = scaleFractionToMicros(qtyNum, qtyDen)
                     val signedValueCents = scaleFractionToCents(valNum, valDen)
                     val signedQtyCents = scaleFractionToCents(qtyNum, qtyDen)
-                    val signRef = if (signedValueCents != 0L) signedValueCents else signedQtyCents
+                    val signRef = if (signedValueMicros != 0L) signedValueMicros else signedQtyMicros
                     validTxnIds.add(txGuid)
                     validSplits.add(
                         SplitEntity(
@@ -833,7 +839,9 @@ object GnuCashImporter {
                             memo = memo,
                             reconciledState = rec,
                             valueCents = abs(signedValueCents),
-                            action = action
+                            action = action,
+                            amountMicros = abs(signedQtyMicros),
+                            valueMicros = abs(signedValueMicros)
                         )
                     )
                 }
@@ -921,6 +929,14 @@ object GnuCashImporter {
         if (den == 100L) return num
         if (den == 1L) return num * 100L
         return ((num.toDouble() / den.toDouble()) * 100.0).roundToLong()
+    }
+
+    internal fun scaleFractionToMicros(num: Long, den: Long): Long {
+        if (den == 0L) return 0L
+        if (den == 1_000_000L) return num
+        if (den == 100L) return num * 10_000L
+        if (den == 1L) return num * 1_000_000L
+        return ((num.toDouble() / den.toDouble()) * 1_000_000.0).roundToLong()
     }
 
     private fun normalizeCommoditySpace(raw: String): String {
@@ -1398,7 +1414,29 @@ object GnuCashImporter {
         return parseDecimalToSignedCents(trimmed)
     }
 
+    internal fun parseGnuCashFractionToMicros(raw: String): Long {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return 0L
+        val slash = trimmed.indexOf('/')
+        if (slash > 0) {
+            val num = trimmed.substring(0, slash).trim().toLongOrNull() ?: return 0L
+            val den = trimmed.substring(slash + 1).trim().toLongOrNull() ?: 100L
+            return scaleFractionToMicros(num, den)
+        }
+        return parseDecimalToSignedMicros(trimmed)
+    }
+
     internal fun parseDecimalToSignedCents(raw: String): Long {
+        val d = parseCleanDecimalOrNull(raw) ?: return 0L
+        return (d * 100.0).roundToLong()
+    }
+
+    internal fun parseDecimalToSignedMicros(raw: String): Long {
+        val d = parseCleanDecimalOrNull(raw) ?: return 0L
+        return (d * 1_000_000.0).roundToLong()
+    }
+
+    private fun parseCleanDecimalOrNull(raw: String): Double? {
         val cleaned = raw
             .replace("₺", "")
             .replace("$", "")
@@ -1406,7 +1444,7 @@ object GnuCashImporter {
             .replace("£", "")
             .replace(" ", "")
             .trim()
-        if (cleaned.isEmpty()) return 0L
+        if (cleaned.isEmpty()) return null
         val normalized = if (cleaned.contains(',') && cleaned.contains('.')) {
             if (cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')) {
                 cleaned.replace(".", "").replace(',', '.')
@@ -1418,8 +1456,7 @@ object GnuCashImporter {
         } else {
             cleaned
         }
-        val d = normalized.toDoubleOrNull() ?: return 0L
-        return (d * 100.0).roundToLong()
+        return normalized.toDoubleOrNull()
     }
 
     private fun splitCsvLine(line: String): List<String> {

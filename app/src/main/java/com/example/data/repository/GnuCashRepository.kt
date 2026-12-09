@@ -611,11 +611,12 @@ class GnuCashRepository(
             baseCurrencyFlow
         ) { accountEntities, splits, ratesList, baseCurrency ->
         val ratesMap = ratesList.associate { it.currencyCode to it.rateToTry }
-        val directBalances = computeDirectBalances(accountEntities, splits, ratesMap)
+        val directBalancesMicros = computeDirectBalancesMicros(accountEntities, splits, ratesMap)
 
         val baseAccounts = accountEntities.map { entity ->
-            val direct = directBalances[entity.id] ?: 0L
-            val directBase = CurrencyUtils.convertCents(direct, entity.currency, baseCurrency, ratesMap)
+            val directMicros = directBalancesMicros[entity.id] ?: 0L
+            val direct = CurrencyUtils.microsToCents(directMicros)
+            val directBase = CurrencyUtils.convertMicrosToCents(directMicros, entity.currency, baseCurrency, ratesMap)
             Account(
                 id = entity.id,
                 name = entity.name,
@@ -698,11 +699,12 @@ class GnuCashRepository(
             baseCurrencyFlow
         ) { accountEntities, splits, ratesList, baseCurrency ->
         val ratesMap = ratesList.associate { it.currencyCode to it.rateToTry }
-        val directBalances = computeDirectBalances(accountEntities, splits, ratesMap)
+        val directBalancesMicros = computeDirectBalancesMicros(accountEntities, splits, ratesMap)
 
         accountEntities.map { entity ->
-            val direct = directBalances[entity.id] ?: 0L
-            val directBase = CurrencyUtils.convertCents(direct, entity.currency, baseCurrency, ratesMap)
+            val directMicros = directBalancesMicros[entity.id] ?: 0L
+            val direct = CurrencyUtils.microsToCents(directMicros)
+            val directBase = CurrencyUtils.convertMicrosToCents(directMicros, entity.currency, baseCurrency, ratesMap)
             Account(
                 id = entity.id,
                 name = entity.name,
@@ -726,7 +728,7 @@ class GnuCashRepository(
         }
     }.flowOn(Dispatchers.Default)
 
-    private fun computeDirectBalances(
+    private fun computeDirectBalancesMicros(
         accountEntities: List<AccountEntity>,
         splits: List<SplitEntity>,
         ratesMap: Map<String, Double>
@@ -736,17 +738,17 @@ class GnuCashRepository(
         for (split in splits) {
             val acc = accountMap[split.accountId] ?: continue
             val current = directBalances.getOrDefault(acc.id, 0L)
-            val amountInAccountCurrency = CurrencyUtils.convertCents(
-                split.amountCents,
+            val amountInAccountCurrencyMicros = CurrencyUtils.convertMicros(
+                split.effectiveAmountMicros,
                 split.currencyCode,
                 acc.currency,
                 ratesMap
             )
             val isNormalDebit = acc.type.normalBalance == BalanceSide.DEBIT
             val delta = if (isNormalDebit) {
-                if (split.type == SplitType.DEBIT) amountInAccountCurrency else -amountInAccountCurrency
+                if (split.type == SplitType.DEBIT) amountInAccountCurrencyMicros else -amountInAccountCurrencyMicros
             } else {
-                if (split.type == SplitType.CREDIT) amountInAccountCurrency else -amountInAccountCurrency
+                if (split.type == SplitType.CREDIT) amountInAccountCurrencyMicros else -amountInAccountCurrencyMicros
             }
             directBalances[acc.id] = current + delta
         }
@@ -772,7 +774,9 @@ class GnuCashRepository(
                         memo = s.memo,
                         reconciledState = s.reconciledState,
                         valueCents = s.valueCents,
-                        action = s.action
+                        action = s.action,
+                        amountMicros = s.amountMicros,
+                        valueMicros = s.valueMicros
                     )
                 } ?: emptyList()
 
@@ -953,9 +957,11 @@ class GnuCashRepository(
         toAccountId: String,
         amountCents: Long,
         currencyCode: String = SupportedCurrencies.DEFAULT_CODE,
-        transactionNumber: String = ""
+        transactionNumber: String = "",
+        amountMicros: Long = 0L
     ) = withContext(Dispatchers.IO) {
-        require(amountCents > 0L) { "Transfer amount must be positive." }
+        val inputMicros = if (amountMicros > 0L) amountMicros else CurrencyUtils.centsToMicros(amountCents)
+        require(inputMicros > 0L) { "Transfer amount must be positive." }
         require(fromAccountId.isNotBlank() && toAccountId.isNotBlank()) { "Source and destination accounts are required." }
         require(fromAccountId != toAccountId) { "Source and destination accounts must be different." }
 
@@ -965,19 +971,22 @@ class GnuCashRepository(
         val fromCurr = fromAcc?.currency?.ifBlank { currencyCode } ?: currencyCode
         val toCurr = toAcc?.currency?.ifBlank { currencyCode } ?: currencyCode
 
-        val toAmountCents = CurrencyUtils.convertCents(amountCents, currencyCode, toCurr, ratesMap)
-        val fromAmountCents = CurrencyUtils.convertCents(amountCents, currencyCode, fromCurr, ratesMap)
+        val toAmountMicros = CurrencyUtils.convertMicros(inputMicros, currencyCode, toCurr, ratesMap)
+        val fromAmountMicros = CurrencyUtils.convertMicros(inputMicros, currencyCode, fromCurr, ratesMap)
+        val toAmountCents = CurrencyUtils.microsToCents(toAmountMicros)
+        val fromAmountCents = CurrencyUtils.microsToCents(fromAmountMicros)
 
         // GnuCash compatibility guard:
         // When user enters an amount in an external Input Currency (e.g. USD or custom BTC)
         // for two accounts sharing a native currency (e.g. TRY -> TRY), automatically convert
         // and persist natively in the accounts' currency so the .gnucash ledger stays 100% pure.
-        val (effectiveTxnCurrency, effectiveValueCents) = when {
-            fromCurr.equals(toCurr, ignoreCase = true) -> fromCurr to toAmountCents
-            currencyCode.equals(toCurr, ignoreCase = true) -> toCurr to toAmountCents
-            currencyCode.equals(fromCurr, ignoreCase = true) -> fromCurr to fromAmountCents
-            else -> toCurr to toAmountCents
+        val (effectiveTxnCurrency, effectiveValueMicros) = when {
+            fromCurr.equals(toCurr, ignoreCase = true) -> fromCurr to toAmountMicros
+            currencyCode.equals(toCurr, ignoreCase = true) -> toCurr to toAmountMicros
+            currencyCode.equals(fromCurr, ignoreCase = true) -> fromCurr to fromAmountMicros
+            else -> toCurr to toAmountMicros
         }
+        val effectiveValueCents = CurrencyUtils.microsToCents(effectiveValueMicros)
         val nowMs = System.currentTimeMillis()
 
         val splits = listOf(
@@ -990,7 +999,9 @@ class GnuCashRepository(
                 currencyCode = toCurr,
                 memo = note,
                 reconciledState = "n",
-                valueCents = effectiveValueCents
+                valueCents = effectiveValueCents,
+                amountMicros = toAmountMicros,
+                valueMicros = effectiveValueMicros
             ),
             Split(
                 id = newGnuCashGuid(),
@@ -1001,7 +1012,9 @@ class GnuCashRepository(
                 currencyCode = fromCurr,
                 memo = note,
                 reconciledState = "n",
-                valueCents = effectiveValueCents
+                valueCents = effectiveValueCents,
+                amountMicros = fromAmountMicros,
+                valueMicros = effectiveValueMicros
             )
         )
         saveTransaction(
@@ -1028,7 +1041,10 @@ class GnuCashRepository(
         require(txn.splits.size >= 2) {
             "Double-entry violation: a transaction must have at least 2 splits."
         }
-        require(txn.splits.all { it.amountCents >= 0L && it.valueCents >= 0L }) {
+        require(txn.splits.all {
+            it.amountCents >= 0L && it.valueCents >= 0L &&
+                it.effectiveAmountMicros >= 0L && it.effectiveValueMicros >= 0L
+        }) {
             "Split amounts and values must be non-negative."
         }
         require(txn.isBalanced) {
@@ -1041,17 +1057,21 @@ class GnuCashRepository(
         val nowMs = System.currentTimeMillis()
 
         val splitEntities = txn.splits.map { s ->
+            val amtMicros = s.effectiveAmountMicros
+            val valMicros = s.effectiveValueMicros
             SplitEntity(
                 id = if (s.id.isBlank()) newGnuCashGuid() else s.id,
                 transactionId = txn.id,
                 accountId = s.accountId,
-                amountCents = s.amountCents,
+                amountCents = if (s.amountCents > 0L) s.amountCents else CurrencyUtils.microsToCents(amtMicros),
                 type = s.type,
                 currencyCode = s.currencyCode,
                 memo = s.memo,
                 reconciledState = s.reconciledState,
-                valueCents = s.valueCents,
-                action = s.action
+                valueCents = if (s.valueCents > 0L) s.valueCents else CurrencyUtils.microsToCents(valMicros),
+                action = s.action,
+                amountMicros = amtMicros,
+                valueMicros = valMicros
             )
         }
         val candidateEntity = TransactionEntity(
@@ -1818,10 +1838,39 @@ class GnuCashRepository(
                         }
                     }
 
-                    val bookCurrency = orderedAccounts.firstOrNull { it.currency.isNotBlank() }?.currency
+                    val bookCurrency = orderedAccounts
+                        .asSequence()
+                        .map { it.currency.trim() }
+                        .filter { it.isNotBlank() }
+                        .groupingBy { it }
+                        .eachCount()
+                        .entries
+                        .sortedWith(
+                            compareByDescending<Map.Entry<String, Int>> { it.value }
+                                .thenByDescending { if (SupportedCurrencies.isIso4217(it.key)) 1 else 0 }
+                        )
+                        .firstOrNull()?.key
                         ?: exportableTransactions.firstOrNull { it.first.currencyCode.isNotBlank() }?.first?.currencyCode
                         ?: SupportedCurrencies.DEFAULT_CODE
                     val usedAccountCurrencies = orderedAccounts.map { it.currency.uppercase(Locale.US) }.toHashSet()
+
+                    // Detect accounts/currencies carrying sub-cent micro-unit splits (e.g. ALT/XAU/BTC)
+                    // so exported GnuCash XML preserves exact 6-decimal fractions without 2-decimal rounding loss.
+                    val subCentAccounts = HashSet<String>()
+                    val subCentCurrencies = HashSet<String>()
+                    for ((txn, txnSplits) in exportableTransactions) {
+                        val txnCurr = txn.currencyCode.ifBlank { bookCurrency }
+                        for (split in txnSplits) {
+                            if (split.effectiveAmountMicros % CurrencyUtils.MICROS_PER_CENT != 0L) {
+                                subCentAccounts.add(split.accountId)
+                                val accCurr = nonRootById[split.accountId]?.currency?.ifBlank { txnCurr } ?: txnCurr
+                                subCentCurrencies.add(accCurr.uppercase(Locale.US))
+                            }
+                            if (split.effectiveValueMicros % CurrencyUtils.MICROS_PER_CENT != 0L) {
+                                subCentCurrencies.add(txnCurr.uppercase(Locale.US))
+                            }
+                        }
+                    }
 
                     // Filter historical prices strictly so commodity != currency, dates/rates are valid,
                     // and non-ISO custom view/input currencies never pollute GnuCash's ISO4217 pricedb
@@ -1911,10 +1960,15 @@ class GnuCashRepository(
 
                     for ((space, id) in commodities) {
                         if (hitLimit()) return true
-                        val fraction = if (space == "CURRENCY") {
+                        val baseFraction = if (space == "CURRENCY") {
                             currencyFraction(id)
                         } else {
                             commodityScuMap[space to id] ?: 100
+                        }
+                        val fraction = if (id.uppercase(Locale.US) in subCentCurrencies) {
+                            maxOf(baseFraction, 1_000_000)
+                        } else {
+                            baseFraction
                         }
                         writer.write("    <gnc:commodity version=\"2.0.0\">\n")
                         writer.write("      <cmdty:space>${xmlEscape(space)}</cmdty:space>\n")
@@ -1985,7 +2039,12 @@ class GnuCashRepository(
                         val gncType = sanitizeGnuCashAccountType(acc.gnuCashType, acc.type)
                         val space = normalizeCommoditySpace(acc.commoditySpace)
                         val accCurrency = acc.currency.ifBlank { bookCurrency }
-                        val scu = if (acc.commodityScu > 0) acc.commodityScu else currencyFraction(accCurrency)
+                        val baseScu = if (acc.commodityScu > 0) acc.commodityScu else currencyFraction(accCurrency)
+                        val scu = if (acc.id in subCentAccounts || accCurrency.uppercase(Locale.US) in subCentCurrencies) {
+                            maxOf(baseScu, 1_000_000)
+                        } else {
+                            baseScu
+                        }
                         val gncColor = formatGnuCashRgbColor(acc.colorHex)
 
                         writer.write("    <gnc:account version=\"2.0.0\">\n")
@@ -2040,7 +2099,14 @@ class GnuCashRepository(
                         if (hitLimit()) return true
                         val txnGuid = toGnuCashGuid(txn.id)
                         val txnCurrency = txn.currencyCode.ifBlank { bookCurrency }
-                        val txnFraction = currencyFraction(txnCurrency)
+                        val txnNeedsMicro = txnSplits.any {
+                            it.effectiveValueMicros % CurrencyUtils.MICROS_PER_CENT != 0L
+                        }
+                        val txnFraction = if (txnNeedsMicro || txnCurrency.uppercase(Locale.US) in subCentCurrencies) {
+                            maxOf(currencyFraction(txnCurrency), 1_000_000)
+                        } else {
+                            currencyFraction(txnCurrency)
+                        }
                         val postedDate = Date(txn.timestamp)
                         val enteredDate = Date(if (txn.dateEntered > 0L) txn.dateEntered else txn.timestamp)
                         val postedDateOnly = dateFormat.format(postedDate)
@@ -2081,11 +2147,18 @@ class GnuCashRepository(
                             val splitGuid = toGnuCashGuid(split.id)
                             val splitAccGuid = toGnuCashGuid(split.accountId)
                             val splitAcc = nonRootById[split.accountId]
-                            val splitAccScu = splitAcc?.commodityScu?.takeIf { it > 0 }
-                                ?: currencyFraction(splitAcc?.currency?.ifBlank { txnCurrency } ?: txnCurrency)
-                            val effectiveValueCents = if (split.valueCents > 0L) split.valueCents else split.amountCents
-                            val valueStr = formatCentsAsGnuCashFraction(sign * effectiveValueCents, txnFraction)
-                            val qtyStr = formatCentsAsGnuCashFraction(sign * split.amountCents, splitAccScu)
+                            val splitAccCurr = splitAcc?.currency?.ifBlank { txnCurrency } ?: txnCurrency
+                            val baseSplitScu = splitAcc?.commodityScu?.takeIf { it > 0 }
+                                ?: currencyFraction(splitAccCurr)
+                            val splitNeedsMicro = split.effectiveAmountMicros % CurrencyUtils.MICROS_PER_CENT != 0L
+                            val splitAccScu = if (splitNeedsMicro || split.accountId in subCentAccounts || splitAccCurr.uppercase(Locale.US) in subCentCurrencies) {
+                                maxOf(baseSplitScu, 1_000_000)
+                            } else {
+                                baseSplitScu
+                            }
+                            val effectiveValueMicros = if (split.effectiveValueMicros > 0L) split.effectiveValueMicros else split.effectiveAmountMicros
+                            val valueStr = formatMicrosAsGnuCashFraction(sign * effectiveValueMicros, txnFraction)
+                            val qtyStr = formatMicrosAsGnuCashFraction(sign * split.effectiveAmountMicros, splitAccScu)
 
                             writer.write("        <trn:split>\n")
                             writer.write("          <split:id type=\"guid\">$splitGuid</split:id>\n")
@@ -2124,14 +2197,18 @@ class GnuCashRepository(
             else -> 100
         }
 
-        private fun formatCentsAsGnuCashFraction(signedCents: Long, denominator: Int): String {
+        private fun formatMicrosAsGnuCashFraction(signedMicros: Long, denominator: Int): String {
             val den = denominator.coerceAtLeast(1)
-            if (den == 100) return "$signedCents/100"
+            if (den == 1_000_000) return "$signedMicros/1000000"
+            if (den == 100) {
+                val cents = CurrencyUtils.microsToCents(signedMicros)
+                return "$cents/100"
+            }
             if (den == 1) {
-                val rounded = kotlin.math.round(signedCents / 100.0).toLong()
+                val rounded = kotlin.math.round(signedMicros / 1_000_000.0).toLong()
                 return "$rounded/1"
             }
-            val scaled = kotlin.math.round((signedCents / 100.0) * den).toLong()
+            val scaled = kotlin.math.round((signedMicros / 1_000_000.0) * den).toLong()
             return "$scaled/$den"
         }
 

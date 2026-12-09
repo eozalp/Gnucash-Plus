@@ -182,24 +182,25 @@ fun AccountRegisterScreen(
         val chronological = accountTransactions.sortedWith(
             compareBy<TransactionWithSplits> { it.timestamp }.thenBy { it.id }
         )
-        var runningNative = 0L
+        var runningNativeMicros = 0L
         val result = HashMap<String, Long>(chronological.size)
         for (txn in chronological) {
             val accSplits = txn.splits.filter { it.accountId == account.id }
-            val netDebitMinusCredit = accSplits.sumOf { s ->
-                if (s.type == SplitType.DEBIT) s.amountCents else -s.amountCents
+            val netDebitMinusCreditMicros = accSplits.sumOf { s ->
+                val m = CurrencyUtils.convertMicros(s.effectiveAmountMicros, s.currencyCode, account.currency, ratesMap)
+                if (s.type == SplitType.DEBIT) m else -m
             }
             val normalDelta = if (account.type.normalBalance == BalanceSide.DEBIT) {
-                netDebitMinusCredit
+                netDebitMinusCreditMicros
             } else {
-                -netDebitMinusCredit
+                -netDebitMinusCreditMicros
             }
-            runningNative += normalDelta
+            runningNativeMicros += normalDelta
             val converted = if (account.currency.equals(baseCurrency, ignoreCase = true)) {
-                runningNative
+                CurrencyUtils.microsToCents(runningNativeMicros)
             } else {
-                val mag = CurrencyUtils.convertCents(abs(runningNative), account.currency, baseCurrency, ratesMap)
-                if (runningNative < 0L) -mag else mag
+                val mag = CurrencyUtils.convertMicrosToCents(abs(runningNativeMicros), account.currency, baseCurrency, ratesMap)
+                if (runningNativeMicros < 0L) -mag else mag
             }
             result[txn.id] = converted
         }
@@ -955,23 +956,23 @@ private fun GnuCashTransactionCard(
     val splitSummary = remember(transaction, contextAccount) {
         val accSplits = transaction.splits.filter { it.accountId == contextAccount.id }
         val otherSplits = transaction.splits.filter { it.accountId != contextAccount.id }
-        val signedCents = computeAccountRegisterDisplayCents(transaction, contextAccount)
+        val signedMicros = computeAccountRegisterDisplayMicros(transaction, contextAccount)
         val splitCurr = accSplits.firstOrNull()?.currencyCode ?: contextAccount.currency
-        Triple(otherSplits, signedCents, splitCurr)
+        Triple(otherSplits, signedMicros, splitCurr)
     }
     val otherSplits = splitSummary.first
-    val signedDisplayCents = splitSummary.second
+    val signedDisplayMicros = splitSummary.second
     val splitCurrency = splitSummary.third
 
-    val convertedViewCents = remember(signedDisplayCents, splitCurrency, viewCurrency, ratesMap) {
+    val convertedViewCents = remember(signedDisplayMicros, splitCurrency, viewCurrency, ratesMap) {
         if (splitCurrency.equals(viewCurrency, ignoreCase = true)) {
-            signedDisplayCents
+            CurrencyUtils.microsToCents(signedDisplayMicros)
         } else {
-            val mag = CurrencyUtils.convertCents(abs(signedDisplayCents), splitCurrency, viewCurrency, ratesMap)
-            if (signedDisplayCents < 0L) -mag else mag
+            val mag = CurrencyUtils.convertMicrosToCents(abs(signedDisplayMicros), splitCurrency, viewCurrency, ratesMap)
+            if (signedDisplayMicros < 0L) -mag else mag
         }
     }
-    val showNativeSubtitle = !splitCurrency.equals(viewCurrency, ignoreCase = true) && signedDisplayCents != 0L
+    val showNativeSubtitle = !splitCurrency.equals(viewCurrency, ignoreCase = true) && signedDisplayMicros != 0L
     val amountColor = when {
         convertedViewCents < 0L -> ExpenseRed
         convertedViewCents > 0L -> IncomeGreen
@@ -994,16 +995,21 @@ private fun GnuCashTransactionCard(
         }
     }
 
-    val formattedAmount = remember(convertedViewCents, viewCurrency, language) {
-        val absFormatted = CurrencyUtils.formatCents(abs(convertedViewCents), viewCurrency, language.locale)
-        if (convertedViewCents < 0L) "-$absFormatted" else absFormatted
+    val formattedAmount = remember(convertedViewCents, signedDisplayMicros, splitCurrency, viewCurrency, language) {
+        if (splitCurrency.equals(viewCurrency, ignoreCase = true) && abs(signedDisplayMicros) % CurrencyUtils.MICROS_PER_CENT != 0L) {
+            val absFormatted = CurrencyUtils.formatMicros(abs(signedDisplayMicros), viewCurrency, language.locale)
+            if (signedDisplayMicros < 0L) "-$absFormatted" else absFormatted
+        } else {
+            val absFormatted = CurrencyUtils.formatCents(abs(convertedViewCents), viewCurrency, language.locale)
+            if (convertedViewCents < 0L) "-$absFormatted" else absFormatted
+        }
     }.maskIfPrivate(hideBalances)
 
-    val formattedNativeAmount = remember(signedDisplayCents, splitCurrency, language, showNativeSubtitle) {
+    val formattedNativeAmount = remember(signedDisplayMicros, splitCurrency, language, showNativeSubtitle) {
         if (!showNativeSubtitle) ""
         else {
-            val absFormatted = CurrencyUtils.formatCents(abs(signedDisplayCents), splitCurrency, language.locale)
-            if (signedDisplayCents < 0L) "-$absFormatted" else absFormatted
+            val absFormatted = CurrencyUtils.formatMicros(abs(signedDisplayMicros), splitCurrency, language.locale)
+            if (signedDisplayMicros < 0L) "-$absFormatted" else absFormatted
         }
     }.maskIfPrivate(hideBalances)
 
@@ -1174,13 +1180,13 @@ private fun GnuCashTransactionCard(
     }
 }
 
-private fun computeAccountRegisterDisplayCents(
+private fun computeAccountRegisterDisplayMicros(
     transaction: TransactionWithSplits,
     contextAccount: Account
 ): Long {
     val accountSplits = transaction.splits.filter { it.accountId == contextAccount.id }
     val netDebitMinusCredit = accountSplits.sumOf { s ->
-        if (s.type == SplitType.DEBIT) s.amountCents else -s.amountCents
+        if (s.type == SplitType.DEBIT) s.effectiveAmountMicros else -s.effectiveAmountMicros
     }
     return when (contextAccount.type) {
         AccountType.EXPENSE -> -netDebitMinusCredit
@@ -1221,13 +1227,13 @@ private fun groupRegisterTransactionsByDay(
             else -> displayFmt.format(Date(list.first().timestamp))
         }
         val dailyNet = list.sumOf { txn ->
-            val signed = computeAccountRegisterDisplayCents(txn, contextAccount)
+            val signedMicros = computeAccountRegisterDisplayMicros(txn, contextAccount)
             val splitCurr = txn.splits.firstOrNull { it.accountId == contextAccount.id }?.currencyCode ?: contextAccount.currency
             if (splitCurr.equals(viewCurrency, ignoreCase = true)) {
-                signed
+                CurrencyUtils.microsToCents(signedMicros)
             } else {
-                val mag = CurrencyUtils.convertCents(abs(signed), splitCurr, viewCurrency, ratesMap)
-                if (signed < 0L) -mag else mag
+                val mag = CurrencyUtils.convertMicrosToCents(abs(signedMicros), splitCurr, viewCurrency, ratesMap)
+                if (signedMicros < 0L) -mag else mag
             }
         }
         RegisterDayGroup(

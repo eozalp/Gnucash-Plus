@@ -50,7 +50,7 @@ data class TransactionSnapshot(
 
     private fun SplitEntity.semanticTuple(): String {
         val normAccId = GnuCashRepository.toGnuCashGuid(accountId)
-        return "${normAccId}|${type.name}|${amountCents}|${valueCents}|${currencyCode.uppercase()}|${memo.trim()}|${reconciledState}|${action.trim()}"
+        return "${normAccId}|${type.name}|${effectiveAmountMicros}|${effectiveValueMicros}|${currencyCode.uppercase()}|${memo.trim()}|${reconciledState}|${action.trim()}"
     }
 }
 
@@ -291,10 +291,13 @@ internal object LedgerGitJson {
         if (s.reconciledState != "n") put("rec", s.reconciledState)
         if (s.valueCents != s.amountCents) put("val", s.valueCents)
         if (s.action.isNotEmpty()) put("act", s.action)
+        if (s.amountMicros > 0L && s.amountMicros != s.amountCents * 10_000L) put("amtM", s.amountMicros)
+        if (s.valueMicros > 0L && s.valueMicros != s.valueCents * 10_000L) put("valM", s.valueMicros)
     }
 
     private fun splitFromMap(obj: Map<String, Any?>): SplitEntity {
         val amt = obj.optLong("amt", 0L)
+        val value = obj.optLong("val", amt)
         return SplitEntity(
             id = obj.optString("id"),
             transactionId = obj.optString("txnId"),
@@ -305,8 +308,10 @@ internal object LedgerGitJson {
             currencyCode = obj.optString("curr", "TRY"),
             memo = obj.optString("memo", ""),
             reconciledState = obj.optString("rec", "n"),
-            valueCents = obj.optLong("val", amt),
-            action = obj.optString("act", "")
+            valueCents = value,
+            action = obj.optString("act", ""),
+            amountMicros = obj.optLong("amtM", amt * 10_000L),
+            valueMicros = obj.optLong("valM", value * 10_000L)
         )
     }
 

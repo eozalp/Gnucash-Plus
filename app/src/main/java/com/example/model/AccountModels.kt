@@ -194,8 +194,16 @@ data class Split(
     val memo: String = "",
     val reconciledState: String = "n", // 'n' = not reconciled, 'c' = cleared, 'y' = reconciled
     val valueCents: Long = amountCents,
-    val action: String = ""
-)
+    val action: String = "",
+    val amountMicros: Long = 0L,
+    val valueMicros: Long = 0L
+) {
+    val effectiveAmountMicros: Long
+        get() = if (amountMicros > 0L) amountMicros else amountCents * 10_000L
+
+    val effectiveValueMicros: Long
+        get() = if (valueMicros > 0L) valueMicros else valueCents * 10_000L
+}
 
 data class TransactionWithSplits(
     val id: String,
@@ -209,6 +217,12 @@ data class TransactionWithSplits(
     val dateEntered: Long = 0L,
     val splits: List<Split> = emptyList()
 ) {
+    val totalAmountMicros: Long
+        get() {
+            val debitVal = splits.filter { it.type == SplitType.DEBIT }.sumOf { it.effectiveValueMicros }
+            return if (debitVal > 0L) debitVal else splits.filter { it.type == SplitType.DEBIT }.sumOf { it.effectiveAmountMicros }
+        }
+
     val totalAmountCents: Long
         get() {
             val debitVal = splits.filter { it.type == SplitType.DEBIT }.sumOf { it.valueCents }
@@ -223,26 +237,26 @@ data class TransactionWithSplits(
     val isBalanced: Boolean
         get() {
             if (splits.size < 2) return false
-            // GnuCash core double-entry invariant: SUM(split:value) == 0 in transaction currency
-            val debitVal = splits.filter { it.type == SplitType.DEBIT }.sumOf { it.valueCents }
-            val creditVal = splits.filter { it.type == SplitType.CREDIT }.sumOf { it.valueCents }
-            if (debitVal == creditVal && debitVal > 0L) return true
-            // Fallback for zero-value adjustment/note splits where all splits are 0/100 (valid balanced zero-entry in GnuCash)
-            if (debitVal == 0L && creditVal == 0L && splits.all { it.amountCents == 0L && it.valueCents == 0L }) {
+            // GnuCash core double-entry invariant: SUM(split:value) == 0 in transaction currency (checked at micro precision)
+            val debitValMicros = splits.filter { it.type == SplitType.DEBIT }.sumOf { it.effectiveValueMicros }
+            val creditValMicros = splits.filter { it.type == SplitType.CREDIT }.sumOf { it.effectiveValueMicros }
+            if (debitValMicros == creditValMicros && debitValMicros > 0L) return true
+            // Fallback for zero-value adjustment/note splits where all splits are 0 (valid balanced zero-entry in GnuCash)
+            if (debitValMicros == 0L && creditValMicros == 0L && splits.all { it.effectiveAmountMicros == 0L && it.effectiveValueMicros == 0L }) {
                 return true
             }
             val distinctCurrencies = splits.map { it.currencyCode }.distinct()
             if (distinctCurrencies.size == 1) {
-                val debits = splits.filter { it.type == SplitType.DEBIT }.sumOf { it.amountCents }
-                val credits = splits.filter { it.type == SplitType.CREDIT }.sumOf { it.amountCents }
+                val debits = splits.filter { it.type == SplitType.DEBIT }.sumOf { it.effectiveAmountMicros }
+                val credits = splits.filter { it.type == SplitType.CREDIT }.sumOf { it.effectiveAmountMicros }
                 return debits == credits && debits > 0L
             }
             // Cross-currency splits: if explicit GnuCash split:value was recorded and differs from native quantity,
             // it MUST balance in transaction currency above. Otherwise (legacy pre-v4 DB rows or manual FX splits
             // storing native currency amounts without a separate value column), require both sides > 0.
-            if (splits.any { it.valueCents != it.amountCents }) return false
-            val hasDebit = splits.any { it.type == SplitType.DEBIT && it.amountCents > 0L }
-            val hasCredit = splits.any { it.type == SplitType.CREDIT && it.amountCents > 0L }
+            if (splits.any { it.effectiveValueMicros != it.effectiveAmountMicros }) return false
+            val hasDebit = splits.any { it.type == SplitType.DEBIT && it.effectiveAmountMicros > 0L }
+            val hasCredit = splits.any { it.type == SplitType.CREDIT && it.effectiveAmountMicros > 0L }
             return hasDebit && hasCredit
         }
 }

@@ -75,8 +75,16 @@ data class SplitEntity(
     val memo: String = "",
     val reconciledState: String = "n",
     val valueCents: Long = amountCents,
-    val action: String = ""
-)
+    val action: String = "",
+    val amountMicros: Long = 0L,
+    val valueMicros: Long = 0L
+) {
+    val effectiveAmountMicros: Long
+        get() = if (amountMicros > 0L) amountMicros else amountCents * 10_000L
+
+    val effectiveValueMicros: Long
+        get() = if (valueMicros > 0L) valueMicros else valueCents * 10_000L
+}
 
 @Entity(tableName = "scheduled_transactions")
 data class ScheduledTransactionEntity(
