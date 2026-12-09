@@ -65,9 +65,11 @@ import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -106,18 +108,27 @@ import com.example.ui.theme.maskIfPrivate
 import com.example.ui.theme.resolveAccountHeaderBarColor
 import com.example.ui.util.AccountSearchUtils
 import com.example.ui.util.CurrencyUtils
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
+import com.example.ui.util.DateFormatUtils
+import com.example.ui.viewmodel.AccountLookups
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
+@Immutable
 private data class RegisterDayGroup(
-    val dayKey: String,
+    val dayKey: Int,
     val label: String,
     val dailyNetViewCents: Long,
     val transactions: List<TransactionWithSplits>
+)
+
+@Immutable
+private data class RegisterComputedData(
+    val accountTransactions: List<TransactionWithSplits> = emptyList(),
+    val runningBalanceViewMap: Map<String, Long> = emptyMap(),
+    val groupedDays: List<RegisterDayGroup> = emptyList(),
+    val isReady: Boolean = false
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -140,7 +151,8 @@ fun AccountRegisterScreen(
     onMoveTransaction: (TransactionWithSplits, fromAccountId: String, targetAccountId: String) -> Unit = { _, _, _ -> },
     onToggleReconciliation: (Split) -> Unit = {},
     onSaveAccount: (Account) -> Unit,
-    onDeleteAccount: (String) -> Unit
+    onDeleteAccount: (String) -> Unit,
+    accountLookups: AccountLookups? = null
 ) {
     val strings = LocalAppStrings.current
     val isTr = strings.language == AppLanguage.TURKISH
@@ -149,10 +161,10 @@ fun AccountRegisterScreen(
 
     BackHandler { onNavigateUp() }
 
-    val accountMap = remember(flatAccounts) { flatAccounts.associateBy { it.id } }
-    val fullPathMap = remember(flatAccounts) { AccountSearchUtils.buildFullPathMap(flatAccounts) }
-    val childCountMap = remember(flatAccounts) { flatAccounts.groupingBy { it.parentId }.eachCount() }
-    val postableAccounts = remember(flatAccounts) {
+    val accountMap = accountLookups?.accountMap ?: remember(flatAccounts) { flatAccounts.associateBy { it.id } }
+    val fullPathMap = accountLookups?.fullPathMap ?: remember(flatAccounts) { AccountSearchUtils.buildFullPathMap(flatAccounts) }
+    val childCountMap = accountLookups?.childCountMap ?: remember(flatAccounts) { flatAccounts.groupingBy { it.parentId }.eachCount() }
+    val postableAccounts = accountLookups?.postableSortedByPath ?: remember(flatAccounts) {
         flatAccounts.filter { !it.isPlaceholder && !it.isHidden }.sortedBy { (fullPathMap[it.id] ?: it.name).lowercase() }
     }
 
@@ -171,41 +183,69 @@ fun AccountRegisterScreen(
             .sortedBy { it.name.lowercase() }
     }
 
-    val accountTransactions = remember(allTransactions, accountId) {
-        allTransactions
-            .filter { txn -> txn.splits.any { it.accountId == accountId } }
-            .sortedByDescending { it.timestamp }
+    var hideZeroSubAccounts by remember { mutableStateOf(false) }
+    var compactView by remember { mutableStateOf(false) }
+    var formatAbsoluteDate by remember { mutableStateOf(false) }
+    var showRegisterSearch by remember(accountId) { mutableStateOf(false) }
+    var registerSearchQuery by remember(accountId) { mutableStateOf("") }
+    var showBreadcrumbMenu by remember { mutableStateOf(false) }
+    var showHeaderOverflow by remember { mutableStateOf(false) }
+    var showAccountDialog by remember { mutableStateOf(false) }
+    var editingAccount by remember { mutableStateOf<Account?>(null) }
+    var accountToDelete by remember { mutableStateOf<Account?>(null) }
+    var txnToDelete by remember { mutableStateOf<TransactionWithSplits?>(null) }
+    var txnToMove by remember { mutableStateOf<TransactionWithSplits?>(null) }
+
+    // Fast-path synchronous compute for small ledgers (<= 200 txns) so frame 0 renders immediately;
+    // for larger ledgers, offload filter + running-balance + day-grouping to Dispatchers.Default so
+    // tapping an account never drops frames during the drill-in slide animation.
+    val syncSmallRegister = remember(allTransactions, account, baseCurrency, ratesMap, registerSearchQuery, fullPathMap, strings.language) {
+        if (allTransactions.size <= 200) {
+            computeRegisterData(
+                allTransactions = allTransactions,
+                account = account,
+                baseCurrency = baseCurrency,
+                ratesMap = ratesMap,
+                searchQuery = registerSearchQuery,
+                fullPathMap = fullPathMap,
+                language = strings.language
+            )
+        } else {
+            null
+        }
     }
 
-    // Compute true historical running balance (in view currency) chronologically across all account txns
-    val runningBalanceViewMap = remember(accountTransactions, account, baseCurrency, ratesMap) {
-        val chronological = accountTransactions.sortedWith(
-            compareBy<TransactionWithSplits> { it.timestamp }.thenBy { it.id }
-        )
-        var runningNativeMicros = 0L
-        val result = HashMap<String, Long>(chronological.size)
-        for (txn in chronological) {
-            val accSplits = txn.splits.filter { it.accountId == account.id }
-            val netDebitMinusCreditMicros = accSplits.sumOf { s ->
-                val m = CurrencyUtils.convertMicros(s.effectiveAmountMicros, s.currencyCode, account.currency, ratesMap)
-                if (s.type == SplitType.DEBIT) m else -m
+    val asyncRegister by produceState(
+        initialValue = syncSmallRegister ?: RegisterComputedData(),
+        allTransactions,
+        account,
+        baseCurrency,
+        ratesMap,
+        registerSearchQuery,
+        fullPathMap,
+        strings.language
+    ) {
+        if (syncSmallRegister != null) {
+            value = syncSmallRegister
+        } else {
+            value = withContext(Dispatchers.Default) {
+                computeRegisterData(
+                    allTransactions = allTransactions,
+                    account = account,
+                    baseCurrency = baseCurrency,
+                    ratesMap = ratesMap,
+                    searchQuery = registerSearchQuery,
+                    fullPathMap = fullPathMap,
+                    language = strings.language
+                )
             }
-            val normalDelta = if (account.type.normalBalance == BalanceSide.DEBIT) {
-                netDebitMinusCreditMicros
-            } else {
-                -netDebitMinusCreditMicros
-            }
-            runningNativeMicros += normalDelta
-            val converted = if (account.currency.equals(baseCurrency, ignoreCase = true)) {
-                CurrencyUtils.microsToCents(runningNativeMicros)
-            } else {
-                val mag = CurrencyUtils.convertMicrosToCents(abs(runningNativeMicros), account.currency, baseCurrency, ratesMap)
-                if (runningNativeMicros < 0L) -mag else mag
-            }
-            result[txn.id] = converted
         }
-        result
     }
+
+    val registerData = syncSmallRegister ?: asyncRegister
+    val accountTransactions = registerData.accountTransactions
+    val runningBalanceViewMap = registerData.runningBalanceViewMap
+    val groupedRegisterDays = registerData.groupedDays
 
     val breadcrumbJumpTargets = remember(flatAccounts, account) {
         val ancestors = mutableListOf<Account>()
@@ -235,23 +275,10 @@ fun AccountRegisterScreen(
     var selectedTab by remember(accountId, showTransactionsTab, directChildren.isEmpty()) {
         mutableIntStateOf(
             if (!showTransactionsTab) 0
-            else if (directChildren.isEmpty() || accountTransactions.isNotEmpty()) 1
+            else if (directChildren.isEmpty() || account.directBalanceCents != 0L || accountTransactions.isNotEmpty()) 1
             else 0
         )
     }
-
-    var hideZeroSubAccounts by remember { mutableStateOf(false) }
-    var compactView by remember { mutableStateOf(false) }
-    var formatAbsoluteDate by remember { mutableStateOf(false) }
-    var showRegisterSearch by remember(accountId) { mutableStateOf(false) }
-    var registerSearchQuery by remember(accountId) { mutableStateOf("") }
-    var showBreadcrumbMenu by remember { mutableStateOf(false) }
-    var showHeaderOverflow by remember { mutableStateOf(false) }
-    var showAccountDialog by remember { mutableStateOf(false) }
-    var editingAccount by remember { mutableStateOf<Account?>(null) }
-    var accountToDelete by remember { mutableStateOf<Account?>(null) }
-    var txnToDelete by remember { mutableStateOf<TransactionWithSplits?>(null) }
-    var txnToMove by remember { mutableStateOf<TransactionWithSplits?>(null) }
 
     val displayedChildren = remember(directChildren, hideZeroSubAccounts, childCountMap) {
         if (hideZeroSubAccounts) {
@@ -259,29 +286,6 @@ fun AccountRegisterScreen(
         } else {
             directChildren
         }
-    }
-
-    val filteredTransactions = remember(accountTransactions, registerSearchQuery, fullPathMap, account.id) {
-        val q = registerSearchQuery.trim().lowercase()
-        if (q.isEmpty()) accountTransactions
-        else accountTransactions.filter { txn ->
-            val titleMatch = txn.title.lowercase().contains(q)
-            val noteMatch = txn.note.lowercase().contains(q)
-            val counterpartyMatch = txn.splits.any { s ->
-                s.accountId != account.id && (fullPathMap[s.accountId]?.lowercase()?.contains(q) == true)
-            }
-            titleMatch || noteMatch || counterpartyMatch
-        }
-    }
-
-    val groupedRegisterDays = remember(filteredTransactions, account, baseCurrency, ratesMap, strings.language) {
-        groupRegisterTransactionsByDay(
-            transactions = filteredTransactions,
-            contextAccount = account,
-            viewCurrency = baseCurrency,
-            ratesMap = ratesMap,
-            language = strings.language
-        )
     }
 
     Scaffold(
@@ -687,7 +691,12 @@ fun AccountRegisterScreen(
                         }
                     }
 
-                    if (groupedRegisterDays.isEmpty()) {
+                    if (!registerData.isReady) {
+                        // Brief empty placeholder while background register compute finishes (<1 frame on huge ledgers)
+                        item(key = "register_loading", contentType = "loading") {
+                            Spacer(modifier = Modifier.height(16.dp))
+                        }
+                    } else if (groupedRegisterDays.isEmpty()) {
                         item(key = "register_empty_txns", contentType = "empty_txns") {
                             Box(
                                 modifier = Modifier
@@ -1184,9 +1193,13 @@ private fun computeAccountRegisterDisplayMicros(
     transaction: TransactionWithSplits,
     contextAccount: Account
 ): Long {
-    val accountSplits = transaction.splits.filter { it.accountId == contextAccount.id }
-    val netDebitMinusCredit = accountSplits.sumOf { s ->
-        if (s.type == SplitType.DEBIT) s.effectiveAmountMicros else -s.effectiveAmountMicros
+    var netDebitMinusCredit = 0L
+    val splits = transaction.splits
+    for (i in splits.indices) {
+        val s = splits[i]
+        if (s.accountId == contextAccount.id) {
+            netDebitMinusCredit += if (s.type == SplitType.DEBIT) s.effectiveAmountMicros else -s.effectiveAmountMicros
+        }
     }
     return when (contextAccount.type) {
         AccountType.EXPENSE -> -netDebitMinusCredit
@@ -1197,6 +1210,89 @@ private fun computeAccountRegisterDisplayMicros(
     }
 }
 
+private fun computeRegisterData(
+    allTransactions: List<TransactionWithSplits>,
+    account: Account,
+    baseCurrency: String,
+    ratesMap: Map<String, Double>,
+    searchQuery: String,
+    fullPathMap: Map<String, String>,
+    language: AppLanguage
+): RegisterComputedData {
+    val accountId = account.id
+    val accTxns = ArrayList<TransactionWithSplits>()
+    for (i in allTransactions.indices) {
+        val txn = allTransactions[i]
+        val splits = txn.splits
+        var matched = false
+        for (j in splits.indices) {
+            if (splits[j].accountId == accountId) {
+                matched = true
+                break
+            }
+        }
+        if (matched) accTxns.add(txn)
+    }
+    accTxns.sortByDescending { it.timestamp }
+
+    val chronological = accTxns.sortedWith(
+        compareBy<TransactionWithSplits> { it.timestamp }.thenBy { it.id }
+    )
+    var runningNativeMicros = 0L
+    val runningMap = HashMap<String, Long>(chronological.size * 2)
+    val isNormalDebit = account.type.normalBalance == BalanceSide.DEBIT
+    val sameAsBase = account.currency.equals(baseCurrency, ignoreCase = true)
+    for (i in chronological.indices) {
+        val txn = chronological[i]
+        var netDebitMinusCreditMicros = 0L
+        val splits = txn.splits
+        for (j in splits.indices) {
+            val s = splits[j]
+            if (s.accountId == accountId) {
+                val m = CurrencyUtils.convertMicros(s.effectiveAmountMicros, s.currencyCode, account.currency, ratesMap)
+                netDebitMinusCreditMicros += if (s.type == SplitType.DEBIT) m else -m
+            }
+        }
+        val normalDelta = if (isNormalDebit) netDebitMinusCreditMicros else -netDebitMinusCreditMicros
+        runningNativeMicros += normalDelta
+        val converted = if (sameAsBase) {
+            CurrencyUtils.microsToCents(runningNativeMicros)
+        } else {
+            val mag = CurrencyUtils.convertMicrosToCents(abs(runningNativeMicros), account.currency, baseCurrency, ratesMap)
+            if (runningNativeMicros < 0L) -mag else mag
+        }
+        runningMap[txn.id] = converted
+    }
+
+    val q = searchQuery.trim().lowercase(Locale.ROOT)
+    val filtered = if (q.isEmpty()) {
+        accTxns
+    } else {
+        accTxns.filter { txn ->
+            txn.title.lowercase(Locale.ROOT).contains(q) ||
+                txn.note.lowercase(Locale.ROOT).contains(q) ||
+                txn.splits.any { s ->
+                    s.accountId != accountId && (fullPathMap[s.accountId]?.lowercase(Locale.ROOT)?.contains(q) == true)
+                }
+        }
+    }
+
+    val grouped = groupRegisterTransactionsByDay(
+        transactions = filtered,
+        contextAccount = account,
+        viewCurrency = baseCurrency,
+        ratesMap = ratesMap,
+        language = language
+    )
+
+    return RegisterComputedData(
+        accountTransactions = accTxns,
+        runningBalanceViewMap = runningMap,
+        groupedDays = grouped,
+        isReady = true
+    )
+}
+
 private fun groupRegisterTransactionsByDay(
     transactions: List<TransactionWithSplits>,
     contextAccount: Account,
@@ -1205,53 +1301,59 @@ private fun groupRegisterTransactionsByDay(
     language: AppLanguage
 ): List<RegisterDayGroup> {
     if (transactions.isEmpty()) return emptyList()
-    val dayKeyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-    val todayKey = dayKeyFmt.format(Date())
-    val yestCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
-    val yesterdayKey = dayKeyFmt.format(yestCal.time)
-    val displayFmt = SimpleDateFormat(
-        if (language == AppLanguage.TURKISH) "d MMM yyyy" else "MMM d, yyyy",
-        language.locale
-    )
+    val nowMs = System.currentTimeMillis()
+    val todayKey = DateFormatUtils.localDayIntKey(nowMs)
+    val yesterdayKey = DateFormatUtils.localDayIntKey(nowMs - 86_400_000L)
 
-    val grouped = LinkedHashMap<String, MutableList<TransactionWithSplits>>()
-    for (txn in transactions) {
-        val key = dayKeyFmt.format(Date(txn.timestamp))
-        grouped.getOrPut(key) { mutableListOf() }.add(txn)
+    val grouped = LinkedHashMap<Int, ArrayList<TransactionWithSplits>>()
+    for (i in transactions.indices) {
+        val txn = transactions[i]
+        val key = DateFormatUtils.localDayIntKey(txn.timestamp)
+        grouped.getOrPut(key) { ArrayList() }.add(txn)
     }
 
-    return grouped.map { (key, list) ->
-        val label = when (key) {
-            todayKey -> if (language == AppLanguage.TURKISH) "Bugün" else "Today"
-            yesterdayKey -> if (language == AppLanguage.TURKISH) "Dün" else "Yesterday"
-            else -> displayFmt.format(Date(list.first().timestamp))
-        }
-        val dailyNet = list.sumOf { txn ->
+    val out = ArrayList<RegisterDayGroup>(grouped.size)
+    for ((key, list) in grouped) {
+        val label = DateFormatUtils.formatDayHeaderLabel(
+            timestampMs = list[0].timestamp,
+            language = language,
+            todayKey = todayKey,
+            yesterdayKey = yesterdayKey,
+            dayKey = key
+        )
+        var dailyNet = 0L
+        for (i in list.indices) {
+            val txn = list[i]
             val signedMicros = computeAccountRegisterDisplayMicros(txn, contextAccount)
-            val splitCurr = txn.splits.firstOrNull { it.accountId == contextAccount.id }?.currencyCode ?: contextAccount.currency
-            if (splitCurr.equals(viewCurrency, ignoreCase = true)) {
+            var splitCurr = contextAccount.currency
+            val splits = txn.splits
+            for (j in splits.indices) {
+                if (splits[j].accountId == contextAccount.id) {
+                    splitCurr = splits[j].currencyCode
+                    break
+                }
+            }
+            dailyNet += if (splitCurr.equals(viewCurrency, ignoreCase = true)) {
                 CurrencyUtils.microsToCents(signedMicros)
             } else {
                 val mag = CurrencyUtils.convertMicrosToCents(abs(signedMicros), splitCurr, viewCurrency, ratesMap)
                 if (signedMicros < 0L) -mag else mag
             }
         }
-        RegisterDayGroup(
-            dayKey = key,
-            label = label,
-            dailyNetViewCents = dailyNet,
-            transactions = list
+        out.add(
+            RegisterDayGroup(
+                dayKey = key,
+                label = label,
+                dailyNetViewCents = dailyNet,
+                transactions = list
+            )
         )
     }
+    return out
 }
 
 private fun formatGnuCashRelativeDateTime(timestampMs: Long, language: AppLanguage): String =
-    com.example.ui.util.DateFormatUtils.formatRelativeDateTime(timestampMs, language)
+    DateFormatUtils.formatRelativeDateTime(timestampMs, language)
 
-private fun formatGnuCashAbsoluteDateTime(timestampMs: Long, language: AppLanguage): String {
-    val fmt = SimpleDateFormat(
-        if (language == AppLanguage.TURKISH) "dd MMM yyyy, HH:mm" else "MMM d, yyyy, h:mm a",
-        language.locale
-    )
-    return fmt.format(Date(timestampMs))
-}
+private fun formatGnuCashAbsoluteDateTime(timestampMs: Long, language: AppLanguage): String =
+    DateFormatUtils.formatAbsoluteDateTime(timestampMs, language)

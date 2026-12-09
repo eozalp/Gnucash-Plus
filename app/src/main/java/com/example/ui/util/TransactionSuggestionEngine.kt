@@ -1,5 +1,6 @@
 package com.example.ui.util
 
+import androidx.compose.runtime.Immutable
 import com.example.model.Account
 import com.example.model.SplitType
 import com.example.model.TransactionWithSplits
@@ -15,6 +16,7 @@ enum class SuggestionMatchSource {
  * A ranked past-transaction suggestion produced by full-text search over ledger history,
  * carrying all settings needed to prefill a new/edited transaction with one tap.
  */
+@Immutable
 data class TransactionSuggestion(
     val transaction: TransactionWithSplits,
     val displayTitle: String,

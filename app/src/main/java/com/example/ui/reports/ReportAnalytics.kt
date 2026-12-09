@@ -1,5 +1,6 @@
 package com.example.ui.reports
 
+import androidx.compose.runtime.Immutable
 import com.example.data.local.HistoricalRateEntity
 import com.example.model.Account
 import com.example.model.AccountType
@@ -18,6 +19,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToLong
 
+@Immutable
 data class CashFlowSummary(
     val incomeCents: Long,
     val expenseCents: Long,
@@ -28,6 +30,7 @@ data class CashFlowSummary(
     val daysInPeriod: Int
 )
 
+@Immutable
 data class NetWorthPoint(
     val timestampMs: Long,
     val shortLabel: String,
@@ -37,6 +40,7 @@ data class NetWorthPoint(
     val netWorthCents: Long
 )
 
+@Immutable
 data class NetWorthSeries(
     val points: List<NetWorthPoint>,
     val startNetWorthCents: Long,
@@ -45,6 +49,7 @@ data class NetWorthSeries(
     val changePct: Float?
 )
 
+@Immutable
 data class MonthlyFlowPoint(
     val shortLabel: String,
     val fullLabel: String,
@@ -53,6 +58,7 @@ data class MonthlyFlowPoint(
     val netCents: Long
 )
 
+@Immutable
 data class CategoryBreakdownItem(
     val accountId: String,
     val accountName: String,
@@ -64,6 +70,7 @@ data class CategoryBreakdownItem(
     val colorHex: String
 )
 
+@Immutable
 data class TopTransactionItem(
     val transactionId: String,
     val title: String,
@@ -76,6 +83,7 @@ data class TopTransactionItem(
     val isIncome: Boolean
 )
 
+@Immutable
 data class AccountBalancePoint(
     val timestampMs: Long,
     val shortLabel: String,
@@ -84,6 +92,7 @@ data class AccountBalancePoint(
     val balanceBaseCents: Long
 )
 
+@Immutable
 data class AccountActivityItem(
     val transactionId: String,
     val title: String,
@@ -93,6 +102,7 @@ data class AccountActivityItem(
     val counterpartyName: String
 )
 
+@Immutable
 data class AccountTimeSeriesReport(
     val account: Account,
     val points: List<AccountBalancePoint>,
@@ -108,6 +118,7 @@ data class AccountTimeSeriesReport(
     val recentActivities: List<AccountActivityItem>
 )
 
+@Immutable
 data class AccountMoverItem(
     val accountId: String,
     val accountName: String,
@@ -121,6 +132,7 @@ data class AccountMoverItem(
     val transactionCount: Int
 )
 
+@Immutable
 data class CurrencySlice(
     val currencyCode: String,
     val assetsNativeCents: Long,
@@ -134,6 +146,7 @@ data class CurrencySlice(
     val colorHex: String
 )
 
+@Immutable
 data class CurrencyAllocationReport(
     val slices: List<CurrencySlice>,
     val totalAssetsBaseCents: Long,
@@ -142,6 +155,7 @@ data class CurrencyAllocationReport(
     val debtToAssetRatioPct: Float?
 )
 
+@Immutable
 data class ReportsDashboardState(
     val isReady: Boolean = false,
     val period: ReportPeriod = ReportPeriod.THIS_MONTH,

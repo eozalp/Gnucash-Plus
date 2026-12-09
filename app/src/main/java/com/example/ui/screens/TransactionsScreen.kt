@@ -49,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -85,16 +86,15 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalHideBalances
 import com.example.ui.theme.maskIfPrivate
 import com.example.ui.util.CurrencyUtils
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
+import com.example.ui.util.DateFormatUtils
+import com.example.ui.viewmodel.AccountLookups
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
+@Immutable
 private data class LedgerDayGroup(
-    val dayKey: String,
+    val dayKey: Int,
     val label: String,
     val dailyAmountViewCents: Long,
     val isSignedNet: Boolean,
@@ -118,6 +118,7 @@ fun TransactionsScreen(
     onDeleteTransaction: (String) -> Unit,
     onToggleReconciliation: (Split) -> Unit = {},
     onOpenTransactionEditor: ((contextAccountId: String?, editingTransaction: TransactionWithSplits?) -> Unit)? = null,
+    accountLookups: AccountLookups? = null,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -131,11 +132,11 @@ fun TransactionsScreen(
     val expandedTxns = remember { mutableStateMapOf<String, Boolean>() }
     var visibleCount by remember(searchQuery, filterAccountId) { mutableIntStateOf(100) }
 
-    val usableAccounts = remember(flatAccounts) { flatAccounts.filter { !it.isPlaceholder } }
-    val accountMap = remember(flatAccounts) { flatAccounts.associateBy { it.id } }
+    val usableAccounts = accountLookups?.postableAccounts ?: remember(flatAccounts) { flatAccounts.filter { !it.isPlaceholder } }
+    val accountMap = accountLookups?.accountMap ?: remember(flatAccounts) { flatAccounts.associateBy { it.id } }
     val activeFilterAccount = filterAccountId?.let { accountMap[it] }
 
-    val fullPathMap = remember(flatAccounts) {
+    val fullPathMap = accountLookups?.fullPathMap ?: remember(flatAccounts) {
         val byId = flatAccounts.associateBy { it.id }
         val memo = HashMap<String, String>(flatAccounts.size)
         fun resolvePath(acc: Account, depth: Int = 0): String {
@@ -178,7 +179,7 @@ fun TransactionsScreen(
             contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            item(key = "ledger_search_filter") {
+            item(key = "ledger_search_filter", contentType = "search_filter") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -276,7 +277,7 @@ fun TransactionsScreen(
             }
 
             if (transactions.isEmpty()) {
-                item(key = "ledger_empty") {
+                item(key = "ledger_empty", contentType = "empty_state") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -367,7 +368,7 @@ fun TransactionsScreen(
             }
 
             if (displayedTransactions.size < transactions.size) {
-                item(key = "load_more_txns") {
+                item(key = "load_more_txns", contentType = "load_more") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -967,45 +968,49 @@ private fun groupLedgerTransactionsByDay(
     language: AppLanguage
 ): List<LedgerDayGroup> {
     if (transactions.isEmpty()) return emptyList()
-    val dayKeyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-    val todayKey = dayKeyFmt.format(Date())
-    val yestCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
-    val yesterdayKey = dayKeyFmt.format(yestCal.time)
-    val displayFmt = SimpleDateFormat(
-        if (language == AppLanguage.TURKISH) "d MMM yyyy" else "MMM d, yyyy",
-        language.locale
-    )
+    val nowMs = System.currentTimeMillis()
+    val todayKey = DateFormatUtils.localDayIntKey(nowMs)
+    val yesterdayKey = DateFormatUtils.localDayIntKey(nowMs - 86_400_000L)
 
-    val grouped = LinkedHashMap<String, MutableList<TransactionWithSplits>>()
-    for (txn in transactions) {
-        val key = dayKeyFmt.format(Date(txn.timestamp))
-        grouped.getOrPut(key) { mutableListOf() }.add(txn)
+    val grouped = LinkedHashMap<Int, ArrayList<TransactionWithSplits>>()
+    for (i in transactions.indices) {
+        val txn = transactions[i]
+        val key = DateFormatUtils.localDayIntKey(txn.timestamp)
+        grouped.getOrPut(key) { ArrayList() }.add(txn)
     }
 
-    return grouped.map { (key, list) ->
-        val label = when (key) {
-            todayKey -> if (language == AppLanguage.TURKISH) "Bugün" else "Today"
-            yesterdayKey -> if (language == AppLanguage.TURKISH) "Dün" else "Yesterday"
-            else -> displayFmt.format(Date(list.first().timestamp))
-        }
-        val dailyAmount = if (contextAccount != null) {
-            list.sumOf { txn ->
-                computeLedgerDisplayAmount(txn, contextAccount, accountMap, baseCurrency, ratesMap).viewCents
+    val out = ArrayList<LedgerDayGroup>(grouped.size)
+    for ((key, list) in grouped) {
+        val label = DateFormatUtils.formatDayHeaderLabel(
+            timestampMs = list[0].timestamp,
+            language = language,
+            todayKey = todayKey,
+            yesterdayKey = yesterdayKey,
+            dayKey = key
+        )
+        var dailyAmount = 0L
+        if (contextAccount != null) {
+            for (i in list.indices) {
+                dailyAmount += computeLedgerDisplayAmount(list[i], contextAccount, accountMap, baseCurrency, ratesMap).viewCents
             }
         } else {
-            list.sumOf { txn ->
-                CurrencyUtils.convertMicrosToCents(txn.totalAmountMicros, txn.primaryCurrencyCode, baseCurrency, ratesMap)
+            for (i in list.indices) {
+                val txn = list[i]
+                dailyAmount += CurrencyUtils.convertMicrosToCents(txn.totalAmountMicros, txn.primaryCurrencyCode, baseCurrency, ratesMap)
             }
         }
-        LedgerDayGroup(
-            dayKey = key,
-            label = label,
-            dailyAmountViewCents = dailyAmount,
-            isSignedNet = contextAccount != null,
-            transactions = list
+        out.add(
+            LedgerDayGroup(
+                dayKey = key,
+                label = label,
+                dailyAmountViewCents = dailyAmount,
+                isSignedNet = contextAccount != null,
+                transactions = list
+            )
         )
     }
+    return out
 }
 
 private fun formatLedgerRelativeDateTime(timestampMs: Long, language: AppLanguage): String =
-    com.example.ui.util.DateFormatUtils.formatRelativeDateTime(timestampMs, language)
+    DateFormatUtils.formatRelativeDateTime(timestampMs, language)

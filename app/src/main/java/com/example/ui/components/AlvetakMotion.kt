@@ -97,49 +97,52 @@ object AlvetakMotion {
         stiffness = Spring.StiffnessMedium
     )
 
-    /** Crisp, solid horizontal drill-in (incoming screen glides cleanly on top — no ghostly fade-through). */
+    /** Crisp, solid horizontal drill-in (incoming glides cleanly on top with subtle parallax, zero full-screen alpha layer). */
     fun drillInTransition(): ContentTransform =
         ContentTransform(
             targetContentEnter = slideInHorizontally(
-                animationSpec = tween(125, easing = EmphasizedDecelerate),
-                initialOffsetX = { fullWidth -> (fullWidth * 0.10f).toInt() }
+                animationSpec = tween(110, easing = EmphasizedDecelerate),
+                initialOffsetX = { fullWidth -> (fullWidth * 0.14f).toInt() }
             ) + fadeIn(
-                animationSpec = tween(90, easing = EmphasizedDecelerate)
+                animationSpec = tween(75, easing = EmphasizedDecelerate)
             ),
-            initialContentExit = fadeOut(
-                animationSpec = tween(125),
-                targetAlpha = 0.99f
+            initialContentExit = slideOutHorizontally(
+                animationSpec = tween(110, easing = EmphasizedDecelerate),
+                targetOffsetX = { fullWidth -> -(fullWidth * 0.04f).toInt() }
             ),
             targetContentZIndex = 1f,
             sizeTransform = null
         )
 
-    /** Crisp, solid back pop (outgoing screen slides cleanly away over solid destination). */
+    /** Crisp, solid back pop (outgoing glides cleanly away over solid destination). */
     fun drillOutTransition(): ContentTransform =
         ContentTransform(
-            targetContentEnter = EnterTransition.None,
+            targetContentEnter = slideInHorizontally(
+                animationSpec = tween(100, easing = EmphasizedDecelerate),
+                initialOffsetX = { fullWidth -> -(fullWidth * 0.04f).toInt() }
+            ),
             initialContentExit = slideOutHorizontally(
-                animationSpec = tween(115, easing = EmphasizedAccelerate),
-                targetOffsetX = { fullWidth -> (fullWidth * 0.12f).toInt() }
+                animationSpec = tween(100, easing = EmphasizedAccelerate),
+                targetOffsetX = { fullWidth -> (fullWidth * 0.14f).toInt() }
             ) + fadeOut(
-                animationSpec = tween(95, easing = FastOutLinearInEasing)
+                animationSpec = tween(80, easing = FastOutLinearInEasing)
             ),
             targetContentZIndex = -1f,
             sizeTransform = null
         )
 
-    /** Fast, solid vertical rise for full-screen Transaction Editor / Smart Input. */
+    /** Fast, solid vertical rise for full-screen Transaction Editor / Smart Input (no offscreen alpha layer on underlying screen). */
     fun modalSlideUpTransition(): ContentTransform =
         ContentTransform(
             targetContentEnter = slideInVertically(
-                animationSpec = tween(130, easing = EmphasizedDecelerate),
+                animationSpec = tween(115, easing = EmphasizedDecelerate),
                 initialOffsetY = { fullHeight -> (fullHeight * 0.08f).toInt() }
             ) + fadeIn(
-                animationSpec = tween(90, easing = EmphasizedDecelerate)
+                animationSpec = tween(75, easing = EmphasizedDecelerate)
             ),
-            initialContentExit = fadeOut(
-                animationSpec = tween(130),
-                targetAlpha = 0.99f
+            initialContentExit = slideOutVertically(
+                animationSpec = tween(115),
+                targetOffsetY = { 0 }
             ),
             targetContentZIndex = 1f,
             sizeTransform = null
@@ -150,24 +153,24 @@ object AlvetakMotion {
         ContentTransform(
             targetContentEnter = EnterTransition.None,
             initialContentExit = slideOutVertically(
-                animationSpec = tween(115, easing = EmphasizedAccelerate),
+                animationSpec = tween(100, easing = EmphasizedAccelerate),
                 targetOffsetY = { fullHeight -> (fullHeight * 0.09f).toInt() }
             ) + fadeOut(
-                animationSpec = tween(90, easing = FastOutLinearInEasing)
+                animationSpec = tween(75, easing = FastOutLinearInEasing)
             ),
             targetContentZIndex = -1f,
             sizeTransform = null
         )
 
-    /** Immediate crisp swap for top-level drawer/nav switches — zero translucent ghosting. */
+    /** Immediate crisp swap for top-level drawer/nav switches — zero translucent ghosting or alpha layer allocation. */
     fun drawerDestinationTransition(): ContentTransform =
         ContentTransform(
             targetContentEnter = fadeIn(
-                animationSpec = tween(85, easing = EmphasizedDecelerate)
+                animationSpec = tween(75, easing = EmphasizedDecelerate)
             ),
-            initialContentExit = fadeOut(
-                animationSpec = tween(85),
-                targetAlpha = 0.99f
+            initialContentExit = slideOutVertically(
+                animationSpec = tween(75),
+                targetOffsetY = { 0 }
             ),
             targetContentZIndex = 1f,
             sizeTransform = null
@@ -183,41 +186,41 @@ object AlvetakMotion {
 
     /** Fast crossfade between toolbar title and search input. */
     fun toolbarSwapTransition(toSearch: Boolean): ContentTransform =
-        fadeIn(tween(90, easing = EmphasizedDecelerate)) togetherWith
-            fadeOut(tween(60, easing = FastOutLinearInEasing))
+        fadeIn(tween(80, easing = EmphasizedDecelerate)) togetherWith
+            fadeOut(tween(55, easing = FastOutLinearInEasing))
 
     /** Fast crossfade for TopAppBar titles without vertical jumping. */
     fun titleSwapTransition(): ContentTransform =
-        fadeIn(tween(90, easing = EmphasizedDecelerate)) togetherWith
-            fadeOut(tween(60, easing = FastOutLinearInEasing))
+        fadeIn(tween(80, easing = EmphasizedDecelerate)) togetherWith
+            fadeOut(tween(55, easing = FastOutLinearInEasing))
 
     /** Crisp expand/collapse for previews, split breakdowns, and banners. */
     fun panelExpandEnter(): EnterTransition =
-        fadeIn(tween(95, easing = EmphasizedDecelerate)) +
+        fadeIn(tween(85, easing = EmphasizedDecelerate)) +
             expandVertically(
-                animationSpec = tween(120, easing = EmphasizedDecelerate),
+                animationSpec = tween(105, easing = EmphasizedDecelerate),
                 expandFrom = Alignment.Top
             )
 
     fun panelExpandExit(): ExitTransition =
-        fadeOut(tween(75, easing = FastOutLinearInEasing)) +
+        fadeOut(tween(65, easing = FastOutLinearInEasing)) +
             shrinkVertically(
-                animationSpec = tween(105, easing = EmphasizedAccelerate),
+                animationSpec = tween(90, easing = EmphasizedAccelerate),
                 shrinkTowards = Alignment.Top
             )
 
     /** Snappy bottom-anchored expand/collapse for calculator keyboards. */
     fun keyboardEnter(): EnterTransition =
-        fadeIn(tween(80, easing = EmphasizedDecelerate)) +
+        fadeIn(tween(70, easing = EmphasizedDecelerate)) +
             expandVertically(
-                animationSpec = tween(120, easing = EmphasizedDecelerate),
+                animationSpec = tween(105, easing = EmphasizedDecelerate),
                 expandFrom = Alignment.Bottom
             )
 
     fun keyboardExit(): ExitTransition =
-        fadeOut(tween(70, easing = FastOutLinearInEasing)) +
+        fadeOut(tween(60, easing = FastOutLinearInEasing)) +
             shrinkVertically(
-                animationSpec = tween(100, easing = EmphasizedAccelerate),
+                animationSpec = tween(90, easing = EmphasizedAccelerate),
                 shrinkTowards = Alignment.Bottom
             )
 }

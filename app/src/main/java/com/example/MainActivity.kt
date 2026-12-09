@@ -266,60 +266,10 @@ class MainActivity : ComponentActivity() {
                         )
                     } else {
                         val currentScreen by viewModel.currentScreen.collectAsStateWithLifecycle()
-                        val accountsTabIndex by viewModel.accountsTabIndex.collectAsStateWithLifecycle()
-                        val books by viewModel.books.collectAsStateWithLifecycle()
-                        val activeBook by viewModel.activeBook.collectAsStateWithLifecycle()
-
-                        val accountsTree by viewModel.accountsTree.collectAsStateWithLifecycle()
-                        val flatAccounts by viewModel.flatAccounts.collectAsStateWithLifecycle()
-                        val accountLastUsedMap by viewModel.accountLastUsedMap.collectAsStateWithLifecycle()
-                        val allTransactions by viewModel.allTransactions.collectAsStateWithLifecycle()
-                        val filteredTransactions by viewModel.filteredTransactions.collectAsStateWithLifecycle()
-                        val scheduledTransactions by viewModel.scheduledTransactions.collectAsStateWithLifecycle()
-                        val baseCurrency by viewModel.baseCurrency.collectAsStateWithLifecycle()
-                        val ledgerCurrency by viewModel.ledgerCurrency.collectAsStateWithLifecycle()
-                        val inputCurrency by viewModel.inputCurrency.collectAsStateWithLifecycle()
-                        val allCurrencies by viewModel.allCurrencies.collectAsStateWithLifecycle()
-                        val exchangeRates by viewModel.exchangeRates.collectAsStateWithLifecycle()
-                        val ratesMap by viewModel.ratesMap.collectAsStateWithLifecycle()
-
-                        val autoRecordHighConfidence by viewModel.autoRecordHighConfidence.collectAsStateWithLifecycle()
-                        val merchantRulesCount by viewModel.merchantRulesCount.collectAsStateWithLifecycle()
-                        val lastAutoRecordedBanner by viewModel.lastAutoRecordedBanner.collectAsStateWithLifecycle()
-                        val isFetchingLiveRates by viewModel.isFetchingLiveRates.collectAsStateWithLifecycle()
-                        val lastFxSyncInfo by viewModel.lastFxSyncInfo.collectAsStateWithLifecycle()
-                        val fxSyncError by viewModel.fxSyncError.collectAsStateWithLifecycle()
-                        val lastExportTimestampMs by viewModel.lastExportTimestampMs.collectAsStateWithLifecycle()
-                        val newTransactionsSinceLastExport by viewModel.newTransactionsSinceLastExport.collectAsStateWithLifecycle()
-                        val voiceMemos by viewModel.voiceMemos.collectAsStateWithLifecycle()
-                        val pendingProposals by viewModel.pendingProposals.collectAsStateWithLifecycle()
-                        val ledgerImportState by viewModel.ledgerImportState.collectAsStateWithLifecycle()
-                        val ledgerExportState by viewModel.ledgerExportState.collectAsStateWithLifecycle()
-                        val localBackups by viewModel.localBackups.collectAsStateWithLifecycle()
-                        val integrityReport by viewModel.integrityReport.collectAsStateWithLifecycle()
-                        val driveSaveConflict by viewModel.driveSaveConflict.collectAsStateWithLifecycle()
-                        val reloadGuardPrompt by viewModel.reloadGuardPrompt.collectAsStateWithLifecycle()
-                        val isAutoSyncing by viewModel.isAutoSyncing.collectAsStateWithLifecycle()
-                        val autoSyncError by viewModel.autoSyncError.collectAsStateWithLifecycle()
-                        val fileSyncNotice by viewModel.fileSyncNotice.collectAsStateWithLifecycle()
-                        val isBackupBusy by viewModel.isBackupBusy.collectAsStateWithLifecycle()
-                        val gitCommits by viewModel.gitCommits.collectAsStateWithLifecycle()
-                        val gitStats by viewModel.gitStats.collectAsStateWithLifecycle()
-                        val needsFilePermissionRelink by viewModel.needsFilePermissionRelink.collectAsStateWithLifecycle()
-                        val quickTemplates by viewModel.quickTemplates.collectAsStateWithLifecycle()
-                        val homeFinancialPulse by viewModel.homeFinancialPulse.collectAsStateWithLifecycle()
-                        val debugLogCount by viewModel.debugLogCount.collectAsStateWithLifecycle()
-
-                        val accountSearchQuery by viewModel.accountSearchQuery.collectAsStateWithLifecycle()
-                        val txnSearchQuery by viewModel.txnSearchQuery.collectAsStateWithLifecycle()
-                        val txnFilterAccount by viewModel.txnFilterAccount.collectAsStateWithLifecycle()
-
-                        val reportPeriod by viewModel.reportPeriod.collectAsStateWithLifecycle()
-                        val customReportRange by viewModel.customReportRange.collectAsStateWithLifecycle()
-                        val reportsDashboardState by viewModel.reportsDashboardState.collectAsStateWithLifecycle()
-
                         val selectedAccountId by viewModel.selectedAccountId.collectAsStateWithLifecycle()
                         val transactionEditorRequest by viewModel.transactionEditorRequest.collectAsStateWithLifecycle()
+                        val activeBook by viewModel.activeBook.collectAsStateWithLifecycle()
+                        val accountLookups by viewModel.accountLookups.collectAsStateWithLifecycle()
 
                         val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
                         val snackbarHostState = remember { SnackbarHostState() }
@@ -346,16 +296,6 @@ class MainActivity : ComponentActivity() {
                                     viewModel.undoLatestCommit()
                                 }
                             }
-                        }
-
-                        LaunchedEffect(fileSyncNotice) {
-                            val notice = fileSyncNotice ?: return@LaunchedEffect
-                            snackbarHostState.currentSnackbarData?.dismiss()
-                            snackbarHostState.showSnackbar(
-                                message = notice,
-                                duration = SnackbarDuration.Short
-                            )
-                            viewModel.clearFileSyncNotice()
                         }
 
                         var showManageBooksDialog by remember { mutableStateOf(false) }
@@ -424,19 +364,6 @@ class MainActivity : ComponentActivity() {
                             createExportFileLauncher.launch(suggestedName to format.mimeType)
                         }
 
-                        val accountDepthMap = remember(flatAccounts) {
-                            val byId = flatAccounts.associateBy { it.id }
-                            flatAccounts.associate { acc ->
-                                var d = 0
-                                var curr = acc.parentId
-                                while (curr != null && d < 12) {
-                                    d++
-                                    curr = byId[curr]?.parentId
-                                }
-                                acc.id to d
-                            }
-                        }
-
                         var lastMainTabScreen by remember { mutableStateOf(AppScreen.ACCOUNTS) }
                         if (currentScreen == AppScreen.ACCOUNTS || currentScreen == AppScreen.LEDGER || currentScreen == AppScreen.REPORTS) {
                             lastMainTabScreen = currentScreen
@@ -458,7 +385,7 @@ class MainActivity : ComponentActivity() {
                         val rootNavKey = RootNavKey(
                             bucket = activeBucket,
                             accountId = if (activeBucket == NavBucket.REGISTER) selectedAccountId else null,
-                            accountDepth = if (activeBucket == NavBucket.REGISTER) (accountDepthMap[selectedAccountId] ?: 0) else 0,
+                            accountDepth = if (activeBucket == NavBucket.REGISTER) (accountLookups.depthMap[selectedAccountId] ?: 0) else 0,
                             editorRequest = if (activeBucket == NavBucket.EDITOR) transactionEditorRequest else null
                         )
 
@@ -471,49 +398,15 @@ class MainActivity : ComponentActivity() {
                                 drawerState = drawerState,
                                 gesturesEnabled = activeBucket != NavBucket.EDITOR && activeBucket != NavBucket.SMART_INPUT && activeBucket != NavBucket.AI_DIAGNOSTICS,
                                 drawerContent = {
-                                    GnuCashDrawerSheet(
-                                        books = books,
-                                        activeBook = activeBook,
+                                    DrawerSheetRoute(
+                                        viewModel = viewModel,
                                         currentScreen = currentScreen,
-                                        pendingProposalCount = pendingProposals.size,
-                                        isAutoSyncing = isAutoSyncing,
-                                        onSwitchBook = { bookId ->
-                                            val chosenName = books.firstOrNull { it.id == bookId }?.name.orEmpty()
-                                            viewModel.switchBook(bookId)
-                                            scope.launch { drawerState.close() }
-                                            if (chosenName.isNotBlank()) {
-                                                showFeedback("Defter: $chosenName", "Book: $chosenName")
-                                            }
-                                        },
-                                        onOpenManageBooks = {
-                                            scope.launch { drawerState.close() }
-                                            showManageBooksDialog = true
-                                        },
-                                        onSaveToLinkedDrive = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            scope.launch { drawerState.close() }
-                                            viewModel.saveToLinkedDriveFile()
-                                        },
-                                        onReloadFromLinkedDrive = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            scope.launch { drawerState.close() }
-                                            viewModel.requestReloadFromLinkedFile()
-                                        },
-                                        onOpenFile = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            scope.launch { drawerState.close() }
-                                            launchOpenFilePicker()
-                                        },
-                                        onOpenExport = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            scope.launch { drawerState.close() }
-                                            showExportDialog = true
-                                        },
-                                        onNavigate = { targetScreen ->
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            viewModel.navigateTo(targetScreen)
-                                            scope.launch { drawerState.close() }
-                                        }
+                                        activeBook = activeBook,
+                                        onCloseDrawer = { scope.launch { drawerState.close() } },
+                                        onOpenManageBooks = { showManageBooksDialog = true },
+                                        onOpenFile = { launchOpenFilePicker() },
+                                        onOpenExport = { showExportDialog = true },
+                                        showFeedback = ::showFeedback
                                     )
                                 }
                             ) {
@@ -548,114 +441,26 @@ class MainActivity : ComponentActivity() {
                                         NavBucket.EDITOR -> {
                                             val req = nav.editorRequest ?: transactionEditorRequest
                                             if (req != null) {
-                                                TransactionEditorScreen(
-                                                    contextAccountId = req.contextAccountId,
-                                                    editingTransaction = req.editingTransaction,
-                                                    openSplitEditorInitially = req.openSplitEditorInitially,
-                                                    flatAccounts = flatAccounts,
-                                                    baseCurrency = baseCurrency,
-                                                    inputCurrency = inputCurrency,
-                                                    ledgerCurrency = ledgerCurrency,
-                                                    allCurrencies = allCurrencies,
-                                                    ratesMap = ratesMap,
-                                                    allTransactions = allTransactions,
-                                                    quickTemplates = quickTemplates,
-                                                    onBack = { viewModel.closeTransactionEditor() },
-                                                    onSaveSimple = { title, time, note, fromAcc, toAcc, amt, curr, num, amtMicros ->
-                                                        viewModel.saveTransaction(
-                                                            title = title,
-                                                            timestamp = time,
-                                                            note = note,
-                                                            fromAccountId = fromAcc,
-                                                            toAccountId = toAcc,
-                                                            amountCents = amt,
-                                                            currencyCode = curr,
-                                                            transactionNumber = num,
-                                                            amountMicros = amtMicros
-                                                        )
-                                                        viewModel.closeTransactionEditor()
-                                                        showFeedback("İşlem kaydedildi", "Transaction saved", strongHaptic = true, allowUndo = true)
-                                                    },
-                                                    onSaveSplits = { txn ->
-                                                        viewModel.saveMultiSplitTransaction(txn)
-                                                        viewModel.closeTransactionEditor()
-                                                        showFeedback("İşlem kaydedildi", "Transaction saved", strongHaptic = true, allowUndo = true)
-                                                    },
-                                                    onSaveSchedule = { sched ->
-                                                        viewModel.saveScheduledTransaction(sched)
-                                                    }
+                                                TransactionEditorRoute(
+                                                    viewModel = viewModel,
+                                                    request = req,
+                                                    showFeedback = ::showFeedback
                                                 )
                                             }
                                         }
 
                                         NavBucket.SMART_INPUT -> {
-                                            VoiceAiScreen(
-                                                merchantRulesCount = merchantRulesCount,
-                                                lastAutoRecordedBanner = lastAutoRecordedBanner,
-                                                onUndoLastAutoRecorded = {
-                                                    viewModel.undoLastAutoRecorded()
-                                                    showFeedback("Otomatik kayıt geri alındı", "Auto-recorded entry undone")
-                                                },
-                                                onDismissAutoRecordedBanner = { viewModel.dismissAutoRecordedBanner() },
-                                                onOpenParserSettings = { viewModel.navigateTo(AppScreen.AI_DIAGNOSTICS) },
-                                                onPreviewParse = { input -> viewModel.previewSmartInput(input) },
-                                                onSuggest = { text, cursor -> viewModel.suggestSmartInput(text, cursor) },
-                                                voiceMemos = voiceMemos,
-                                                pendingProposals = pendingProposals,
-                                                flatAccounts = flatAccounts,
-                                                ratesMap = ratesMap,
-                                                baseCurrency = baseCurrency,
-                                                onAddVoiceMemo = { viewModel.addVoiceMemo(it) },
-                                                onDeleteVoiceMemo = { viewModel.deleteVoiceMemo(it) },
-                                                onRetryFailedMemo = { viewModel.retryFailedMemo(it) },
-                                                onClearProcessedMemos = { viewModel.clearProcessedVoiceMemos() },
-                                                onUpdateProposal = { viewModel.updateProposal(it) },
-                                                onToggleProposalSelection = { viewModel.toggleProposalSelection(it) },
-                                                onAcceptProposal = {
-                                                    viewModel.acceptProposal(it)
-                                                    showFeedback("Deftere işlendi", "Posted to ledger", strongHaptic = true)
-                                                },
-                                                onDenyProposal = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    viewModel.denyProposal(it)
-                                                },
-                                                onAcceptSelected = {
-                                                    viewModel.acceptSelectedProposals()
-                                                    showFeedback("Seçilenler deftere işlendi", "Selected entries posted", strongHaptic = true)
-                                                },
-                                                onDenySelected = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    viewModel.denySelectedProposals()
-                                                },
-                                                onAcceptAll = {
-                                                    viewModel.acceptAllProposals()
-                                                    showFeedback("Tümü deftere işlendi", "All entries posted", strongHaptic = true)
-                                                },
-                                                onDenyAll = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    viewModel.denyAllProposals()
-                                                },
+                                            SmartInputRoute(
+                                                viewModel = viewModel,
                                                 focusInputTrigger = focusInputTrigger.intValue,
-                                                onBack = { viewModel.closeSmartInput() }
+                                                showFeedback = ::showFeedback
                                             )
                                         }
 
                                         NavBucket.AI_DIAGNOSTICS -> {
-                                            AiAndDiagnosticsScreen(
-                                                autoRecordHighConfidence = autoRecordHighConfidence,
-                                                onSetAutoRecordHighConfidence = { viewModel.setAutoRecordHighConfidence(it) },
-                                                merchantRulesCount = merchantRulesCount,
-                                                onClearMerchantMemory = {
-                                                    viewModel.clearMerchantMemory()
-                                                    showFeedback("Öğrenilen kurallar temizlendi", "Merchant memory cleared")
-                                                },
-                                                debugLogCount = debugLogCount,
-                                                onBuildDebugLog = { viewModel.buildDebugLogReport() },
-                                                onClearDebugLog = {
-                                                    viewModel.clearDebugLog()
-                                                    showFeedback("Kayıt günlüğü temizlendi", "Debug log cleared")
-                                                },
-                                                onBack = { viewModel.navigateTo(AppScreen.SETTINGS) }
+                                            AiDiagnosticsRoute(
+                                                viewModel = viewModel,
+                                                showFeedback = ::showFeedback
                                             )
                                         }
 
@@ -669,10 +474,9 @@ class MainActivity : ComponentActivity() {
                                                 containerColor = MaterialTheme.colorScheme.background,
                                                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                                                 bottomBar = {
-                                                    AlvetakBottomNavBar(
-                                                        currentScreen = lastMainTabScreen,
-                                                        pendingProposalCount = pendingProposals.size,
-                                                        onSelectScreen = { viewModel.navigateTo(it) }
+                                                    MainTabBottomBarRoute(
+                                                        viewModel = viewModel,
+                                                        currentScreen = lastMainTabScreen
                                                     )
                                                 }
                                             ) { mainTabPadding ->
@@ -685,71 +489,20 @@ class MainActivity : ComponentActivity() {
                                                     val tabScreen = lastMainTabScreen
                                                     when (tabScreen) {
                                                         AppScreen.ACCOUNTS -> {
-                                                            AccountsScreen(
-                                                                accountsTree = accountsTree,
-                                                                flatAccounts = flatAccounts,
-                                                                accountLastUsedMap = accountLastUsedMap,
-                                                                baseCurrency = baseCurrency,
-                                                                ledgerCurrency = ledgerCurrency,
-                                                                selectedTabIndex = accountsTabIndex,
-                                                                onSelectTab = { viewModel.setAccountsTabIndex(it) },
-                                                                searchQuery = accountSearchQuery,
-                                                                onSearchQueryChange = { viewModel.setAccountSearchQuery(it) },
-                                                                pendingProposalCount = pendingProposals.size,
+                                                            AccountsTabRoute(
+                                                                viewModel = viewModel,
+                                                                activeBook = activeBook,
+                                                                hideBalances = hideBalances,
                                                                 onOpenDrawer = {
                                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                                     scope.launch { drawerState.open() }
                                                                 },
-                                                                onOpenSmartInput = {
-                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                    viewModel.navigateTo(AppScreen.VOICE_AI)
+                                                                onLaunchRelinkFilePicker = ::launchRelinkFilePicker,
+                                                                onShowGitHistory = {
+                                                                    viewModel.refreshGitHistory()
+                                                                    showGitHistorySheet = true
                                                                 },
-                                                                onOpenAccountRegister = { viewModel.openAccountRegister(it) },
-                                                                onQuickAddTransaction = { accId ->
-                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                    viewModel.openTransactionEditor(contextAccountId = accId)
-                                                                },
-                                                                onToggleFavorite = { accId, fav ->
-                                                                    viewModel.toggleAccountFavorite(accId, fav)
-                                                                },
-                                                                onSaveAccount = {
-                                                                    viewModel.saveAccount(it)
-                                                                    showFeedback("Hesap kaydedildi", "Account saved")
-                                                                },
-                                                                onDeleteAccount = { accId ->
-                                                                    viewModel.deleteAccount(accId) { result ->
-                                                                        if (result is com.example.data.repository.AccountDeleteResult.Deleted) {
-                                                                            showFeedback(
-                                                                                if (result.deletedTransactionsCount > 0) "Hesap ve ${result.deletedTransactionsCount} işlem silindi" else "Hesap silindi",
-                                                                                if (result.deletedTransactionsCount > 0) "Account & ${result.deletedTransactionsCount} txn(s) deleted" else "Account deleted",
-                                                                                allowUndo = true
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                },
-                                                                financialPulse = homeFinancialPulse,
-                                                                activeBook = activeBook,
-                                                                isAutoSyncing = isAutoSyncing,
-                                                                autoSyncError = autoSyncError,
-                                                                needsFilePermissionRelink = needsFilePermissionRelink,
-                                                                gitStats = gitStats,
-                                                                hideBalances = hideBalances,
-                                                                onToggleHideBalances = { viewModel.toggleHideBalances() },
-                                                                onOpenReports = { viewModel.navigateTo(AppScreen.REPORTS) },
-                                                                onOpenSyncOrGit = {
-                                                                    when {
-                                                                        needsFilePermissionRelink -> launchRelinkFilePicker()
-                                                                        activeBook.isLinkedToFile -> viewModel.navigateTo(AppScreen.SETTINGS)
-                                                                        else -> {
-                                                                            viewModel.refreshGitHistory()
-                                                                            showGitHistorySheet = true
-                                                                        }
-                                                                    }
-                                                                },
-                                                                onOpenNewTransaction = {
-                                                                    viewModel.openTransactionEditor(contextAccountId = null)
-                                                                },
-                                                                bottomBar = {}
+                                                                showFeedback = ::showFeedback
                                                             )
                                                         }
 
@@ -793,46 +546,10 @@ class MainActivity : ComponentActivity() {
                                                                             }
                                                                         },
                                                                         actions = {
-                                                                            IconButton(
-                                                                                onClick = {
-                                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                                    viewModel.navigateTo(AppScreen.VOICE_AI)
-                                                                                },
-                                                                                modifier = Modifier
-                                                                                    .tactilePress(0.90f)
-                                                                                    .testTag("topbar_smart_input_button")
-                                                                            ) {
-                                                                                if (pendingProposals.isNotEmpty()) {
-                                                                                    BadgedBox(
-                                                                                        badge = {
-                                                                                            Badge(
-                                                                                                containerColor = Color.White,
-                                                                                                contentColor = GnuCashGreen
-                                                                                            ) {
-                                                                                                Text(pendingProposals.size.toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                                                                            }
-                                                                                        }
-                                                                                    ) {
-                                                                                        Icon(Icons.Default.Bolt, contentDescription = appStrings.navVoiceAi, tint = Color.White)
-                                                                                    }
-                                                                                } else {
-                                                                                    Icon(Icons.Default.Bolt, contentDescription = appStrings.navVoiceAi, tint = Color.White)
-                                                                                }
-                                                                            }
-
-                                                                            if (hasPin) {
-                                                                                IconButton(
-                                                                                    onClick = {
-                                                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                                        viewModel.lockApp()
-                                                                                    },
-                                                                                    modifier = Modifier
-                                                                                        .tactilePress(0.90f)
-                                                                                        .testTag("lock_app_button")
-                                                                                ) {
-                                                                                    Icon(Icons.Default.Lock, contentDescription = "Lock", tint = Color.White)
-                                                                                }
-                                                                            }
+                                                                            SecondaryTopBarActionsRoute(
+                                                                                viewModel = viewModel,
+                                                                                hasPin = hasPin
+                                                                            )
                                                                         },
                                                                         colors = TopAppBarDefaults.topAppBarColors(
                                                                             containerColor = GnuCashGreen
@@ -849,65 +566,14 @@ class MainActivity : ComponentActivity() {
                                                                 ) {
                                                                     when (tabScreen) {
                                                                         AppScreen.LEDGER -> {
-                                                                            TransactionsScreen(
-                                                                                transactions = filteredTransactions,
-                                                                                flatAccounts = flatAccounts,
-                                                                                baseCurrency = baseCurrency,
-                                                                                inputCurrency = inputCurrency,
-                                                                                ratesMap = ratesMap,
-                                                                                searchQuery = txnSearchQuery,
-                                                                                onSearchQueryChange = { viewModel.setTxnSearchQuery(it) },
-                                                                                filterAccountId = txnFilterAccount,
-                                                                                onFilterAccountChange = { viewModel.setTxnFilterAccount(it) },
-                                                                                onSaveTransactionSimple = { title, time, note, fromAcc, toAcc, amt, curr, num ->
-                                                                                    viewModel.saveTransaction(
-                                                                                        title = title,
-                                                                                        timestamp = time,
-                                                                                        note = note,
-                                                                                        fromAccountId = fromAcc,
-                                                                                        toAccountId = toAcc,
-                                                                                        amountCents = amt,
-                                                                                        currencyCode = curr,
-                                                                                        transactionNumber = num
-                                                                                    )
-                                                                                    showFeedback("İşlem kaydedildi", "Transaction saved", strongHaptic = true, allowUndo = true)
-                                                                                },
-                                                                                onSaveTransactionSplits = { txn ->
-                                                                                    viewModel.saveMultiSplitTransaction(txn)
-                                                                                    showFeedback("İşlem kaydedildi", "Transaction saved", strongHaptic = true, allowUndo = true)
-                                                                                },
-                                                                                onDeleteTransaction = { id ->
-                                                                                    viewModel.deleteTransaction(id)
-                                                                                    showFeedback("İşlem silindi", "Transaction deleted", allowUndo = true)
-                                                                                },
-                                                                                onToggleReconciliation = { split ->
-                                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                                    viewModel.toggleReconciledState(split)
-                                                                                },
-                                                                                onOpenTransactionEditor = { ctxAccId, editTxn ->
-                                                                                    viewModel.openTransactionEditor(
-                                                                                        contextAccountId = ctxAccId,
-                                                                                        editingTransaction = editTxn
-                                                                                    )
-                                                                                }
+                                                                            LedgerTabRoute(
+                                                                                viewModel = viewModel,
+                                                                                showFeedback = ::showFeedback
                                                                             )
                                                                         }
 
                                                                         AppScreen.REPORTS -> {
-                                                                            ReportsScreen(
-                                                                                dashboardState = reportsDashboardState,
-                                                                                currentPeriod = reportPeriod,
-                                                                                customRange = customReportRange,
-                                                                                onPeriodSelected = { viewModel.setReportPeriod(it) },
-                                                                                onCustomRangeSelected = { startMs, endMs ->
-                                                                                    viewModel.setCustomReportRange(startMs, endMs)
-                                                                                },
-                                                                                onCategoryModeChange = { viewModel.setReportCategoryMode(it) },
-                                                                                onSelectCategory = { viewModel.setReportSelectedCategory(it) },
-                                                                                onSelectInspectedAccount = { viewModel.setReportInspectedAccount(it) },
-                                                                                baseCurrency = baseCurrency,
-                                                                                onOpenAccountRegister = { viewModel.openAccountRegister(it) }
-                                                                            )
+                                                                            ReportsTabRoute(viewModel = viewModel)
                                                                         }
 
                                                                         else -> Unit
@@ -925,87 +591,14 @@ class MainActivity : ComponentActivity() {
                                         NavBucket.REGISTER -> {
                                             val regAccountId = nav.accountId
                                             if (regAccountId != null) {
-                                                AccountRegisterScreen(
+                                                RegisterRoute(
+                                                    viewModel = viewModel,
                                                     accountId = regAccountId,
-                                                    flatAccounts = flatAccounts,
-                                                    allTransactions = allTransactions,
-                                                    baseCurrency = baseCurrency,
-                                                    ratesMap = ratesMap,
-                                                    pendingProposalCount = pendingProposals.size,
                                                     onOpenDrawer = {
                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         scope.launch { drawerState.open() }
                                                     },
-                                                    onNavigateUp = { viewModel.navigateUpFromAccountRegister() },
-                                                    onOpenSubAccount = { viewModel.openAccountRegister(it) },
-                                                    onOpenSmartInput = {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        viewModel.navigateTo(AppScreen.VOICE_AI)
-                                                    },
-                                                    onToggleFavorite = { accId, fav ->
-                                                        viewModel.toggleAccountFavorite(accId, fav)
-                                                    },
-                                                    onOpenTransactionEditor = { ctxAccId, editTxn ->
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        viewModel.openTransactionEditor(
-                                                            contextAccountId = ctxAccId,
-                                                            editingTransaction = editTxn
-                                                        )
-                                                    },
-                                                    onDeleteTransaction = {
-                                                        viewModel.deleteTransaction(it)
-                                                        showFeedback("İşlem silindi", "Transaction deleted", allowUndo = true)
-                                                    },
-                                                    onDuplicateTransaction = { orig ->
-                                                        viewModel.saveMultiSplitTransaction(
-                                                            orig.copy(
-                                                                id = GnuCashRepository.newGnuCashGuid(),
-                                                                timestamp = System.currentTimeMillis(),
-                                                                splits = orig.splits.map { s ->
-                                                                    s.copy(id = GnuCashRepository.newGnuCashGuid())
-                                                                }
-                                                            )
-                                                        )
-                                                        showFeedback("İşlem çoğaltıldı", "Transaction duplicated", allowUndo = true)
-                                                    },
-                                                    onMoveTransaction = { orig, fromAccId, targetAccId ->
-                                                        val targetAcc = flatAccounts.firstOrNull { it.id == targetAccId }
-                                                        if (targetAcc != null && fromAccId != targetAccId) {
-                                                            val moved = orig.copy(
-                                                                splits = orig.splits.map { s ->
-                                                                    if (s.accountId == fromAccId) {
-                                                                        s.copy(accountId = targetAccId)
-                                                                    } else s
-                                                                }
-                                                            )
-                                                            viewModel.saveMultiSplitTransaction(moved)
-                                                            showFeedback(
-                                                                "İşlem taşındı: ${targetAcc.name}",
-                                                                "Moved to ${targetAcc.name}",
-                                                                allowUndo = true
-                                                            )
-                                                        }
-                                                    },
-                                                    onToggleReconciliation = {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        viewModel.toggleReconciledState(it)
-                                                    },
-                                                    onSaveAccount = {
-                                                        viewModel.saveAccount(it)
-                                                        showFeedback("Hesap kaydedildi", "Account saved")
-                                                    },
-                                                    onDeleteAccount = { accId ->
-                                                        viewModel.deleteAccount(accId) { result ->
-                                                            if (result is com.example.data.repository.AccountDeleteResult.Deleted) {
-                                                                viewModel.navigateUpFromAccountRegister()
-                                                                showFeedback(
-                                                                    if (result.deletedTransactionsCount > 0) "Hesap ve ${result.deletedTransactionsCount} işlem silindi" else "Hesap silindi",
-                                                                    if (result.deletedTransactionsCount > 0) "Account & ${result.deletedTransactionsCount} txn(s) deleted" else "Account deleted",
-                                                                    allowUndo = true
-                                                                )
-                                                            }
-                                                        }
-                                                    }
+                                                    showFeedback = ::showFeedback
                                                 )
                                             }
                                         }
@@ -1053,46 +646,10 @@ class MainActivity : ComponentActivity() {
                                                             }
                                                         },
                                                         actions = {
-                                                            IconButton(
-                                                                onClick = {
-                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                    viewModel.navigateTo(AppScreen.VOICE_AI)
-                                                                },
-                                                                modifier = Modifier
-                                                                    .tactilePress(0.90f)
-                                                                    .testTag("topbar_smart_input_button")
-                                                            ) {
-                                                                if (pendingProposals.isNotEmpty()) {
-                                                                    BadgedBox(
-                                                                        badge = {
-                                                                            Badge(
-                                                                                containerColor = Color.White,
-                                                                                contentColor = GnuCashGreen
-                                                                            ) {
-                                                                                Text(pendingProposals.size.toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                                                            }
-                                                                        }
-                                                                    ) {
-                                                                        Icon(Icons.Default.Bolt, contentDescription = appStrings.navVoiceAi, tint = Color.White)
-                                                                    }
-                                                                } else {
-                                                                    Icon(Icons.Default.Bolt, contentDescription = appStrings.navVoiceAi, tint = Color.White)
-                                                                }
-                                                            }
-
-                                                            if (hasPin) {
-                                                                IconButton(
-                                                                    onClick = {
-                                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                        viewModel.lockApp()
-                                                                    },
-                                                                    modifier = Modifier
-                                                                        .tactilePress(0.90f)
-                                                                        .testTag("lock_app_button")
-                                                                ) {
-                                                                    Icon(Icons.Default.Lock, contentDescription = "Lock", tint = Color.White)
-                                                                }
-                                                            }
+                                                            SecondaryTopBarActionsRoute(
+                                                                viewModel = viewModel,
+                                                                hasPin = hasPin
+                                                            )
                                                         },
                                                         colors = TopAppBarDefaults.topAppBarColors(
                                                             containerColor = GnuCashGreen
@@ -1109,93 +666,33 @@ class MainActivity : ComponentActivity() {
                                                 ) {
                                                     when (lastSecondaryScreen) {
                                                         AppScreen.SCHEDULED -> {
-                                                            ScheduledScreen(
-                                                                scheduledTransactions = scheduledTransactions,
-                                                                flatAccounts = flatAccounts,
-                                                                baseCurrency = baseCurrency,
-                                                                onSaveSchedule = { sched ->
-                                                                    viewModel.saveScheduledTransaction(sched)
-                                                                    showFeedback("Planlı işlem kaydedildi", "Schedule saved")
-                                                                },
-                                                                onDeleteSchedule = { id ->
-                                                                    viewModel.deleteScheduledTransaction(id)
-                                                                    showFeedback("Planlı işlem silindi", "Schedule deleted")
-                                                                },
-                                                                onExecuteNow = { id ->
-                                                                    viewModel.executeScheduledTransactionNow(id)
-                                                                    showFeedback("Planlı işlem kaydedildi", "Scheduled transaction posted", strongHaptic = true)
-                                                                }
+                                                            ScheduledRoute(
+                                                                viewModel = viewModel,
+                                                                showFeedback = ::showFeedback
                                                             )
                                                         }
 
                                                         AppScreen.SETTINGS -> {
-                                                            SettingsScreen(
+                                                            SettingsRoute(
+                                                                viewModel = viewModel,
                                                                 activeBook = activeBook,
                                                                 currentLanguage = currentLanguage,
-                                                                onLanguageChange = { viewModel.setLanguage(it) },
-                                                                ledgerCurrency = ledgerCurrency,
-                                                                viewCurrency = baseCurrency,
-                                                                onViewCurrencyChange = { viewModel.setViewCurrency(it) },
-                                                                inputCurrency = inputCurrency,
-                                                                onInputCurrencyChange = { viewModel.setInputCurrency(it) },
-                                                                allCurrencies = allCurrencies,
-                                                                ratesMap = ratesMap,
-                                                                exchangeRates = exchangeRates,
-                                                                onUpdateManualRatesRelativeToLedger = {
-                                                                    viewModel.updateManualRatesRelativeToLedger(it)
-                                                                    showFeedback("Kurlar güncellendi", "Exchange rates updated")
-                                                                },
-                                                                onCreateCustomCurrency = { code, sym, name, rate ->
-                                                                    val res = viewModel.createCustomCurrency(code, sym, name, rate)
-                                                                    if (res.isSuccess) {
-                                                                        showFeedback("Para birimi oluşturuldu", "Currency created")
-                                                                    }
-                                                                    res
-                                                                },
-                                                                onDeleteCustomCurrency = { code ->
-                                                                    viewModel.deleteCustomCurrency(code)
-                                                                    showFeedback("Özel para birimi silindi", "Custom currency deleted")
-                                                                },
-                                                                isFetchingLiveRates = isFetchingLiveRates,
-                                                                lastFxSyncInfo = lastFxSyncInfo,
-                                                                fxSyncError = fxSyncError,
-                                                                onFetchLiveRates = { viewModel.fetchLiveExchangeRates() },
-                                                                onOpenAiDiagnostics = { viewModel.navigateTo(AppScreen.AI_DIAGNOSTICS) },
-                                                                onOpenFilePicker = { launchOpenFilePicker() },
+                                                                themeMode = themeMode,
+                                                                hideBalances = hideBalances,
+                                                                biometricEnabled = biometricEnabled,
+                                                                hasPin = hasPin,
+                                                                onOpenFilePicker = ::launchOpenFilePicker,
                                                                 onOpenExportDialog = { showExportDialog = true },
-                                                                onSaveToLinkedDrive = { viewModel.saveToLinkedDriveFile() },
-                                                                onReloadFromLinkedDrive = { viewModel.requestReloadFromLinkedFile() },
-                                                                onUnlinkDriveFile = { viewModel.unlinkDriveFile() },
-                                                                isAutoSyncing = isAutoSyncing,
-                                                                autoSyncError = autoSyncError,
-                                                                needsFilePermissionRelink = needsFilePermissionRelink,
-                                                                onRelinkMountedFile = { launchRelinkFilePicker() },
-                                                                onToggleAutoSync = { viewModel.setActiveBookAutoSync(it) },
-                                                                localBackups = localBackups,
-                                                                integrityReport = integrityReport,
-                                                                isBackupBusy = isBackupBusy,
-                                                                onCreateManualBackup = {
-                                                                    viewModel.createManualBackup()
-                                                                    showFeedback("Yerel yedek oluşturuluyor", "Creating verified local backup")
-                                                                },
+                                                                onRelinkMountedFile = ::launchRelinkFilePicker,
                                                                 onOpenLocalBackups = {
                                                                     viewModel.refreshBackupsAndIntegrity(createDailyIfDue = false)
                                                                     showLocalBackupsSheet = true
                                                                 },
-                                                                gitStats = gitStats,
                                                                 onOpenGitHistory = {
                                                                     viewModel.refreshGitHistory()
                                                                     showGitHistorySheet = true
                                                                 },
-                                                                themeMode = themeMode,
-                                                                onThemeModeChange = { viewModel.setThemeMode(it) },
-                                                                hideBalances = hideBalances,
-                                                                onToggleHideBalances = { viewModel.toggleHideBalances() },
-                                                                biometricEnabled = biometricEnabled,
-                                                                onBiometricEnabledChange = { viewModel.setBiometricEnabled(it) },
-                                                                hasPin = hasPin,
-                                                                onSetPin = { pin -> viewModel.setPin(pin) },
-                                                                onResetData = { viewModel.resetToDefaultLedger() }
+                                                                showFeedback = ::showFeedback
                                                             )
                                                         }
 
@@ -1217,158 +714,895 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        if (showManageBooksDialog) {
-                            ManageBooksDialog(
-                                books = books,
-                                activeBookId = activeBook.id,
-                                allCurrencies = allCurrencies,
-                                defaultNewBookCurrency = ledgerCurrency,
-                                onSwitchBook = { viewModel.switchBook(it) },
-                                onCreateBook = { name, curr -> viewModel.createNewBook(name, curr) },
-                                onRenameBook = { id, name -> viewModel.renameBook(id, name) },
-                                onDeleteBook = { viewModel.deleteBook(it) },
-                                onDismiss = { showManageBooksDialog = false }
-                            )
-                        }
-
-                        incomingExternalFileUri.value?.let { uri ->
-                            val fileName = remember(uri) { viewModel.getDisplayNameForUri(uri) }
-                            OpenGnuCashFileDialog(
-                                fileName = fileName,
-                                activeBookName = activeBook.name,
-                                onOpenAsLinkedBook = {
-                                    incomingExternalFileUri.value = null
-                                    viewModel.openAndLinkExternalFile(uri, openAsNewBook = true)
-                                },
-                                onReplaceCurrentBook = {
-                                    incomingExternalFileUri.value = null
-                                    viewModel.openAndLinkExternalFile(uri, openAsNewBook = false, mode = ImportMode.REPLACE_LEDGER)
-                                },
-                                onMergeIntoCurrentBook = {
-                                    incomingExternalFileUri.value = null
-                                    viewModel.openAndLinkExternalFile(uri, openAsNewBook = false, mode = ImportMode.MERGE_LEDGER)
-                                },
-                                onDismiss = { incomingExternalFileUri.value = null }
-                            )
-                        }
-
-                        if (showExportDialog) {
-                            ExportGnuCashDialog(
-                                activeBook = activeBook,
-                                lastExportTimestampMs = lastExportTimestampMs,
-                                newTransactionsSinceLastExport = newTransactionsSinceLastExport,
-                                onSaveToLinkedDrive = { viewModel.saveToLinkedDriveFile() },
-                                onLaunchSaveAs = { fmt, inc -> launchExportSaveAs(fmt, inc, linkOnSave = !inc && !activeBook.isLinkedToFile) },
-                                onDismiss = { showExportDialog = false }
-                            )
-                        }
-
-                        LedgerTransferProgressDialogs(
-                            ledgerImportState = ledgerImportState,
-                            ledgerExportState = ledgerExportState,
-                            onClearImportState = { viewModel.clearLedgerImportState() },
-                            onClearExportState = { viewModel.clearLedgerExportState() },
-                            onSaveCopyToDrive = {
-                                val linkedLower = (activeBook.linkedFileName ?: "").lowercase()
-                                val fmt = when {
-                                    activeBook.linkedFileIsGzip && linkedLower.endsWith(".gnca") -> ExportFormat.GNUCASH_GNCA
-                                    activeBook.linkedFileIsGzip -> ExportFormat.GNUCASH_GZIP
-                                    else -> ExportFormat.GNUCASH_XML
-                                }
-                                launchExportSaveAs(fmt, incremental = false, linkOnSave = true)
-                            }
+                        GlobalOverlaysRoute(
+                            viewModel = viewModel,
+                            activeBook = activeBook,
+                            snackbarHostState = snackbarHostState,
+                            incomingExternalFileUri = incomingExternalFileUri.value,
+                            onClearIncomingFileUri = { incomingExternalFileUri.value = null },
+                            showManageBooksDialog = showManageBooksDialog,
+                            onDismissManageBooks = { showManageBooksDialog = false },
+                            showExportDialog = showExportDialog,
+                            onDismissExportDialog = { showExportDialog = false },
+                            showLocalBackupsSheet = showLocalBackupsSheet,
+                            onDismissLocalBackups = { showLocalBackupsSheet = false },
+                            showGitHistorySheet = showGitHistorySheet,
+                            onDismissGitHistory = { showGitHistorySheet = false },
+                            launchExportSaveAs = ::launchExportSaveAs,
+                            showFeedback = ::showFeedback
                         )
-
-                        if (showLocalBackupsSheet) {
-                            LocalBackupsSheet(
-                                bookName = activeBook.name,
-                                snapshots = localBackups,
-                                integrityReport = integrityReport,
-                                isBackupBusy = isBackupBusy,
-                                onCreateBackupNow = {
-                                    viewModel.createManualBackup()
-                                    showFeedback("Doğrulanmış yedek kaydediliyor", "Saving verified snapshot")
-                                },
-                                onRestoreSnapshot = { snap ->
-                                    viewModel.restoreFromBackup(snap)
-                                },
-                                onDeleteSnapshot = { snap ->
-                                    viewModel.deleteLocalBackup(snap)
-                                    showFeedback("Yedek silindi", "Snapshot deleted")
-                                },
-                                onDismiss = { showLocalBackupsSheet = false }
-                            )
-                        }
-
-                        if (showGitHistorySheet) {
-                            GitHistorySheet(
-                                bookName = activeBook.name,
-                                commits = gitCommits,
-                                stats = gitStats,
-                                isLinkedToFile = activeBook.isLinkedToFile,
-                                onRevertCommit = { hash ->
-                                    viewModel.revertCommit(hash)
-                                },
-                                onDismiss = { showGitHistorySheet = false }
-                            )
-                        }
-
-                        reloadGuardPrompt?.let { prompt ->
-                            ReloadGuardSheet(
-                                prompt = prompt,
-                                onSaveLocalFirst = {
-                                    viewModel.dismissReloadGuard()
-                                    viewModel.saveToLinkedDriveFile()
-                                },
-                                onMergeWithFile = {
-                                    viewModel.mergeFromLinkedFile(MergeConflictStrategy.KEEP_LOCAL)
-                                },
-                                onDiscardAndReload = {
-                                    viewModel.forceReloadFromLinkedFile()
-                                },
-                                onDismiss = { viewModel.dismissReloadGuard() }
-                            )
-                        }
-
-                        driveSaveConflict?.let { conflict ->
-                            DriveConflictDialog(
-                                conflict = conflict,
-                                onMergeWithFile = {
-                                    viewModel.mergeFromLinkedFile(MergeConflictStrategy.KEEP_LOCAL)
-                                },
-                                onMergeKeepRemote = {
-                                    viewModel.mergeFromLinkedFile(MergeConflictStrategy.KEEP_REMOTE)
-                                },
-                                onMergeWithPerItemChoices = { choices ->
-                                    viewModel.mergeFromLinkedFile(
-                                        strategy = MergeConflictStrategy.KEEP_LOCAL,
-                                        perEntityStrategies = choices
-                                    )
-                                },
-                                onSaveAsNewCopy = {
-                                    viewModel.dismissDriveSaveConflict()
-                                    val linkedLower = (activeBook.linkedFileName ?: "").lowercase()
-                                    val fmt = when {
-                                        activeBook.linkedFileIsGzip && linkedLower.endsWith(".gnca") -> ExportFormat.GNUCASH_GNCA
-                                        activeBook.linkedFileIsGzip -> ExportFormat.GNUCASH_GZIP
-                                        else -> ExportFormat.GNUCASH_XML
-                                    }
-                                    launchExportSaveAs(fmt, incremental = false, linkOnSave = true)
-                                },
-                                onReloadFromDrive = {
-                                    viewModel.forceReloadFromLinkedFile()
-                                },
-                                onOverwriteAnyway = {
-                                    viewModel.saveToLinkedDriveFile(forceOverwrite = true)
-                                },
-                                onDismiss = { viewModel.dismissDriveSaveConflict() }
-                            )
-                        }
                     }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DrawerSheetRoute(
+    viewModel: GnuCashViewModel,
+    currentScreen: AppScreen,
+    activeBook: LedgerBook,
+    onCloseDrawer: () -> Unit,
+    onOpenManageBooks: () -> Unit,
+    onOpenFile: () -> Unit,
+    onOpenExport: () -> Unit,
+    showFeedback: (String, String, Boolean, Boolean) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val books by viewModel.books.collectAsStateWithLifecycle()
+    val pendingProposals by viewModel.pendingProposals.collectAsStateWithLifecycle()
+    val isAutoSyncing by viewModel.isAutoSyncing.collectAsStateWithLifecycle()
+
+    GnuCashDrawerSheet(
+        books = books,
+        activeBook = activeBook,
+        currentScreen = currentScreen,
+        pendingProposalCount = pendingProposals.size,
+        isAutoSyncing = isAutoSyncing,
+        onSwitchBook = { bookId ->
+            val chosenName = books.firstOrNull { it.id == bookId }?.name.orEmpty()
+            viewModel.switchBook(bookId)
+            onCloseDrawer()
+            if (chosenName.isNotBlank()) {
+                showFeedback("Defter: $chosenName", "Book: $chosenName", false, false)
+            }
+        },
+        onOpenManageBooks = {
+            onCloseDrawer()
+            onOpenManageBooks()
+        },
+        onSaveToLinkedDrive = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onCloseDrawer()
+            viewModel.saveToLinkedDriveFile()
+        },
+        onReloadFromLinkedDrive = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onCloseDrawer()
+            viewModel.requestReloadFromLinkedFile()
+        },
+        onOpenFile = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onCloseDrawer()
+            onOpenFile()
+        },
+        onOpenExport = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onCloseDrawer()
+            onOpenExport()
+        },
+        onNavigate = { targetScreen ->
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            viewModel.navigateTo(targetScreen)
+            onCloseDrawer()
+        }
+    )
+}
+
+@Composable
+private fun MainTabBottomBarRoute(
+    viewModel: GnuCashViewModel,
+    currentScreen: AppScreen
+) {
+    val pendingProposals by viewModel.pendingProposals.collectAsStateWithLifecycle()
+    AlvetakBottomNavBar(
+        currentScreen = currentScreen,
+        pendingProposalCount = pendingProposals.size,
+        onSelectScreen = { viewModel.navigateTo(it) }
+    )
+}
+
+@Composable
+private fun SecondaryTopBarActionsRoute(
+    viewModel: GnuCashViewModel,
+    hasPin: Boolean
+) {
+    val appStrings = LocalAppStrings.current
+    val haptic = LocalHapticFeedback.current
+    val pendingProposals by viewModel.pendingProposals.collectAsStateWithLifecycle()
+
+    IconButton(
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            viewModel.navigateTo(AppScreen.VOICE_AI)
+        },
+        modifier = Modifier
+            .tactilePress(0.90f)
+            .testTag("topbar_smart_input_button")
+    ) {
+        if (pendingProposals.isNotEmpty()) {
+            BadgedBox(
+                badge = {
+                    Badge(
+                        containerColor = Color.White,
+                        contentColor = GnuCashGreen
+                    ) {
+                        Text(pendingProposals.size.toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            ) {
+                Icon(Icons.Default.Bolt, contentDescription = appStrings.navVoiceAi, tint = Color.White)
+            }
+        } else {
+            Icon(Icons.Default.Bolt, contentDescription = appStrings.navVoiceAi, tint = Color.White)
+        }
+    }
+
+    if (hasPin) {
+        IconButton(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                viewModel.lockApp()
+            },
+            modifier = Modifier
+                .tactilePress(0.90f)
+                .testTag("lock_app_button")
+        ) {
+            Icon(Icons.Default.Lock, contentDescription = "Lock", tint = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun TransactionEditorRoute(
+    viewModel: GnuCashViewModel,
+    request: com.example.ui.viewmodel.TransactionEditorRequest,
+    showFeedback: (String, String, Boolean, Boolean) -> Unit
+) {
+    val flatAccounts by viewModel.flatAccounts.collectAsStateWithLifecycle()
+    val accountLookups by viewModel.accountLookups.collectAsStateWithLifecycle()
+    val baseCurrency by viewModel.baseCurrency.collectAsStateWithLifecycle()
+    val inputCurrency by viewModel.inputCurrency.collectAsStateWithLifecycle()
+    val ledgerCurrency by viewModel.ledgerCurrency.collectAsStateWithLifecycle()
+    val allCurrencies by viewModel.allCurrencies.collectAsStateWithLifecycle()
+    val ratesMap by viewModel.ratesMap.collectAsStateWithLifecycle()
+    val allTransactions by viewModel.allTransactions.collectAsStateWithLifecycle()
+    val quickTemplates by viewModel.quickTemplates.collectAsStateWithLifecycle()
+
+    TransactionEditorScreen(
+        contextAccountId = request.contextAccountId,
+        editingTransaction = request.editingTransaction,
+        openSplitEditorInitially = request.openSplitEditorInitially,
+        flatAccounts = flatAccounts,
+        baseCurrency = baseCurrency,
+        inputCurrency = inputCurrency,
+        ledgerCurrency = ledgerCurrency,
+        allCurrencies = allCurrencies,
+        ratesMap = ratesMap,
+        allTransactions = allTransactions,
+        quickTemplates = quickTemplates,
+        accountLookups = accountLookups,
+        onBack = { viewModel.closeTransactionEditor() },
+        onSaveSimple = { title, time, note, fromAcc, toAcc, amt, curr, num, amtMicros ->
+            viewModel.saveTransaction(
+                title = title,
+                timestamp = time,
+                note = note,
+                fromAccountId = fromAcc,
+                toAccountId = toAcc,
+                amountCents = amt,
+                currencyCode = curr,
+                transactionNumber = num,
+                amountMicros = amtMicros
+            )
+            viewModel.closeTransactionEditor()
+            showFeedback("İşlem kaydedildi", "Transaction saved", true, true)
+        },
+        onSaveSplits = { txn ->
+            viewModel.saveMultiSplitTransaction(txn)
+            viewModel.closeTransactionEditor()
+            showFeedback("İşlem kaydedildi", "Transaction saved", true, true)
+        },
+        onSaveSchedule = { sched ->
+            viewModel.saveScheduledTransaction(sched)
+        }
+    )
+}
+
+@Composable
+private fun SmartInputRoute(
+    viewModel: GnuCashViewModel,
+    focusInputTrigger: Int,
+    showFeedback: (String, String, Boolean, Boolean) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val merchantRulesCount by viewModel.merchantRulesCount.collectAsStateWithLifecycle()
+    val lastAutoRecordedBanner by viewModel.lastAutoRecordedBanner.collectAsStateWithLifecycle()
+    val voiceMemos by viewModel.voiceMemos.collectAsStateWithLifecycle()
+    val pendingProposals by viewModel.pendingProposals.collectAsStateWithLifecycle()
+    val flatAccounts by viewModel.flatAccounts.collectAsStateWithLifecycle()
+    val ratesMap by viewModel.ratesMap.collectAsStateWithLifecycle()
+    val baseCurrency by viewModel.baseCurrency.collectAsStateWithLifecycle()
+
+    VoiceAiScreen(
+        merchantRulesCount = merchantRulesCount,
+        lastAutoRecordedBanner = lastAutoRecordedBanner,
+        onUndoLastAutoRecorded = {
+            viewModel.undoLastAutoRecorded()
+            showFeedback("Otomatik kayıt geri alındı", "Auto-recorded entry undone", false, false)
+        },
+        onDismissAutoRecordedBanner = { viewModel.dismissAutoRecordedBanner() },
+        onOpenParserSettings = { viewModel.navigateTo(AppScreen.AI_DIAGNOSTICS) },
+        onPreviewParse = { input -> viewModel.previewSmartInput(input) },
+        onSuggest = { text, cursor -> viewModel.suggestSmartInput(text, cursor) },
+        voiceMemos = voiceMemos,
+        pendingProposals = pendingProposals,
+        flatAccounts = flatAccounts,
+        ratesMap = ratesMap,
+        baseCurrency = baseCurrency,
+        onAddVoiceMemo = { viewModel.addVoiceMemo(it) },
+        onDeleteVoiceMemo = { viewModel.deleteVoiceMemo(it) },
+        onRetryFailedMemo = { viewModel.retryFailedMemo(it) },
+        onClearProcessedMemos = { viewModel.clearProcessedVoiceMemos() },
+        onUpdateProposal = { viewModel.updateProposal(it) },
+        onToggleProposalSelection = { viewModel.toggleProposalSelection(it) },
+        onAcceptProposal = {
+            viewModel.acceptProposal(it)
+            showFeedback("Deftere işlendi", "Posted to ledger", true, false)
+        },
+        onDenyProposal = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            viewModel.denyProposal(it)
+        },
+        onAcceptSelected = {
+            viewModel.acceptSelectedProposals()
+            showFeedback("Seçilenler deftere işlendi", "Selected entries posted", true, false)
+        },
+        onDenySelected = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            viewModel.denySelectedProposals()
+        },
+        onAcceptAll = {
+            viewModel.acceptAllProposals()
+            showFeedback("Tümü deftere işlendi", "All entries posted", true, false)
+        },
+        onDenyAll = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            viewModel.denyAllProposals()
+        },
+        focusInputTrigger = focusInputTrigger,
+        onBack = { viewModel.closeSmartInput() }
+    )
+}
+
+@Composable
+private fun AiDiagnosticsRoute(
+    viewModel: GnuCashViewModel,
+    showFeedback: (String, String, Boolean, Boolean) -> Unit
+) {
+    val autoRecordHighConfidence by viewModel.autoRecordHighConfidence.collectAsStateWithLifecycle()
+    val merchantRulesCount by viewModel.merchantRulesCount.collectAsStateWithLifecycle()
+    val debugLogCount by viewModel.debugLogCount.collectAsStateWithLifecycle()
+
+    AiAndDiagnosticsScreen(
+        autoRecordHighConfidence = autoRecordHighConfidence,
+        onSetAutoRecordHighConfidence = { viewModel.setAutoRecordHighConfidence(it) },
+        merchantRulesCount = merchantRulesCount,
+        onClearMerchantMemory = {
+            viewModel.clearMerchantMemory()
+            showFeedback("Öğrenilen kurallar temizlendi", "Merchant memory cleared", false, false)
+        },
+        debugLogCount = debugLogCount,
+        onBuildDebugLog = { viewModel.buildDebugLogReport() },
+        onClearDebugLog = {
+            viewModel.clearDebugLog()
+            showFeedback("Kayıt günlüğü temizlendi", "Debug log cleared", false, false)
+        },
+        onBack = { viewModel.navigateTo(AppScreen.SETTINGS) }
+    )
+}
+
+@Composable
+private fun AccountsTabRoute(
+    viewModel: GnuCashViewModel,
+    activeBook: LedgerBook,
+    hideBalances: Boolean,
+    onOpenDrawer: () -> Unit,
+    onLaunchRelinkFilePicker: () -> Unit,
+    onShowGitHistory: () -> Unit,
+    showFeedback: (String, String, Boolean, Boolean) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val accountsTree by viewModel.accountsTree.collectAsStateWithLifecycle()
+    val flatAccounts by viewModel.flatAccounts.collectAsStateWithLifecycle()
+    val accountLookups by viewModel.accountLookups.collectAsStateWithLifecycle()
+    val accountLastUsedMap by viewModel.accountLastUsedMap.collectAsStateWithLifecycle()
+    val baseCurrency by viewModel.baseCurrency.collectAsStateWithLifecycle()
+    val ledgerCurrency by viewModel.ledgerCurrency.collectAsStateWithLifecycle()
+    val accountsTabIndex by viewModel.accountsTabIndex.collectAsStateWithLifecycle()
+    val accountSearchQuery by viewModel.accountSearchQuery.collectAsStateWithLifecycle()
+    val pendingProposals by viewModel.pendingProposals.collectAsStateWithLifecycle()
+    val homeFinancialPulse by viewModel.homeFinancialPulse.collectAsStateWithLifecycle()
+    val isAutoSyncing by viewModel.isAutoSyncing.collectAsStateWithLifecycle()
+    val autoSyncError by viewModel.autoSyncError.collectAsStateWithLifecycle()
+    val needsFilePermissionRelink by viewModel.needsFilePermissionRelink.collectAsStateWithLifecycle()
+    val gitStats by viewModel.gitStats.collectAsStateWithLifecycle()
+
+    AccountsScreen(
+        accountsTree = accountsTree,
+        flatAccounts = flatAccounts,
+        accountLastUsedMap = accountLastUsedMap,
+        baseCurrency = baseCurrency,
+        ledgerCurrency = ledgerCurrency,
+        selectedTabIndex = accountsTabIndex,
+        onSelectTab = { viewModel.setAccountsTabIndex(it) },
+        searchQuery = accountSearchQuery,
+        onSearchQueryChange = { viewModel.setAccountSearchQuery(it) },
+        pendingProposalCount = pendingProposals.size,
+        onOpenDrawer = onOpenDrawer,
+        onOpenSmartInput = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            viewModel.navigateTo(AppScreen.VOICE_AI)
+        },
+        onOpenAccountRegister = { viewModel.openAccountRegister(it) },
+        onQuickAddTransaction = { accId ->
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            viewModel.openTransactionEditor(contextAccountId = accId)
+        },
+        onToggleFavorite = { accId, fav ->
+            viewModel.toggleAccountFavorite(accId, fav)
+        },
+        onSaveAccount = {
+            viewModel.saveAccount(it)
+            showFeedback("Hesap kaydedildi", "Account saved", false, false)
+        },
+        onDeleteAccount = { accId ->
+            viewModel.deleteAccount(accId) { result ->
+                if (result is com.example.data.repository.AccountDeleteResult.Deleted) {
+                    showFeedback(
+                        if (result.deletedTransactionsCount > 0) "Hesap ve ${result.deletedTransactionsCount} işlem silindi" else "Hesap silindi",
+                        if (result.deletedTransactionsCount > 0) "Account & ${result.deletedTransactionsCount} txn(s) deleted" else "Account deleted",
+                        false,
+                        true
+                    )
+                }
+            }
+        },
+        financialPulse = homeFinancialPulse,
+        activeBook = activeBook,
+        isAutoSyncing = isAutoSyncing,
+        autoSyncError = autoSyncError,
+        needsFilePermissionRelink = needsFilePermissionRelink,
+        gitStats = gitStats,
+        hideBalances = hideBalances,
+        onToggleHideBalances = { viewModel.toggleHideBalances() },
+        onOpenReports = { viewModel.navigateTo(AppScreen.REPORTS) },
+        onOpenSyncOrGit = {
+            when {
+                needsFilePermissionRelink -> onLaunchRelinkFilePicker()
+                activeBook.isLinkedToFile -> viewModel.navigateTo(AppScreen.SETTINGS)
+                else -> onShowGitHistory()
+            }
+        },
+        onOpenNewTransaction = {
+            viewModel.openTransactionEditor(contextAccountId = null)
+        },
+        accountLookups = accountLookups,
+        bottomBar = {}
+    )
+}
+
+@Composable
+private fun LedgerTabRoute(
+    viewModel: GnuCashViewModel,
+    showFeedback: (String, String, Boolean, Boolean) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val filteredTransactions by viewModel.filteredTransactions.collectAsStateWithLifecycle()
+    val flatAccounts by viewModel.flatAccounts.collectAsStateWithLifecycle()
+    val accountLookups by viewModel.accountLookups.collectAsStateWithLifecycle()
+    val baseCurrency by viewModel.baseCurrency.collectAsStateWithLifecycle()
+    val inputCurrency by viewModel.inputCurrency.collectAsStateWithLifecycle()
+    val ratesMap by viewModel.ratesMap.collectAsStateWithLifecycle()
+    val txnSearchQuery by viewModel.txnSearchQuery.collectAsStateWithLifecycle()
+    val txnFilterAccount by viewModel.txnFilterAccount.collectAsStateWithLifecycle()
+
+    TransactionsScreen(
+        transactions = filteredTransactions,
+        flatAccounts = flatAccounts,
+        baseCurrency = baseCurrency,
+        inputCurrency = inputCurrency,
+        ratesMap = ratesMap,
+        searchQuery = txnSearchQuery,
+        onSearchQueryChange = { viewModel.setTxnSearchQuery(it) },
+        filterAccountId = txnFilterAccount,
+        onFilterAccountChange = { viewModel.setTxnFilterAccount(it) },
+        onSaveTransactionSimple = { title, time, note, fromAcc, toAcc, amt, curr, num ->
+            viewModel.saveTransaction(
+                title = title,
+                timestamp = time,
+                note = note,
+                fromAccountId = fromAcc,
+                toAccountId = toAcc,
+                amountCents = amt,
+                currencyCode = curr,
+                transactionNumber = num
+            )
+            showFeedback("İşlem kaydedildi", "Transaction saved", true, true)
+        },
+        onSaveTransactionSplits = { txn ->
+            viewModel.saveMultiSplitTransaction(txn)
+            showFeedback("İşlem kaydedildi", "Transaction saved", true, true)
+        },
+        onDeleteTransaction = { id ->
+            viewModel.deleteTransaction(id)
+            showFeedback("İşlem silindi", "Transaction deleted", false, true)
+        },
+        onToggleReconciliation = { split ->
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            viewModel.toggleReconciledState(split)
+        },
+        onOpenTransactionEditor = { ctxAccId, editTxn ->
+            viewModel.openTransactionEditor(
+                contextAccountId = ctxAccId,
+                editingTransaction = editTxn
+            )
+        },
+        accountLookups = accountLookups
+    )
+}
+
+@Composable
+private fun ReportsTabRoute(
+    viewModel: GnuCashViewModel
+) {
+    val reportsDashboardState by viewModel.reportsDashboardState.collectAsStateWithLifecycle()
+    val reportPeriod by viewModel.reportPeriod.collectAsStateWithLifecycle()
+    val customReportRange by viewModel.customReportRange.collectAsStateWithLifecycle()
+    val baseCurrency by viewModel.baseCurrency.collectAsStateWithLifecycle()
+
+    ReportsScreen(
+        dashboardState = reportsDashboardState,
+        currentPeriod = reportPeriod,
+        customRange = customReportRange,
+        onPeriodSelected = { viewModel.setReportPeriod(it) },
+        onCustomRangeSelected = { startMs, endMs ->
+            viewModel.setCustomReportRange(startMs, endMs)
+        },
+        onCategoryModeChange = { viewModel.setReportCategoryMode(it) },
+        onSelectCategory = { viewModel.setReportSelectedCategory(it) },
+        onSelectInspectedAccount = { viewModel.setReportInspectedAccount(it) },
+        baseCurrency = baseCurrency,
+        onOpenAccountRegister = { viewModel.openAccountRegister(it) }
+    )
+}
+
+@Composable
+private fun RegisterRoute(
+    viewModel: GnuCashViewModel,
+    accountId: String,
+    onOpenDrawer: () -> Unit,
+    showFeedback: (String, String, Boolean, Boolean) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val flatAccounts by viewModel.flatAccounts.collectAsStateWithLifecycle()
+    val accountLookups by viewModel.accountLookups.collectAsStateWithLifecycle()
+    val allTransactions by viewModel.allTransactions.collectAsStateWithLifecycle()
+    val baseCurrency by viewModel.baseCurrency.collectAsStateWithLifecycle()
+    val ratesMap by viewModel.ratesMap.collectAsStateWithLifecycle()
+    val pendingProposals by viewModel.pendingProposals.collectAsStateWithLifecycle()
+
+    AccountRegisterScreen(
+        accountId = accountId,
+        flatAccounts = flatAccounts,
+        allTransactions = allTransactions,
+        baseCurrency = baseCurrency,
+        ratesMap = ratesMap,
+        pendingProposalCount = pendingProposals.size,
+        accountLookups = accountLookups,
+        onOpenDrawer = onOpenDrawer,
+        onNavigateUp = { viewModel.navigateUpFromAccountRegister() },
+        onOpenSubAccount = { viewModel.openAccountRegister(it) },
+        onOpenSmartInput = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            viewModel.navigateTo(AppScreen.VOICE_AI)
+        },
+        onToggleFavorite = { accId, fav ->
+            viewModel.toggleAccountFavorite(accId, fav)
+        },
+        onOpenTransactionEditor = { ctxAccId, editTxn ->
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            viewModel.openTransactionEditor(
+                contextAccountId = ctxAccId,
+                editingTransaction = editTxn
+            )
+        },
+        onDeleteTransaction = {
+            viewModel.deleteTransaction(it)
+            showFeedback("İşlem silindi", "Transaction deleted", false, true)
+        },
+        onDuplicateTransaction = { orig ->
+            viewModel.saveMultiSplitTransaction(
+                orig.copy(
+                    id = GnuCashRepository.newGnuCashGuid(),
+                    timestamp = System.currentTimeMillis(),
+                    splits = orig.splits.map { s ->
+                        s.copy(id = GnuCashRepository.newGnuCashGuid())
+                    }
+                )
+            )
+            showFeedback("İşlem çoğaltıldı", "Transaction duplicated", false, true)
+        },
+        onMoveTransaction = { orig, fromAccId, targetAccId ->
+            val targetAcc = accountLookups.accountMap[targetAccId] ?: flatAccounts.firstOrNull { it.id == targetAccId }
+            if (targetAcc != null && fromAccId != targetAccId) {
+                val moved = orig.copy(
+                    splits = orig.splits.map { s ->
+                        if (s.accountId == fromAccId) {
+                            s.copy(accountId = targetAccId)
+                        } else s
+                    }
+                )
+                viewModel.saveMultiSplitTransaction(moved)
+                showFeedback(
+                    "İşlem taşındı: ${targetAcc.name}",
+                    "Moved to ${targetAcc.name}",
+                    false,
+                    true
+                )
+            }
+        },
+        onToggleReconciliation = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            viewModel.toggleReconciledState(it)
+        },
+        onSaveAccount = {
+            viewModel.saveAccount(it)
+            showFeedback("Hesap kaydedildi", "Account saved", false, false)
+        },
+        onDeleteAccount = { accId ->
+            viewModel.deleteAccount(accId) { result ->
+                if (result is com.example.data.repository.AccountDeleteResult.Deleted) {
+                    viewModel.navigateUpFromAccountRegister()
+                    showFeedback(
+                        if (result.deletedTransactionsCount > 0) "Hesap ve ${result.deletedTransactionsCount} işlem silindi" else "Hesap silindi",
+                        if (result.deletedTransactionsCount > 0) "Account & ${result.deletedTransactionsCount} txn(s) deleted" else "Account deleted",
+                        false,
+                        true
+                    )
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun ScheduledRoute(
+    viewModel: GnuCashViewModel,
+    showFeedback: (String, String, Boolean, Boolean) -> Unit
+) {
+    val scheduledTransactions by viewModel.scheduledTransactions.collectAsStateWithLifecycle()
+    val flatAccounts by viewModel.flatAccounts.collectAsStateWithLifecycle()
+    val baseCurrency by viewModel.baseCurrency.collectAsStateWithLifecycle()
+
+    ScheduledScreen(
+        scheduledTransactions = scheduledTransactions,
+        flatAccounts = flatAccounts,
+        baseCurrency = baseCurrency,
+        onSaveSchedule = { sched ->
+            viewModel.saveScheduledTransaction(sched)
+            showFeedback("Planlı işlem kaydedildi", "Schedule saved", false, false)
+        },
+        onDeleteSchedule = { id ->
+            viewModel.deleteScheduledTransaction(id)
+            showFeedback("Planlı işlem silindi", "Schedule deleted", false, false)
+        },
+        onExecuteNow = { id ->
+            viewModel.executeScheduledTransactionNow(id)
+            showFeedback("Planlı işlem kaydedildi", "Scheduled transaction posted", true, false)
+        }
+    )
+}
+
+@Composable
+private fun SettingsRoute(
+    viewModel: GnuCashViewModel,
+    activeBook: LedgerBook,
+    currentLanguage: AppLanguage,
+    themeMode: AppThemeMode,
+    hideBalances: Boolean,
+    biometricEnabled: Boolean,
+    hasPin: Boolean,
+    onOpenFilePicker: () -> Unit,
+    onOpenExportDialog: () -> Unit,
+    onRelinkMountedFile: () -> Unit,
+    onOpenLocalBackups: () -> Unit,
+    onOpenGitHistory: () -> Unit,
+    showFeedback: (String, String, Boolean, Boolean) -> Unit
+) {
+    val ledgerCurrency by viewModel.ledgerCurrency.collectAsStateWithLifecycle()
+    val baseCurrency by viewModel.baseCurrency.collectAsStateWithLifecycle()
+    val inputCurrency by viewModel.inputCurrency.collectAsStateWithLifecycle()
+    val allCurrencies by viewModel.allCurrencies.collectAsStateWithLifecycle()
+    val ratesMap by viewModel.ratesMap.collectAsStateWithLifecycle()
+    val exchangeRates by viewModel.exchangeRates.collectAsStateWithLifecycle()
+    val isFetchingLiveRates by viewModel.isFetchingLiveRates.collectAsStateWithLifecycle()
+    val lastFxSyncInfo by viewModel.lastFxSyncInfo.collectAsStateWithLifecycle()
+    val fxSyncError by viewModel.fxSyncError.collectAsStateWithLifecycle()
+    val isAutoSyncing by viewModel.isAutoSyncing.collectAsStateWithLifecycle()
+    val autoSyncError by viewModel.autoSyncError.collectAsStateWithLifecycle()
+    val needsFilePermissionRelink by viewModel.needsFilePermissionRelink.collectAsStateWithLifecycle()
+    val localBackups by viewModel.localBackups.collectAsStateWithLifecycle()
+    val integrityReport by viewModel.integrityReport.collectAsStateWithLifecycle()
+    val isBackupBusy by viewModel.isBackupBusy.collectAsStateWithLifecycle()
+    val gitStats by viewModel.gitStats.collectAsStateWithLifecycle()
+
+    SettingsScreen(
+        activeBook = activeBook,
+        currentLanguage = currentLanguage,
+        onLanguageChange = { viewModel.setLanguage(it) },
+        ledgerCurrency = ledgerCurrency,
+        viewCurrency = baseCurrency,
+        onViewCurrencyChange = { viewModel.setViewCurrency(it) },
+        inputCurrency = inputCurrency,
+        onInputCurrencyChange = { viewModel.setInputCurrency(it) },
+        allCurrencies = allCurrencies,
+        ratesMap = ratesMap,
+        exchangeRates = exchangeRates,
+        onUpdateManualRatesRelativeToLedger = {
+            viewModel.updateManualRatesRelativeToLedger(it)
+            showFeedback("Kurlar güncellendi", "Exchange rates updated", false, false)
+        },
+        onCreateCustomCurrency = { code, sym, name, rate ->
+            val res = viewModel.createCustomCurrency(code, sym, name, rate)
+            if (res.isSuccess) {
+                showFeedback("Para birimi oluşturuldu", "Currency created", false, false)
+            }
+            res
+        },
+        onDeleteCustomCurrency = { code ->
+            viewModel.deleteCustomCurrency(code)
+            showFeedback("Özel para birimi silindi", "Custom currency deleted", false, false)
+        },
+        isFetchingLiveRates = isFetchingLiveRates,
+        lastFxSyncInfo = lastFxSyncInfo,
+        fxSyncError = fxSyncError,
+        onFetchLiveRates = { viewModel.fetchLiveExchangeRates() },
+        onOpenAiDiagnostics = { viewModel.navigateTo(AppScreen.AI_DIAGNOSTICS) },
+        onOpenFilePicker = onOpenFilePicker,
+        onOpenExportDialog = onOpenExportDialog,
+        onSaveToLinkedDrive = { viewModel.saveToLinkedDriveFile() },
+        onReloadFromLinkedDrive = { viewModel.requestReloadFromLinkedFile() },
+        onUnlinkDriveFile = { viewModel.unlinkDriveFile() },
+        isAutoSyncing = isAutoSyncing,
+        autoSyncError = autoSyncError,
+        needsFilePermissionRelink = needsFilePermissionRelink,
+        onRelinkMountedFile = onRelinkMountedFile,
+        onToggleAutoSync = { viewModel.setActiveBookAutoSync(it) },
+        localBackups = localBackups,
+        integrityReport = integrityReport,
+        isBackupBusy = isBackupBusy,
+        onCreateManualBackup = {
+            viewModel.createManualBackup()
+            showFeedback("Yerel yedek oluşturuluyor", "Creating verified local backup", false, false)
+        },
+        onOpenLocalBackups = onOpenLocalBackups,
+        gitStats = gitStats,
+        onOpenGitHistory = onOpenGitHistory,
+        themeMode = themeMode,
+        onThemeModeChange = { viewModel.setThemeMode(it) },
+        hideBalances = hideBalances,
+        onToggleHideBalances = { viewModel.toggleHideBalances() },
+        biometricEnabled = biometricEnabled,
+        onBiometricEnabledChange = { viewModel.setBiometricEnabled(it) },
+        hasPin = hasPin,
+        onSetPin = { pin -> viewModel.setPin(pin) },
+        onResetData = { viewModel.resetToDefaultLedger() }
+    )
+}
+
+@Composable
+private fun GlobalOverlaysRoute(
+    viewModel: GnuCashViewModel,
+    activeBook: LedgerBook,
+    snackbarHostState: SnackbarHostState,
+    incomingExternalFileUri: Uri?,
+    onClearIncomingFileUri: () -> Unit,
+    showManageBooksDialog: Boolean,
+    onDismissManageBooks: () -> Unit,
+    showExportDialog: Boolean,
+    onDismissExportDialog: () -> Unit,
+    showLocalBackupsSheet: Boolean,
+    onDismissLocalBackups: () -> Unit,
+    showGitHistorySheet: Boolean,
+    onDismissGitHistory: () -> Unit,
+    launchExportSaveAs: (ExportFormat, Boolean, Boolean) -> Unit,
+    showFeedback: (String, String, Boolean, Boolean) -> Unit
+) {
+    val fileSyncNotice by viewModel.fileSyncNotice.collectAsStateWithLifecycle()
+    val ledgerImportState by viewModel.ledgerImportState.collectAsStateWithLifecycle()
+    val ledgerExportState by viewModel.ledgerExportState.collectAsStateWithLifecycle()
+    val reloadGuardPrompt by viewModel.reloadGuardPrompt.collectAsStateWithLifecycle()
+    val driveSaveConflict by viewModel.driveSaveConflict.collectAsStateWithLifecycle()
+
+    LaunchedEffect(fileSyncNotice) {
+        val notice = fileSyncNotice ?: return@LaunchedEffect
+        snackbarHostState.currentSnackbarData?.dismiss()
+        snackbarHostState.showSnackbar(
+            message = notice,
+            duration = SnackbarDuration.Short
+        )
+        viewModel.clearFileSyncNotice()
+    }
+
+    if (showManageBooksDialog) {
+        val books by viewModel.books.collectAsStateWithLifecycle()
+        val allCurrencies by viewModel.allCurrencies.collectAsStateWithLifecycle()
+        val ledgerCurrency by viewModel.ledgerCurrency.collectAsStateWithLifecycle()
+        ManageBooksDialog(
+            books = books,
+            activeBookId = activeBook.id,
+            allCurrencies = allCurrencies,
+            defaultNewBookCurrency = ledgerCurrency,
+            onSwitchBook = { viewModel.switchBook(it) },
+            onCreateBook = { name, curr -> viewModel.createNewBook(name, curr) },
+            onRenameBook = { id, name -> viewModel.renameBook(id, name) },
+            onDeleteBook = { viewModel.deleteBook(it) },
+            onDismiss = onDismissManageBooks
+        )
+    }
+
+    incomingExternalFileUri?.let { uri ->
+        val fileName = remember(uri) { viewModel.getDisplayNameForUri(uri) }
+        OpenGnuCashFileDialog(
+            fileName = fileName,
+            activeBookName = activeBook.name,
+            onOpenAsLinkedBook = {
+                onClearIncomingFileUri()
+                viewModel.openAndLinkExternalFile(uri, openAsNewBook = true)
+            },
+            onReplaceCurrentBook = {
+                onClearIncomingFileUri()
+                viewModel.openAndLinkExternalFile(uri, openAsNewBook = false, mode = ImportMode.REPLACE_LEDGER)
+            },
+            onMergeIntoCurrentBook = {
+                onClearIncomingFileUri()
+                viewModel.openAndLinkExternalFile(uri, openAsNewBook = false, mode = ImportMode.MERGE_LEDGER)
+            },
+            onDismiss = onClearIncomingFileUri
+        )
+    }
+
+    if (showExportDialog) {
+        val lastExportTimestampMs by viewModel.lastExportTimestampMs.collectAsStateWithLifecycle()
+        val newTransactionsSinceLastExport by viewModel.newTransactionsSinceLastExport.collectAsStateWithLifecycle()
+        ExportGnuCashDialog(
+            activeBook = activeBook,
+            lastExportTimestampMs = lastExportTimestampMs,
+            newTransactionsSinceLastExport = newTransactionsSinceLastExport,
+            onSaveToLinkedDrive = { viewModel.saveToLinkedDriveFile() },
+            onLaunchSaveAs = { fmt, inc -> launchExportSaveAs(fmt, inc, !inc && !activeBook.isLinkedToFile) },
+            onDismiss = onDismissExportDialog
+        )
+    }
+
+    LedgerTransferProgressDialogs(
+        ledgerImportState = ledgerImportState,
+        ledgerExportState = ledgerExportState,
+        onClearImportState = { viewModel.clearLedgerImportState() },
+        onClearExportState = { viewModel.clearLedgerExportState() },
+        onSaveCopyToDrive = {
+            val linkedLower = (activeBook.linkedFileName ?: "").lowercase()
+            val fmt = when {
+                activeBook.linkedFileIsGzip && linkedLower.endsWith(".gnca") -> ExportFormat.GNUCASH_GNCA
+                activeBook.linkedFileIsGzip -> ExportFormat.GNUCASH_GZIP
+                else -> ExportFormat.GNUCASH_XML
+            }
+            launchExportSaveAs(fmt, false, true)
+        }
+    )
+
+    if (showLocalBackupsSheet) {
+        val localBackups by viewModel.localBackups.collectAsStateWithLifecycle()
+        val integrityReport by viewModel.integrityReport.collectAsStateWithLifecycle()
+        val isBackupBusy by viewModel.isBackupBusy.collectAsStateWithLifecycle()
+        LocalBackupsSheet(
+            bookName = activeBook.name,
+            snapshots = localBackups,
+            integrityReport = integrityReport,
+            isBackupBusy = isBackupBusy,
+            onCreateBackupNow = {
+                viewModel.createManualBackup()
+                showFeedback("Doğrulanmış yedek kaydediliyor", "Saving verified snapshot", false, false)
+            },
+            onRestoreSnapshot = { snap ->
+                viewModel.restoreFromBackup(snap)
+            },
+            onDeleteSnapshot = { snap ->
+                viewModel.deleteLocalBackup(snap)
+                showFeedback("Yedek silindi", "Snapshot deleted", false, false)
+            },
+            onDismiss = onDismissLocalBackups
+        )
+    }
+
+    if (showGitHistorySheet) {
+        val gitCommits by viewModel.gitCommits.collectAsStateWithLifecycle()
+        val gitStats by viewModel.gitStats.collectAsStateWithLifecycle()
+        GitHistorySheet(
+            bookName = activeBook.name,
+            commits = gitCommits,
+            stats = gitStats,
+            isLinkedToFile = activeBook.isLinkedToFile,
+            onRevertCommit = { hash ->
+                viewModel.revertCommit(hash)
+            },
+            onDismiss = onDismissGitHistory
+        )
+    }
+
+    reloadGuardPrompt?.let { prompt ->
+        ReloadGuardSheet(
+            prompt = prompt,
+            onSaveLocalFirst = {
+                viewModel.dismissReloadGuard()
+                viewModel.saveToLinkedDriveFile()
+            },
+            onMergeWithFile = {
+                viewModel.mergeFromLinkedFile(MergeConflictStrategy.KEEP_LOCAL)
+            },
+            onDiscardAndReload = {
+                viewModel.forceReloadFromLinkedFile()
+            },
+            onDismiss = { viewModel.dismissReloadGuard() }
+        )
+    }
+
+    driveSaveConflict?.let { conflict ->
+        DriveConflictDialog(
+            conflict = conflict,
+            onMergeWithFile = {
+                viewModel.mergeFromLinkedFile(MergeConflictStrategy.KEEP_LOCAL)
+            },
+            onMergeKeepRemote = {
+                viewModel.mergeFromLinkedFile(MergeConflictStrategy.KEEP_REMOTE)
+            },
+            onMergeWithPerItemChoices = { choices ->
+                viewModel.mergeFromLinkedFile(
+                    strategy = MergeConflictStrategy.KEEP_LOCAL,
+                    perEntityStrategies = choices
+                )
+            },
+            onSaveAsNewCopy = {
+                viewModel.dismissDriveSaveConflict()
+                val linkedLower = (activeBook.linkedFileName ?: "").lowercase()
+                val fmt = when {
+                    activeBook.linkedFileIsGzip && linkedLower.endsWith(".gnca") -> ExportFormat.GNUCASH_GNCA
+                    activeBook.linkedFileIsGzip -> ExportFormat.GNUCASH_GZIP
+                    else -> ExportFormat.GNUCASH_XML
+                }
+                launchExportSaveAs(fmt, false, true)
+            },
+            onReloadFromDrive = {
+                viewModel.forceReloadFromLinkedFile()
+            },
+            onOverwriteAnyway = {
+                viewModel.saveToLinkedDriveFile(forceOverwrite = true)
+            },
+            onDismiss = { viewModel.dismissDriveSaveConflict() }
+        )
     }
 }
 

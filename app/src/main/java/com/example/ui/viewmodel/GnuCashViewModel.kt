@@ -4,8 +4,10 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ui.util.AccountSearchUtils
 import android.provider.OpenableColumns
 import com.example.ai.AppDebugLog
 import com.example.ai.SmartAutocompleteEngine
@@ -97,12 +99,14 @@ enum class AppScreen {
     TRANSACTION_EDITOR
 }
 
+@Immutable
 data class TransactionEditorRequest(
     val contextAccountId: String? = null,
     val editingTransaction: TransactionWithSplits? = null,
     val openSplitEditorInitially: Boolean = false
 )
 
+@Immutable
 data class AutoRecordedToast(
     val transactionId: String,
     val title: String,
@@ -124,6 +128,7 @@ enum class ReportPeriod {
     CUSTOM
 }
 
+@Immutable
 data class CategoryExpense(
     val accountName: String,
     val amountCents: Long,
@@ -131,12 +136,14 @@ data class CategoryExpense(
     val colorHex: String
 )
 
+@Immutable
 data class MonthlyBar(
     val monthName: String,
     val incomeCents: Long,
     val expenseCents: Long
 )
 
+@Immutable
 sealed class LedgerImportState {
     data object Idle : LedgerImportState()
     data class Importing(
@@ -151,6 +158,7 @@ sealed class LedgerImportState {
     data class Error(val message: String) : LedgerImportState()
 }
 
+@Immutable
 sealed class LedgerExportState {
     data object Idle : LedgerExportState()
     data class Exporting(
@@ -165,6 +173,7 @@ sealed class LedgerExportState {
     data class Error(val message: String, val needsSaveAs: Boolean = false) : LedgerExportState()
 }
 
+@Immutable
 data class DriveSaveConflict(
     val bookId: String,
     val fileName: String,
@@ -175,6 +184,7 @@ data class DriveSaveConflict(
     val threeWayConflicts: List<ThreeWayConflict> = emptyList()
 )
 
+@Immutable
 data class ReloadGuardPrompt(
     val bookId: String,
     val fileName: String,
@@ -192,6 +202,7 @@ enum class AppThemeMode(val code: String) {
     }
 }
 
+@Immutable
 data class QuickTxnTemplate(
     val title: String,
     val fromAccountId: String,
@@ -201,10 +212,26 @@ data class QuickTxnTemplate(
     val usageCount: Int
 )
 
+@Immutable
 data class HomeFinancialPulse(
     val netWorthBaseCents: Long = 0L,
     val monthIncomeBaseCents: Long = 0L,
     val monthExpenseBaseCents: Long = 0L
+)
+
+/**
+ * Background-computed account lookup indices shared across MainActivity and all screens
+ * so navigation transitions never recompute maps/paths/depths on the Main thread.
+ */
+@Immutable
+data class AccountLookups(
+    val accountMap: Map<String, Account> = emptyMap(),
+    val fullPathMap: Map<String, String> = emptyMap(),
+    val parentNameMap: Map<String, String> = emptyMap(),
+    val childCountMap: Map<String?, Int> = emptyMap(),
+    val depthMap: Map<String, Int> = emptyMap(),
+    val postableAccounts: List<Account> = emptyList(),
+    val postableSortedByPath: List<Account> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -439,25 +466,67 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         val defaults = currencies.associate { it.code to it.defaultRateToTry }.toMutableMap()
         for (rate in list) {
             if (rate.rateToTry > 0.0) {
-                defaults[rate.currencyCode.uppercase()] = rate.rateToTry
+                defaults[rate.currencyCode.uppercase(Locale.US)] = rate.rateToTry
             }
         }
         defaults["TRY"] = 1.0
         defaults.toMap()
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        SupportedCurrencies.ALL.associate { it.code to it.defaultRateToTry }
-    )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            SupportedCurrencies.ALL.associate { it.code to it.defaultRateToTry }
+        )
 
-    // Repository Flows (Reactive across Book switches)
-    val accountsTree: StateFlow<List<Account>> = _activeRepository
-        .flatMapLatest { it.observeAccountsTree(_baseCurrency) }
+    // Repository Flows (Single shared subscription for both tree & flat accounts)
+    private val accountsBundle: StateFlow<GnuCashRepository.AccountsBundle> = _activeRepository
+        .flatMapLatest { it.observeAccountsBundle(_baseCurrency) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), GnuCashRepository.AccountsBundle())
+
+    val accountsTree: StateFlow<List<Account>> = accountsBundle
+        .map { it.tree }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val flatAccounts: StateFlow<List<Account>> = _activeRepository
-        .flatMapLatest { it.observeFlatAccounts(_baseCurrency) }
+    val flatAccounts: StateFlow<List<Account>> = accountsBundle
+        .map { it.flat }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val accountLookups: StateFlow<AccountLookups> = flatAccounts
+        .map { accounts ->
+            if (accounts.isEmpty()) return@map AccountLookups()
+            val byId = HashMap<String, Account>(accounts.size * 2)
+            val childCounts = HashMap<String?, Int>(accounts.size)
+            for (acc in accounts) {
+                byId[acc.id] = acc
+                childCounts[acc.parentId] = (childCounts[acc.parentId] ?: 0) + 1
+            }
+            val fullPaths = AccountSearchUtils.buildFullPathMap(accounts)
+            val parentNames = AccountSearchUtils.buildParentNameMap(accounts)
+            val depths = HashMap<String, Int>(accounts.size * 2)
+            for (acc in accounts) {
+                var d = 0
+                var curr = acc.parentId
+                while (curr != null && d < 12) {
+                    d++
+                    curr = byId[curr]?.parentId
+                }
+                depths[acc.id] = d
+            }
+            val postable = accounts.filter { !it.isPlaceholder && !it.isHidden }
+                .ifEmpty { accounts.filter { !it.isPlaceholder } }
+            val postableSorted = postable.sortedBy { (fullPaths[it.id] ?: it.name).lowercase(Locale.ROOT) }
+            AccountLookups(
+                accountMap = byId,
+                fullPathMap = fullPaths,
+                parentNameMap = parentNames,
+                childCountMap = childCounts,
+                depthMap = depths,
+                postableAccounts = postable,
+                postableSortedByPath = postableSorted
+            )
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AccountLookups())
 
     val accountLastUsedMap: StateFlow<Map<String, Long>> = _activeRepository
         .flatMapLatest { it.accountLastUsedFlow }
@@ -657,36 +726,41 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Filtered Transactions
+    // Filtered Transactions (offloaded to Dispatchers.Default so typing/filtering never stalls UI frames)
     val filteredTransactions: StateFlow<List<TransactionWithSplits>> = combine(
         allTransactions,
         _txnSearchQuery,
         _txnFilterAccount
     ) { txns, query, filterAccId ->
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty() && filterAccId == null) return@combine txns
         txns.filter { txn ->
-            val matchesQuery = query.isBlank() ||
-                txn.title.contains(query, ignoreCase = true) ||
-                txn.note.contains(query, ignoreCase = true) ||
-                txn.transactionNumber.contains(query, ignoreCase = true) ||
-                txn.currencyCode.contains(query, ignoreCase = true)
-
             val matchesAccount = filterAccId == null || txn.splits.any { it.accountId == filterAccId }
-            matchesQuery && matchesAccount
+            if (!matchesAccount) return@filter false
+            cleanQuery.isEmpty() ||
+                txn.title.contains(cleanQuery, ignoreCase = true) ||
+                txn.note.contains(cleanQuery, ignoreCase = true) ||
+                txn.transactionNumber.contains(cleanQuery, ignoreCase = true) ||
+                txn.currencyCode.contains(cleanQuery, ignoreCase = true)
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Balance Sheet in Base Currency
     val totalAssets: StateFlow<Long> = accountsTree
         .map { accounts -> accounts.filter { it.type == AccountType.ASSET }.sumOf { it.totalBalanceBaseCents } }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     val totalLiabilities: StateFlow<Long> = accountsTree
         .map { accounts -> accounts.filter { it.type == AccountType.LIABILITY }.sumOf { it.totalBalanceBaseCents } }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     val netWorth: StateFlow<Long> = combine(totalAssets, totalLiabilities) { assets, liabilities ->
         assets - liabilities
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     // Lightweight financial pulse for the Home screen header (Net Worth + Current Month Income/Expense)
     val homeFinancialPulse: StateFlow<HomeFinancialPulse> = combine(
@@ -756,7 +830,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 colorHex = colors[idx % colors.size]
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val periodIncome: StateFlow<Long> = combine(
         allTransactions,
@@ -766,10 +841,10 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         _baseCurrency
     ) { txns, accounts, period, rates, baseCurr ->
         val range = getPeriodTimeRange(period)
-        val filteredTxns = txns.filter { it.timestamp in range.first..range.second }
         val accMap = accounts.associateBy { it.id }
         var sum = 0L
-        for (txn in filteredTxns) {
+        for (txn in txns) {
+            if (txn.timestamp !in range.first..range.second) continue
             for (split in txn.splits) {
                 val acc = accMap[split.accountId]
                 if (acc != null && acc.type == AccountType.INCOME && split.type == SplitType.CREDIT) {
@@ -778,7 +853,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         sum
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     val periodExpenses: StateFlow<Long> = combine(
         allTransactions,
@@ -788,10 +864,10 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         _baseCurrency
     ) { txns, accounts, period, rates, baseCurr ->
         val range = getPeriodTimeRange(period)
-        val filteredTxns = txns.filter { it.timestamp in range.first..range.second }
         val accMap = accounts.associateBy { it.id }
         var sum = 0L
-        for (txn in filteredTxns) {
+        for (txn in txns) {
+            if (txn.timestamp !in range.first..range.second) continue
             for (split in txn.splits) {
                 val acc = accMap[split.accountId]
                 if (acc != null && acc.type == AccountType.EXPENSE && split.type == SplitType.DEBIT) {
@@ -800,7 +876,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         sum
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     val monthlyBars: StateFlow<List<MonthlyBar>> = combine(
         allTransactions,
@@ -832,10 +909,10 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             c.set(Calendar.SECOND, 59)
             val endMs = c.timeInMillis
 
-            val monthTxns = txns.filter { it.timestamp in startMs..endMs }
             var inc = 0L
             var exp = 0L
-            for (t in monthTxns) {
+            for (t in txns) {
+                if (t.timestamp !in startMs..endMs) continue
                 for (s in t.splits) {
                     val a = accMap[s.accountId]
                     if (a != null) {
@@ -848,7 +925,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             bars.add(MonthlyBar(monthNames[c.get(Calendar.MONTH)], inc, exp))
         }
         bars
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
         // Transparently migrate any legacy plaintext PIN out of standard SharedPreferences into salted PBKDF2 hash

@@ -1,5 +1,7 @@
 package com.example.model
 
+import androidx.compose.runtime.Immutable
+
 enum class AccountType(val displayName: String, val normalBalance: BalanceSide) {
     ASSET("Assets", BalanceSide.DEBIT),
     LIABILITY("Liabilities", BalanceSide.CREDIT),
@@ -48,6 +50,7 @@ enum class VoiceMemoStatus {
     FAILED
 }
 
+@Immutable
 data class CurrencyInfo(
     val code: String,
     val symbol: String,
@@ -76,17 +79,44 @@ object SupportedCurrencies {
         "XAU", "XAG", "XPT", "XPD"
     )
 
+    private val SANITIZE_REGEX = Regex("""[^A-Z0-9_-]""")
+
+    private class CurrencyLookupSnapshot(
+        val custom: List<CurrencyInfo>,
+        val all: List<CurrencyInfo>,
+        val byCodeUpper: Map<String, CurrencyInfo>,
+        val codeBySymbolUpper: Map<String, String>
+    )
+
+    private fun buildSnapshot(custom: List<CurrencyInfo>): CurrencyLookupSnapshot {
+        val combined = if (custom.isEmpty()) BUILT_IN else ArrayList<CurrencyInfo>(BUILT_IN.size + custom.size).apply {
+            addAll(BUILT_IN)
+            addAll(custom)
+        }
+        val byCode = HashMap<String, CurrencyInfo>(combined.size * 2)
+        val bySym = HashMap<String, String>(combined.size * 2)
+        for (info in combined) {
+            val codeUp = info.code.uppercase(java.util.Locale.US)
+            byCode[codeUp] = info
+            val symUp = info.symbol.trim().uppercase(java.util.Locale.US)
+            if (symUp.isNotEmpty() && symUp !in bySym) {
+                bySym[symUp] = info.code
+            }
+        }
+        return CurrencyLookupSnapshot(custom, combined, byCode, bySym)
+    }
+
     @Volatile
-    private var customCurrencies: List<CurrencyInfo> = emptyList()
+    private var snapshot: CurrencyLookupSnapshot = buildSnapshot(emptyList())
 
     val ALL: List<CurrencyInfo>
-        get() = BUILT_IN + customCurrencies
+        get() = snapshot.all
 
     val DEFAULT_CODE = "TRY"
 
     fun setCustomCurrencies(list: List<CurrencyInfo>) {
         val builtInCodes = BUILT_IN.map { it.code }.toHashSet()
-        customCurrencies = list
+        val cleaned = list
             .map {
                 val cleanCode = sanitizeCode(it.code)
                 it.copy(
@@ -97,54 +127,56 @@ object SupportedCurrencies {
             }
             .filter { it.code.isNotBlank() && it.code !in builtInCodes }
             .distinctBy { it.code }
+        snapshot = buildSnapshot(cleaned)
     }
 
-    fun getCustomCurrencies(): List<CurrencyInfo> = customCurrencies
+    fun getCustomCurrencies(): List<CurrencyInfo> = snapshot.custom
 
     fun isIso4217(code: String?): Boolean =
-        !code.isNullOrBlank() && code.trim().uppercase() in ISO_4217_CODES
+        !code.isNullOrBlank() && code.trim().uppercase(java.util.Locale.US) in ISO_4217_CODES
 
     fun commoditySpaceFor(code: String?): String {
-        val clean = code?.trim()?.uppercase().orEmpty()
+        val clean = code?.trim()?.uppercase(java.util.Locale.US).orEmpty()
         return if (isIso4217(clean)) "CURRENCY" else "USER"
     }
 
     fun sanitizeCode(raw: String?): String {
         return (raw ?: "")
             .trim()
-            .uppercase()
-            .replace(Regex("""[^A-Z0-9_-]"""), "")
+            .uppercase(java.util.Locale.US)
+            .replace(SANITIZE_REGEX, "")
             .take(10)
     }
 
     fun byCode(code: String?): CurrencyInfo {
         val clean = code?.trim()
         if (clean.isNullOrEmpty()) return BUILT_IN.first()
-        return ALL.firstOrNull { it.code.equals(clean, ignoreCase = true) }
-            ?: CurrencyInfo(
-                code = clean.uppercase(),
-                symbol = "${clean.uppercase()} ",
-                nameTr = clean.uppercase(),
-                nameEn = clean.uppercase(),
-                defaultRateToTry = 1.0,
-                isCustom = true,
-                commoditySpace = commoditySpaceFor(clean)
-            )
+        val upper = clean.uppercase(java.util.Locale.US)
+        snapshot.byCodeUpper[upper]?.let { return it }
+        return CurrencyInfo(
+            code = upper,
+            symbol = "$upper ",
+            nameTr = upper,
+            nameEn = upper,
+            defaultRateToTry = 1.0,
+            isCustom = true,
+            commoditySpace = if (upper in ISO_4217_CODES) "CURRENCY" else "USER"
+        )
     }
 
     fun symbolFor(code: String?): String {
         val cleaned = code?.trim()
         if (cleaned.isNullOrEmpty()) return BUILT_IN.first().symbol
-        val known = ALL.firstOrNull { it.code.equals(cleaned, ignoreCase = true) }
-        return known?.symbol ?: "${cleaned.uppercase()} "
+        val upper = cleaned.uppercase(java.util.Locale.US)
+        return snapshot.byCodeUpper[upper]?.symbol ?: "$upper "
     }
 
     fun normalizeCode(raw: String?): String {
-        val cleaned = raw?.trim()?.uppercase() ?: return DEFAULT_CODE
+        val cleaned = raw?.trim()?.uppercase(java.util.Locale.US) ?: return DEFAULT_CODE
         if (cleaned.isEmpty()) return DEFAULT_CODE
-        // Check exact match against built-in + user-created custom currencies first
-        ALL.firstOrNull { it.code.equals(cleaned, ignoreCase = true) }?.let { return it.code }
-        ALL.firstOrNull { it.symbol.trim().equals(cleaned, ignoreCase = true) }?.let { return it.code }
+        val snap = snapshot
+        snap.byCodeUpper[cleaned]?.let { return it.code }
+        snap.codeBySymbolUpper[cleaned]?.let { return it }
         return when (cleaned) {
             "TL", "₺", "TRY", "TURKISH LIRA", "TÜRK LİRASI", "LİRA", "LIRA" -> "TRY"
             "$", "USD", "DOLLAR", "DOLAR", "US DOLLAR" -> "USD"
@@ -157,12 +189,14 @@ object SupportedCurrencies {
     }
 }
 
+@Immutable
 data class ExchangeRate(
     val currencyCode: String,
     val rateToTry: Double,
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+@Immutable
 data class Account(
     val id: String,
     val name: String,
@@ -184,6 +218,7 @@ data class Account(
     val subAccounts: List<Account> = emptyList()
 )
 
+@Immutable
 data class Split(
     val id: String,
     val transactionId: String,
@@ -205,6 +240,7 @@ data class Split(
         get() = if (valueMicros > 0L) valueMicros else valueCents * 10_000L
 }
 
+@Immutable
 data class TransactionWithSplits(
     val id: String,
     val title: String,
@@ -219,48 +255,89 @@ data class TransactionWithSplits(
 ) {
     val totalAmountMicros: Long
         get() {
-            val debitVal = splits.filter { it.type == SplitType.DEBIT }.sumOf { it.effectiveValueMicros }
-            return if (debitVal > 0L) debitVal else splits.filter { it.type == SplitType.DEBIT }.sumOf { it.effectiveAmountMicros }
+            var debitVal = 0L
+            var debitAmt = 0L
+            for (i in splits.indices) {
+                val s = splits[i]
+                if (s.type == SplitType.DEBIT) {
+                    debitVal += s.effectiveValueMicros
+                    debitAmt += s.effectiveAmountMicros
+                }
+            }
+            return if (debitVal > 0L) debitVal else debitAmt
         }
 
     val totalAmountCents: Long
         get() {
-            val debitVal = splits.filter { it.type == SplitType.DEBIT }.sumOf { it.valueCents }
-            return if (debitVal > 0L) debitVal else splits.filter { it.type == SplitType.DEBIT }.sumOf { it.amountCents }
+            var debitVal = 0L
+            var debitAmt = 0L
+            for (i in splits.indices) {
+                val s = splits[i]
+                if (s.type == SplitType.DEBIT) {
+                    debitVal += s.valueCents
+                    debitAmt += s.amountCents
+                }
+            }
+            return if (debitVal > 0L) debitVal else debitAmt
         }
 
     val primaryCurrencyCode: String
-        get() = currencyCode.ifBlank {
-            splits.firstOrNull { it.type == SplitType.DEBIT }?.currencyCode ?: SupportedCurrencies.DEFAULT_CODE
+        get() {
+            if (currencyCode.isNotBlank()) return currencyCode
+            for (i in splits.indices) {
+                val s = splits[i]
+                if (s.type == SplitType.DEBIT) return s.currencyCode
+            }
+            return SupportedCurrencies.DEFAULT_CODE
         }
 
     val isBalanced: Boolean
         get() {
             if (splits.size < 2) return false
+            var debitValMicros = 0L
+            var creditValMicros = 0L
+            var debitAmtMicros = 0L
+            var creditAmtMicros = 0L
+            var allZero = true
+            var anyValDiffersFromAmt = false
+            var hasDebitAmt = false
+            var hasCreditAmt = false
+            var singleCurrency = true
+            val firstCurr = splits[0].currencyCode
+
+            for (i in splits.indices) {
+                val s = splits[i]
+                val v = s.effectiveValueMicros
+                val a = s.effectiveAmountMicros
+                if (v != 0L || a != 0L) allZero = false
+                if (v != a) anyValDiffersFromAmt = true
+                if (singleCurrency && s.currencyCode != firstCurr) singleCurrency = false
+                if (s.type == SplitType.DEBIT) {
+                    debitValMicros += v
+                    debitAmtMicros += a
+                    if (a > 0L) hasDebitAmt = true
+                } else {
+                    creditValMicros += v
+                    creditAmtMicros += a
+                    if (a > 0L) hasCreditAmt = true
+                }
+            }
+
             // GnuCash core double-entry invariant: SUM(split:value) == 0 in transaction currency (checked at micro precision)
-            val debitValMicros = splits.filter { it.type == SplitType.DEBIT }.sumOf { it.effectiveValueMicros }
-            val creditValMicros = splits.filter { it.type == SplitType.CREDIT }.sumOf { it.effectiveValueMicros }
             if (debitValMicros == creditValMicros && debitValMicros > 0L) return true
             // Fallback for zero-value adjustment/note splits where all splits are 0 (valid balanced zero-entry in GnuCash)
-            if (debitValMicros == 0L && creditValMicros == 0L && splits.all { it.effectiveAmountMicros == 0L && it.effectiveValueMicros == 0L }) {
-                return true
-            }
-            val distinctCurrencies = splits.map { it.currencyCode }.distinct()
-            if (distinctCurrencies.size == 1) {
-                val debits = splits.filter { it.type == SplitType.DEBIT }.sumOf { it.effectiveAmountMicros }
-                val credits = splits.filter { it.type == SplitType.CREDIT }.sumOf { it.effectiveAmountMicros }
-                return debits == credits && debits > 0L
+            if (debitValMicros == 0L && creditValMicros == 0L && allZero) return true
+            if (singleCurrency) {
+                return debitAmtMicros == creditAmtMicros && debitAmtMicros > 0L
             }
             // Cross-currency splits: if explicit GnuCash split:value was recorded and differs from native quantity,
-            // it MUST balance in transaction currency above. Otherwise (legacy pre-v4 DB rows or manual FX splits
-            // storing native currency amounts without a separate value column), require both sides > 0.
-            if (splits.any { it.effectiveValueMicros != it.effectiveAmountMicros }) return false
-            val hasDebit = splits.any { it.type == SplitType.DEBIT && it.effectiveAmountMicros > 0L }
-            val hasCredit = splits.any { it.type == SplitType.CREDIT && it.effectiveAmountMicros > 0L }
-            return hasDebit && hasCredit
+            // it MUST balance in transaction currency above. Otherwise require both sides > 0.
+            if (anyValDiffersFromAmt) return false
+            return hasDebitAmt && hasCreditAmt
         }
 }
 
+@Immutable
 data class ScheduledTransaction(
     val id: String,
     val templateTitle: String,
@@ -276,6 +353,7 @@ data class ScheduledTransaction(
     val note: String = ""
 )
 
+@Immutable
 data class VoiceMemo(
     val id: String,
     val text: String,
@@ -285,6 +363,7 @@ data class VoiceMemo(
     val errorMessage: String? = null
 )
 
+@Immutable
 data class PendingAiProposal(
     val id: String,
     val sourceMemoId: String,

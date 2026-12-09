@@ -124,6 +124,7 @@ import com.example.ui.theme.maskIfPrivate
 import com.example.ui.theme.resolveAccountAccentColor
 import com.example.ui.util.AccountSearchUtils
 import com.example.ui.util.CurrencyUtils
+import com.example.ui.viewmodel.AccountLookups
 import com.example.ui.viewmodel.HomeFinancialPulse
 import kotlinx.coroutines.delay
 
@@ -158,6 +159,7 @@ fun AccountsScreen(
     onOpenReports: () -> Unit = {},
     onOpenSyncOrGit: () -> Unit = {},
     onOpenNewTransaction: () -> Unit = {},
+    accountLookups: AccountLookups? = null,
     bottomBar: @Composable () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -195,9 +197,9 @@ fun AccountsScreen(
         }
     }
 
-    val fullPathMap = remember(flatAccounts) { AccountSearchUtils.buildFullPathMap(flatAccounts) }
-    val parentNameMap = remember(flatAccounts) { AccountSearchUtils.buildParentNameMap(flatAccounts) }
-    val childCountMap = remember(flatAccounts) {
+    val fullPathMap = accountLookups?.fullPathMap ?: remember(flatAccounts) { AccountSearchUtils.buildFullPathMap(flatAccounts) }
+    val parentNameMap = accountLookups?.parentNameMap ?: remember(flatAccounts) { AccountSearchUtils.buildParentNameMap(flatAccounts) }
+    val childCountMap = accountLookups?.childCountMap ?: remember(flatAccounts) {
         flatAccounts.groupingBy { it.parentId }.eachCount()
     }
 
@@ -902,9 +904,11 @@ fun GnuCashAccountCard(
                             maxLines = 1
                         )
                         if (!account.isPlaceholder && !account.currency.equals(baseCurrency, ignoreCase = true) && account.totalBalanceCents != 0L) {
+                            val formattedNativeBalance = remember(account.totalBalanceCents, account.currency, strings.language) {
+                                CurrencyUtils.formatCents(account.totalBalanceCents, account.currency, strings.language.locale)
+                            }.maskIfPrivate(hideBalances)
                             Text(
-                                text = CurrencyUtils.formatCents(account.totalBalanceCents, account.currency, strings.language.locale)
-                                    .maskIfPrivate(hideBalances),
+                                text = formattedNativeBalance,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 11.sp,

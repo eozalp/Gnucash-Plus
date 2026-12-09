@@ -127,6 +127,11 @@ import androidx.compose.material3.MaterialTheme
 import com.example.ui.viewmodel.QuickTxnTemplate
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import androidx.compose.runtime.produceState
+import com.example.ui.viewmodel.AccountLookups
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
@@ -162,7 +167,8 @@ fun TransactionEditorScreen(
     onBack: () -> Unit,
     onSaveSimple: (title: String, timestamp: Long, note: String, fromAccountId: String, toAccountId: String, amountCents: Long, currencyCode: String, transactionNumber: String, amountMicros: Long) -> Unit,
     onSaveSplits: (TransactionWithSplits) -> Unit,
-    onSaveSchedule: (ScheduledTransaction) -> Unit
+    onSaveSchedule: (ScheduledTransaction) -> Unit,
+    accountLookups: AccountLookups? = null
 ) {
     val strings = LocalAppStrings.current
     val isTr = strings.language == AppLanguage.TURKISH
@@ -170,12 +176,12 @@ fun TransactionEditorScreen(
     val haptic = LocalHapticFeedback.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    val postableAccounts = remember(flatAccounts) {
+    val postableAccounts = accountLookups?.postableAccounts ?: remember(flatAccounts) {
         flatAccounts.filter { !it.isPlaceholder && !it.isHidden }
             .ifEmpty { flatAccounts.filter { !it.isPlaceholder } }
     }
-    val accountMap = remember(flatAccounts) { flatAccounts.associateBy { it.id } }
-    val fullPathMap = remember(flatAccounts) { AccountSearchUtils.buildFullPathMap(flatAccounts) }
+    val accountMap = accountLookups?.accountMap ?: remember(flatAccounts) { flatAccounts.associateBy { it.id } }
+    val fullPathMap = accountLookups?.fullPathMap ?: remember(flatAccounts) { AccountSearchUtils.buildFullPathMap(flatAccounts) }
 
     val primaryAccount = remember(contextAccountId, editingTransaction, postableAccounts, accountMap) {
         contextAccountId?.let { accountMap[it] }?.takeIf { !it.isPlaceholder }
@@ -979,7 +985,8 @@ fun TransactionEditorScreen(
             evaluateAmountMicros(amountExpression) > 0L && effectivePrimaryAccount != null && transferAccountId.isNotBlank() && transferAccountId != effectivePrimaryAccount.id
         }
 
-        val transactionSuggestions = remember(
+        val transactionSuggestions by produceState(
+            initialValue = emptyList<TransactionSuggestion>(),
             description,
             allTransactions,
             accountMap,
@@ -991,17 +998,22 @@ fun TransactionEditorScreen(
         ) {
             val trimmed = description.trim()
             if (!descriptionFocused || trimmed.isEmpty() || description == dismissedSuggestionsForText) {
-                emptyList()
+                value = emptyList()
             } else {
-                TransactionSuggestionEngine.search(
-                    query = trimmed,
-                    allTransactions = allTransactions,
-                    accountMap = accountMap,
-                    fullPathMap = fullPathMap,
-                    primaryAccountId = effectivePrimaryAccount?.id,
-                    excludeTransactionId = editingTransaction?.id,
-                    maxResults = 6
-                )
+                if (allTransactions.size > 150) {
+                    delay(35)
+                }
+                value = withContext(Dispatchers.Default) {
+                    TransactionSuggestionEngine.search(
+                        query = trimmed,
+                        allTransactions = allTransactions,
+                        accountMap = accountMap,
+                        fullPathMap = fullPathMap,
+                        primaryAccountId = effectivePrimaryAccount?.id,
+                        excludeTransactionId = editingTransaction?.id,
+                        maxResults = 6
+                    )
+                }
             }
         }
 

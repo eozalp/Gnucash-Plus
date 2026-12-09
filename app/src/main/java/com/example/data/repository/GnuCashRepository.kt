@@ -602,142 +602,151 @@ class GnuCashRepository(
         }
     }
 
+    data class AccountsBundle(
+        val tree: List<Account> = emptyList(),
+        val flat: List<Account> = emptyList()
+    )
+
+    /**
+     * Single-pass shared flow computing BOTH the rolled-up account tree and flat accounts from a single
+     * Room subscription and one split-balance pass (cuts DB reads and balance math in half on every write).
+     */
+    fun observeAccountsBundle(baseCurrencyFlow: Flow<String>): Flow<AccountsBundle> = bulkDataEpoch.flatMapLatest {
+        combine(
+            dao.getAllAccountsFlow(),
+            dao.getAllSplitsFlow(),
+            exchangeRatesFlow,
+            baseCurrencyFlow
+        ) { accountEntities, splits, ratesList, baseCurrency ->
+            val ratesMap = HashMap<String, Double>(ratesList.size * 2 + 2)
+            for (r in ratesList) {
+                ratesMap[r.currencyCode] = r.rateToTry
+            }
+            val directBalancesMicros = computeDirectBalancesMicros(accountEntities, splits, ratesMap)
+
+            val baseAccounts = ArrayList<Account>(accountEntities.size)
+            val accountById = HashMap<String, Account>(accountEntities.size * 2)
+            for (entity in accountEntities) {
+                val directMicros = directBalancesMicros[entity.id] ?: 0L
+                val direct = CurrencyUtils.microsToCents(directMicros)
+                val directBase = CurrencyUtils.convertMicrosToCents(directMicros, entity.currency, baseCurrency, ratesMap)
+                val acc = Account(
+                    id = entity.id,
+                    name = entity.name,
+                    type = entity.type,
+                    parentId = entity.parentId,
+                    currency = entity.currency,
+                    colorHex = entity.colorHex,
+                    description = entity.description,
+                    isPlaceholder = entity.isPlaceholder,
+                    isHidden = entity.isHidden,
+                    gnuCashType = entity.gnuCashType,
+                    accountCode = entity.accountCode,
+                    commoditySpace = entity.commoditySpace,
+                    commodityScu = entity.commodityScu,
+                    isFavorite = entity.isFavorite,
+                    directBalanceCents = direct,
+                    totalBalanceCents = direct,
+                    totalBalanceBaseCents = directBase
+                )
+                baseAccounts.add(acc)
+                accountById[acc.id] = acc
+            }
+
+            val childrenByParent = HashMap<String, MutableList<Account>>()
+            for (acc in baseAccounts) {
+                val pid = acc.parentId
+                if (pid != null && pid != acc.id && pid in accountById) {
+                    childrenByParent.getOrPut(pid) { ArrayList() }.add(acc)
+                }
+            }
+
+            val memoTotalBase = HashMap<String, Long>(baseAccounts.size * 2)
+            val visiting = HashSet<String>()
+
+            fun computeTotalBaseCents(accId: String): Long {
+                memoTotalBase[accId]?.let { return it }
+                if (!visiting.add(accId)) return 0L
+                val acc = accountById[accId]
+                var sum = acc?.totalBalanceBaseCents ?: 0L
+                val children = childrenByParent[accId]
+                if (children != null) {
+                    for (i in children.indices) {
+                        sum += computeTotalBaseCents(children[i].id)
+                    }
+                }
+                visiting.remove(accId)
+                memoTotalBase[accId] = sum
+                return sum
+            }
+
+            val rolledUp = ArrayList<Account>(baseAccounts.size)
+            val rolledUpMap = HashMap<String, Account>(baseAccounts.size * 2)
+            for (acc in baseAccounts) {
+                val totalBase = computeTotalBaseCents(acc.id)
+                val totalNative = if (childrenByParent[acc.id].isNullOrEmpty()) {
+                    acc.directBalanceCents
+                } else {
+                    CurrencyUtils.convertCents(totalBase, baseCurrency, acc.currency, ratesMap)
+                }
+                val updated = acc.copy(
+                    totalBalanceCents = totalNative,
+                    totalBalanceBaseCents = totalBase
+                )
+                rolledUp.add(updated)
+                rolledUpMap[updated.id] = updated
+            }
+
+            val treeVisiting = HashSet<String>()
+            fun buildTree(acc: Account, depth: Int = 0): Account {
+                if (depth > 20 || !treeVisiting.add(acc.id)) return acc.copy(subAccounts = emptyList())
+                val rawChildren = childrenByParent[acc.id]
+                val builtChildren = if (rawChildren.isNullOrEmpty()) {
+                    emptyList()
+                } else {
+                    val out = ArrayList<Account>(rawChildren.size)
+                    for (i in rawChildren.indices) {
+                        val child = rolledUpMap[rawChildren[i].id] ?: continue
+                        out.add(buildTree(child, depth + 1))
+                    }
+                    out
+                }
+                treeVisiting.remove(acc.id)
+                return acc.copy(subAccounts = builtChildren)
+            }
+
+            val tree = ArrayList<Account>()
+            for (acc in rolledUp) {
+                if (acc.parentId == null || acc.parentId == acc.id || acc.parentId !in accountById) {
+                    tree.add(buildTree(acc))
+                }
+            }
+            AccountsBundle(tree = tree, flat = rolledUp)
+        }
+    }.flowOn(Dispatchers.Default)
+
     // --- Observable Accounts with Multi-Currency Rollup ---
-    fun observeAccountsTree(baseCurrencyFlow: Flow<String>): Flow<List<Account>> = bulkDataEpoch.flatMapLatest {
-        combine(
-            dao.getAllAccountsFlow(),
-            dao.getAllSplitsFlow(),
-            exchangeRatesFlow,
-            baseCurrencyFlow
-        ) { accountEntities, splits, ratesList, baseCurrency ->
-        val ratesMap = ratesList.associate { it.currencyCode to it.rateToTry }
-        val directBalancesMicros = computeDirectBalancesMicros(accountEntities, splits, ratesMap)
+    fun observeAccountsTree(baseCurrencyFlow: Flow<String>): Flow<List<Account>> =
+        observeAccountsBundle(baseCurrencyFlow).map { it.tree }
 
-        val baseAccounts = accountEntities.map { entity ->
-            val directMicros = directBalancesMicros[entity.id] ?: 0L
-            val direct = CurrencyUtils.microsToCents(directMicros)
-            val directBase = CurrencyUtils.convertMicrosToCents(directMicros, entity.currency, baseCurrency, ratesMap)
-            Account(
-                id = entity.id,
-                name = entity.name,
-                type = entity.type,
-                parentId = entity.parentId,
-                currency = entity.currency,
-                colorHex = entity.colorHex,
-                description = entity.description,
-                isPlaceholder = entity.isPlaceholder,
-                isHidden = entity.isHidden,
-                gnuCashType = entity.gnuCashType,
-                accountCode = entity.accountCode,
-                commoditySpace = entity.commoditySpace,
-                commodityScu = entity.commodityScu,
-                isFavorite = entity.isFavorite,
-                directBalanceCents = direct,
-                totalBalanceCents = direct,
-                totalBalanceBaseCents = directBase
-            )
-        }
-
-        val accountById = baseAccounts.associateBy { it.id }
-        val childrenByParent = baseAccounts
-            .filter { it.parentId != null && it.parentId != it.id && it.parentId in accountById }
-            .groupBy { it.parentId!! }
-
-        // Memoized O(N) bottom-up rollup with cycle protection
-        val memoTotalBase = HashMap<String, Long>(baseAccounts.size)
-        val visiting = HashSet<String>()
-
-        fun computeTotalBaseCents(accId: String): Long {
-            memoTotalBase[accId]?.let { return it }
-            if (!visiting.add(accId)) return 0L // Break any parent cycle safely
-            val acc = accountById[accId]
-            var sum = acc?.totalBalanceBaseCents ?: 0L
-            val children = childrenByParent[accId] ?: emptyList()
-            for (child in children) {
-                sum += computeTotalBaseCents(child.id)
-            }
-            visiting.remove(accId)
-            memoTotalBase[accId] = sum
-            return sum
-        }
-
-        val rolledUp = baseAccounts.map { acc ->
-            val totalBase = computeTotalBaseCents(acc.id)
-            val totalNative = if (childrenByParent[acc.id].isNullOrEmpty()) {
-                acc.directBalanceCents
-            } else {
-                CurrencyUtils.convertCents(totalBase, baseCurrency, acc.currency, ratesMap)
-            }
-            acc.copy(
-                totalBalanceCents = totalNative,
-                totalBalanceBaseCents = totalBase
-            )
-        }
-
-        val rolledUpMap = rolledUp.associateBy { it.id }
-        val treeVisiting = HashSet<String>()
-        fun buildTree(acc: Account, depth: Int = 0): Account {
-            if (depth > 20 || !treeVisiting.add(acc.id)) return acc.copy(subAccounts = emptyList())
-            val children = childrenByParent[acc.id]?.mapNotNull { rolledUpMap[it.id] } ?: emptyList()
-            val builtChildren = children.map { buildTree(it, depth + 1) }
-            treeVisiting.remove(acc.id)
-            return acc.copy(subAccounts = builtChildren)
-        }
-
-        // Include true roots AND any orphaned accounts whose parentId is missing from the table
-        rolledUp
-            .filter { it.parentId == null || it.parentId == it.id || it.parentId !in accountById }
-            .map { buildTree(it) }
-        }
-    }.flowOn(Dispatchers.Default)
-
-    fun observeFlatAccounts(baseCurrencyFlow: Flow<String>): Flow<List<Account>> = bulkDataEpoch.flatMapLatest {
-        combine(
-            dao.getAllAccountsFlow(),
-            dao.getAllSplitsFlow(),
-            exchangeRatesFlow,
-            baseCurrencyFlow
-        ) { accountEntities, splits, ratesList, baseCurrency ->
-        val ratesMap = ratesList.associate { it.currencyCode to it.rateToTry }
-        val directBalancesMicros = computeDirectBalancesMicros(accountEntities, splits, ratesMap)
-
-        accountEntities.map { entity ->
-            val directMicros = directBalancesMicros[entity.id] ?: 0L
-            val direct = CurrencyUtils.microsToCents(directMicros)
-            val directBase = CurrencyUtils.convertMicrosToCents(directMicros, entity.currency, baseCurrency, ratesMap)
-            Account(
-                id = entity.id,
-                name = entity.name,
-                type = entity.type,
-                parentId = entity.parentId,
-                currency = entity.currency,
-                colorHex = entity.colorHex,
-                description = entity.description,
-                isPlaceholder = entity.isPlaceholder,
-                isHidden = entity.isHidden,
-                gnuCashType = entity.gnuCashType,
-                accountCode = entity.accountCode,
-                commoditySpace = entity.commoditySpace,
-                commodityScu = entity.commodityScu,
-                isFavorite = entity.isFavorite,
-                directBalanceCents = direct,
-                totalBalanceCents = direct,
-                totalBalanceBaseCents = directBase
-            )
-        }
-        }
-    }.flowOn(Dispatchers.Default)
+    fun observeFlatAccounts(baseCurrencyFlow: Flow<String>): Flow<List<Account>> =
+        observeAccountsBundle(baseCurrencyFlow).map { it.flat }
 
     private fun computeDirectBalancesMicros(
         accountEntities: List<AccountEntity>,
         splits: List<SplitEntity>,
         ratesMap: Map<String, Double>
     ): Map<String, Long> {
-        val directBalances = mutableMapOf<String, Long>()
-        val accountMap = accountEntities.associateBy { it.id }
-        for (split in splits) {
+        val directBalances = HashMap<String, Long>(accountEntities.size * 2)
+        val accountMap = HashMap<String, AccountEntity>(accountEntities.size * 2)
+        for (i in accountEntities.indices) {
+            val acc = accountEntities[i]
+            accountMap[acc.id] = acc
+        }
+        for (i in splits.indices) {
+            val split = splits[i]
             val acc = accountMap[split.accountId] ?: continue
-            val current = directBalances.getOrDefault(acc.id, 0L)
+            val current = directBalances[acc.id] ?: 0L
             val amountInAccountCurrencyMicros = CurrencyUtils.convertMicros(
                 split.effectiveAmountMicros,
                 split.currencyCode,
