@@ -1377,6 +1377,232 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun smartKeyboardAdvisor_progressiveNextSlotPrediction_coversAllFlows() {
+        val advisor = com.example.ai.SmartKeyboardAdvisor
+        val textMode = com.example.ai.SmartKeyboardMode.TEXT
+        val calcMode = com.example.ai.SmartKeyboardMode.CALCULATOR
+
+        // 1. `@banka ->` (typed WITHOUT trailing space!) immediately opens CALCULATOR
+        assertEquals(
+            com.example.ai.SmartNextSlot.AMOUNT,
+            advisor.predictNextSlot("@banka ->")
+        )
+        assertEquals(
+            calcMode,
+            advisor.recommendMode(
+                newText = "@banka ->",
+                newCursorPos = 9,
+                currentMode = textMode,
+                trigger = com.example.ai.SmartInputTrigger.TYPED_TEXT,
+                previousText = "@banka -",
+                previousCursorPos = 8
+            )
+        )
+        assertTrue(advisor.needsLeadingSpaceBeforeCalculatorInput("@banka ->"))
+        assertFalse(advisor.needsLeadingSpaceBeforeCalculatorInput("@banka -> "))
+
+        // 1b. `@banka -> ` and `@banka ->  ` and Unicode `→` also open CALCULATOR
+        for (variant in listOf("@banka -> ", "@banka ->  ", "@banka =>", "@banka →")) {
+            assertEquals(
+                calcMode,
+                advisor.recommendMode(
+                    newText = variant,
+                    newCursorPos = variant.length,
+                    currentMode = textMode,
+                    trigger = com.example.ai.SmartInputTrigger.TYPED_TEXT
+                )
+            )
+        }
+
+        // 2. Budget-first `550 ` on calculator hands off to TEXT (for `@source` / `#target`)
+        assertEquals(
+            com.example.ai.SmartNextSlot.SOURCE_OR_TARGET,
+            advisor.predictNextSlot("550 ")
+        )
+        assertEquals(
+            textMode,
+            advisor.recommendMode(
+                newText = "550 ",
+                newCursorPos = 4,
+                currentMode = calcMode,
+                trigger = com.example.ai.SmartInputTrigger.CALC_SPACE,
+                insertedText = " "
+            )
+        )
+        // And typing `550 ` on system keyboard stays in TEXT
+        assertEquals(
+            textMode,
+            advisor.recommendMode(
+                newText = "550 ",
+                newCursorPos = 4,
+                currentMode = textMode,
+                trigger = com.example.ai.SmartInputTrigger.TYPED_TEXT,
+                previousText = "550",
+                previousCursorPos = 3
+            )
+        )
+
+        // 3. Budget-first split flow: `550 @banka ->` opens CALCULATOR, then `550 @banka -> 300 ` -> TEXT
+        assertEquals(
+            calcMode,
+            advisor.recommendMode(
+                newText = "550 @banka ->",
+                newCursorPos = 13,
+                currentMode = textMode,
+                trigger = com.example.ai.SmartInputTrigger.TYPED_TEXT
+            )
+        )
+        assertEquals(
+            com.example.ai.SmartNextSlot.TARGET_ACCOUNT,
+            advisor.predictNextSlot("550 @banka -> 300 ")
+        )
+        assertEquals(
+            textMode,
+            advisor.recommendMode(
+                newText = "550 @banka -> 300 ",
+                newCursorPos = 18,
+                currentMode = calcMode,
+                trigger = com.example.ai.SmartInputTrigger.CALC_SPACE
+            )
+        )
+        // Picking a single target when LHS already has budget `550 @banka -> #market ` completes in TEXT
+        assertEquals(
+            textMode,
+            advisor.recommendMode(
+                newText = "550 @banka -> #market ",
+                newCursorPos = 22,
+                currentMode = calcMode,
+                trigger = com.example.ai.SmartInputTrigger.PICKED_SUGGESTION,
+                previousText = "550 @banka -> ",
+                previousCursorPos = 14,
+                suggestionKind = SuggestionKind.TARGET_ACCOUNT,
+                insertedText = "#market "
+            )
+        )
+        // Picking target on 2nd split leg with no amount yet (`550 @banka -> 300 #market + #kahve `) -> CALCULATOR
+        assertEquals(
+            calcMode,
+            advisor.recommendMode(
+                newText = "550 @banka -> 300 #market + #kahve ",
+                newCursorPos = 35,
+                currentMode = textMode,
+                trigger = com.example.ai.SmartInputTrigger.PICKED_SUGGESTION,
+                previousText = "550 @banka -> 300 #market + ",
+                previousCursorPos = 28,
+                suggestionKind = SuggestionKind.TARGET_ACCOUNT,
+                insertedText = "#kahve "
+            )
+        )
+
+        // 4. Reverse flow `<-`:
+        //    - `#market <-` (no amount on LHS) -> CALCULATOR
+        //    - `550 #market <-` (LHS already has amount) -> TEXT for `@source`
+        //    - `#market <- 550 ` (Space after amount on RHS) -> TEXT for `@source`
+        //    - `#market <- @banka ` (picked source with no amount yet) -> CALCULATOR
+        assertEquals(
+            calcMode,
+            advisor.recommendMode(
+                newText = "#market <-",
+                newCursorPos = 10,
+                currentMode = textMode,
+                trigger = com.example.ai.SmartInputTrigger.TYPED_TEXT
+            )
+        )
+        assertEquals(
+            calcMode,
+            advisor.recommendMode(
+                newText = "#market <- ",
+                newCursorPos = 11,
+                currentMode = textMode,
+                trigger = com.example.ai.SmartInputTrigger.INSERTED_OPERATOR,
+                operatorSymbol = "<-"
+            )
+        )
+        assertEquals(
+            textMode,
+            advisor.recommendMode(
+                newText = "550 #market <- ",
+                newCursorPos = 15,
+                currentMode = calcMode,
+                trigger = com.example.ai.SmartInputTrigger.INSERTED_OPERATOR,
+                operatorSymbol = "<-"
+            )
+        )
+        assertEquals(
+            com.example.ai.SmartNextSlot.SOURCE_ACCOUNT,
+            advisor.predictNextSlot("#market <- 550 ")
+        )
+        assertEquals(
+            textMode,
+            advisor.recommendMode(
+                newText = "#market <- 550 ",
+                newCursorPos = 15,
+                currentMode = calcMode,
+                trigger = com.example.ai.SmartInputTrigger.CALC_SPACE
+            )
+        )
+        assertEquals(
+            calcMode,
+            advisor.recommendMode(
+                newText = "#market <- @banka ",
+                newCursorPos = 18,
+                currentMode = textMode,
+                trigger = com.example.ai.SmartInputTrigger.PICKED_SUGGESTION,
+                previousText = "#market <- ",
+                previousCursorPos = 11,
+                suggestionKind = SuggestionKind.SOURCE_ACCOUNT,
+                insertedText = "@banka "
+            )
+        )
+
+        // 5. Split `+`, remainder `+ ?`, and colon multi-source `:`
+        assertEquals(
+            calcMode,
+            advisor.recommendMode(
+                newText = "@banka -> 300 #market +",
+                newCursorPos = 23,
+                currentMode = textMode,
+                trigger = com.example.ai.SmartInputTrigger.TYPED_TEXT
+            )
+        )
+        assertEquals(
+            textMode,
+            advisor.recommendMode(
+                newText = "550 @banka -> 300 #market + ? ",
+                newCursorPos = 30,
+                currentMode = calcMode,
+                trigger = com.example.ai.SmartInputTrigger.PICKED_SUGGESTION,
+                suggestionKind = SuggestionKind.ACTION_HINT,
+                insertedText = "+ ? "
+            )
+        )
+        assertEquals(
+            com.example.ai.SmartNextSlot.SOURCE_ACCOUNT,
+            advisor.predictNextSlot("@banka -> 300 #market : ")
+        )
+
+        // 6. External / template draft loading routes progressively
+        assertEquals(
+            calcMode,
+            advisor.recommendMode(
+                newText = "@banka -> ",
+                newCursorPos = 10,
+                currentMode = textMode,
+                trigger = com.example.ai.SmartInputTrigger.DRAFT_LOADED
+            )
+        )
+        assertEquals(
+            textMode,
+            advisor.recommendMode(
+                newText = "550 ",
+                newCursorPos = 4,
+                currentMode = calcMode,
+                trigger = com.example.ai.SmartInputTrigger.DRAFT_LOADED
+            )
+        )
+    }
+
+    @Test
     fun gnuCashXml_1to1RoundTrip_preservesAllMetadataAndSkipsTemplates() {
         val rootGuid = "00000000000000000000000000000001"
         val bankGuid = "11111111111111111111111111111111"

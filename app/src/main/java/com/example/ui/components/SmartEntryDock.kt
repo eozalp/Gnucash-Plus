@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -88,6 +89,9 @@ import com.example.ai.SmartAutocompleteResult
 import com.example.ai.SmartInputTrigger
 import com.example.ai.SmartKeyboardAdvisor
 import com.example.ai.SmartKeyboardMode
+import com.example.ai.SmartNextSlot
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import com.example.ai.SmartLedgerParser
 import com.example.ai.SmartParseResult
 import com.example.ai.SmartSuggestion
@@ -214,9 +218,15 @@ fun SmartEntryDock(
             keyboardController?.hide()
             runCatching { focusRequester.requestFocus() }
         } else if (userInteractedKeyboard) {
-            delay(80)
+            // Wait one frame for InterceptPlatformTextInput to re-attach the InputConnection
+            withFrameNanos { }
             runCatching { focusRequester.requestFocus() }
             keyboardController?.show()
+            // Safety retry for Android OEM IMEs finishing a hide -> show animation
+            delay(120)
+            if (!showCalculator && userInteractedKeyboard) {
+                keyboardController?.show()
+            }
         }
     }
 
@@ -234,7 +244,7 @@ fun SmartEntryDock(
                     newText = nextVal.text,
                     newCursorPos = nextVal.selection.end,
                     currentMode = if (showCalculator) SmartKeyboardMode.CALCULATOR else SmartKeyboardMode.TEXT,
-                    trigger = SmartInputTrigger.PICKED_SUGGESTION,
+                    trigger = SmartInputTrigger.DRAFT_LOADED,
                     previousText = "",
                     previousCursorPos = 0,
                     insertedText = externalDraftText
@@ -320,10 +330,9 @@ fun SmartEntryDock(
         if (maybeAutoSwitchAmount && autoSwitchKeyboard) {
             applyAutoSwitchIfEnabled(
                 newValue = nextVal,
-                trigger = SmartInputTrigger.PICKED_SUGGESTION,
+                trigger = SmartInputTrigger.DRAFT_LOADED,
                 previousText = prevText,
-                previousCursorPos = prevCursor,
-                suggestionKind = SuggestionKind.SOURCE_ACCOUNT
+                previousCursorPos = prevCursor
             )
         }
     }
@@ -359,10 +368,15 @@ fun SmartEntryDock(
         val openCount = before.count { it == '(' }
         val closeCount = before.count { it == ')' }
         val lastNonSpace = before.trimEnd().lastOrNull()
-        val toInsert = if (openCount > closeCount && lastNonSpace != null && (lastNonSpace.isDigit() || lastNonSpace == ')' || lastNonSpace == '%')) {
+        val rawParen = if (openCount > closeCount && lastNonSpace != null && (lastNonSpace.isDigit() || lastNonSpace == ')' || lastNonSpace == '%')) {
             ")"
         } else {
             "("
+        }
+        val toInsert = if (rawParen == "(" && SmartKeyboardAdvisor.needsLeadingSpaceBeforeCalculatorInput(before)) {
+            " ("
+        } else {
+            rawParen
         }
         insertAtCursor(toInsert)
     }
@@ -471,7 +485,7 @@ fun SmartEntryDock(
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         setFullText(
                             SmartSyntaxEditor.replaceSourceAccount(currentText, acc.name),
-                            maybeAutoSwitchAmount = false
+                            maybeAutoSwitchAmount = true
                         )
                         activePickerMode = PreviewPickerMode.NONE
                     },
@@ -479,7 +493,7 @@ fun SmartEntryDock(
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         setFullText(
                             SmartSyntaxEditor.replaceTargetAccount(currentText, acc.name),
-                            maybeAutoSwitchAmount = false
+                            maybeAutoSwitchAmount = true
                         )
                         activePickerMode = PreviewPickerMode.NONE
                     },
@@ -675,7 +689,15 @@ fun SmartEntryDock(
                                         if (calcOpen) {
                                             awaitCancellation()
                                         } else {
-                                            nextHandler.startInputMethod(request)
+                                            coroutineScope {
+                                                launch {
+                                                    withFrameNanos { }
+                                                    if (userInteractedKeyboard) {
+                                                        keyboardController?.show()
+                                                    }
+                                                }
+                                                nextHandler.startInputMethod(request)
+                                            }
                                         }
                                     }
                                     awaitCancellation()
@@ -819,15 +841,46 @@ fun SmartEntryDock(
 
                     // 4. Compact Built-In Calculator Keyboard (instant show/hide, zero lag)
                     if (showCalculator) {
+                        val calcSpaceHandoffHint = remember(
+                            currentText,
+                            cursorPos,
+                            autoSwitchKeyboard,
+                            isTurkish
+                        ) {
+                            if (!autoSwitchKeyboard) return@remember null
+                            val before = currentText.substring(0, cursorPos.coerceIn(0, currentText.length))
+                            val trimmed = before.trimEnd()
+                            val lastCh = trimmed.lastOrNull()
+                            val endedWithNumber = lastCh != null &&
+                                (lastCh.isDigit() || lastCh == '%' || lastCh == ')')
+                            if (!endedWithNumber) return@remember null
+                            when (SmartKeyboardAdvisor.predictNextSlot("$trimmed ")) {
+                                SmartNextSlot.SOURCE_OR_TARGET -> if (isTurkish) "@Kaynak / #Hedef" else "@Source / #Target"
+                                SmartNextSlot.SOURCE_ACCOUNT -> if (isTurkish) "@Kaynak" else "@Source"
+                                SmartNextSlot.TARGET_ACCOUNT -> if (isTurkish) "#Hedef" else "#Target"
+                                else -> null
+                            }
+                        }
                         InlineCalculatorKeyboard(
                             activeMath = activeMathAtCursor,
                             hasPrimarySuggestion = enterArmedSuggestion != null,
+                            spaceHandoffHint = calcSpaceHandoffHint,
                             isTurkish = isTurkish,
                             onKey = { key ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 val prevText = inputValue.text
                                 val prevCursor = inputValue.selection.end
-                                val updated = insertAtCursor(key)
+                                val beforeCursorStr = prevText.substring(0, prevCursor.coerceIn(0, prevText.length))
+                                val isNumericStart = key != " " && (key[0].isDigit() || key == ".")
+                                val actualInsertion = if (
+                                    isNumericStart &&
+                                    SmartKeyboardAdvisor.needsLeadingSpaceBeforeCalculatorInput(beforeCursorStr)
+                                ) {
+                                    " $key"
+                                } else {
+                                    key
+                                }
+                                val updated = insertAtCursor(actualInsertion)
                                 val trigger = if (key == " ") {
                                     SmartInputTrigger.CALC_SPACE
                                 } else {
@@ -838,7 +891,7 @@ fun SmartEntryDock(
                                     trigger = trigger,
                                     previousText = prevText,
                                     previousCursorPos = prevCursor,
-                                    insertedText = key
+                                    insertedText = actualInsertion
                                 )
                             },
                             onSwitchToText = {
@@ -1048,6 +1101,7 @@ private fun SuggestionChipItem(
 private fun InlineCalculatorKeyboard(
     activeMath: InlineMathEvaluation?,
     hasPrimarySuggestion: Boolean,
+    spaceHandoffHint: String?,
     isTurkish: Boolean,
     onKey: (String) -> Unit,
     onSwitchToText: () -> Unit,
@@ -1070,7 +1124,7 @@ private fun InlineCalculatorKeyboard(
                 .padding(horizontal = 5.dp, vertical = 5.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // Compact 3-Slot Top Bar: [ABC]  [   Space   ]  [= Result / ↵]
+            // Compact 3-Slot Top Bar: [ABC]  [   Space -> Next Slot   ]  [= Result / ↵]
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1101,23 +1155,45 @@ private fun InlineCalculatorKeyboard(
                 Surface(
                     onClick = { onKey(" ") },
                     shape = RoundedCornerShape(50),
-                    color = GnuCashCalcNumber,
+                    color = if (spaceHandoffHint != null) {
+                        GnuCashGreen.copy(alpha = 0.22f)
+                    } else {
+                        GnuCashCalcNumber
+                    },
+                    border = if (spaceHandoffHint != null) {
+                        BorderStroke(1.dp, IncomeGreen.copy(alpha = 0.42f))
+                    } else {
+                        null
+                    },
                     modifier = Modifier
                         .height(33.dp)
                         .weight(1f)
                         .testTag("calc_space_key")
                 ) {
                     Row(
-                        horizontalArrangement = Arrangement.Center,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.SpaceBar,
                             contentDescription = if (isTurkish) "Boşluk" else "Space",
-                            tint = Color.White.copy(alpha = 0.78f),
-                            modifier = Modifier.size(17.dp)
+                            tint = if (spaceHandoffHint != null) IncomeGreen else Color.White.copy(alpha = 0.78f),
+                            modifier = Modifier.size(16.dp)
                         )
+                        if (spaceHandoffHint != null) {
+                            Text(
+                                text = spaceHandoffHint,
+                                fontFamily = SpaceGroteskFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                                color = IncomeGreen,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
