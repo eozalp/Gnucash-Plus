@@ -680,11 +680,12 @@ fun AccountSearchPickerDialog(
     }
 
     val filtered = remember(accounts, searchQuery, selectedType, parentNameMap) {
+        val queryTokens = AccountSearchUtils.tokenizeQuery(searchQuery)
         accounts.filter { acc ->
             val typeOk = selectedType == null || acc.type == selectedType
-            typeOk && AccountSearchUtils.matchesAccount(
+            typeOk && AccountSearchUtils.matchesAccountTokens(
                 account = acc,
-                rawQuery = searchQuery,
+                tokens = queryTokens,
                 parentName = parentNameMap[acc.id].orEmpty(),
                 typeLabel = strings.accountTypeName(acc.type)
             )
@@ -779,7 +780,7 @@ fun AccountSearchPickerDialog(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                item {
+                item(key = "__all_types__", contentType = "type_chip") {
                     FilterChip(
                         selected = selectedType == null,
                         onClick = { selectedType = null },
@@ -787,7 +788,7 @@ fun AccountSearchPickerDialog(
                         label = { Text(strings.filterAllTypes, fontSize = 11.sp) }
                     )
                 }
-                items(availableTypes) { accType ->
+                items(availableTypes, key = { it.name }, contentType = { "type_chip" }) { accType ->
                     FilterChip(
                         selected = selectedType == accType,
                         onClick = { selectedType = if (selectedType == accType) null else accType },
@@ -853,7 +854,7 @@ fun AccountSearchPickerDialog(
                     }
                 }
             } else {
-                items(filtered, key = { it.id }) { acc ->
+                items(filtered, key = { it.id }, contentType = { "account_row" }) { acc ->
                     val isSelected = acc.id == selectedAccountId
                     val parentName = parentNameMap[acc.id]
                     Surface(

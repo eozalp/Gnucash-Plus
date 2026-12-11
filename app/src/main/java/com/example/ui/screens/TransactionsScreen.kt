@@ -53,6 +53,9 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -159,16 +162,47 @@ fun TransactionsScreen(
         if (transactions.size <= visibleCount) transactions else transactions.take(visibleCount)
     }
 
-    val groupedDays = remember(displayedTransactions, activeFilterAccount, accountMap, baseCurrency, ratesMap, strings.language) {
-        groupLedgerTransactionsByDay(
-            transactions = displayedTransactions,
-            contextAccount = activeFilterAccount,
-            accountMap = accountMap,
-            baseCurrency = baseCurrency,
-            ratesMap = ratesMap,
-            language = strings.language
-        )
+    val syncSmallGroupedDays = remember(displayedTransactions, activeFilterAccount, accountMap, baseCurrency, ratesMap, strings.language) {
+        if (displayedTransactions.size <= 150) {
+            groupLedgerTransactionsByDay(
+                transactions = displayedTransactions,
+                contextAccount = activeFilterAccount,
+                accountMap = accountMap,
+                baseCurrency = baseCurrency,
+                ratesMap = ratesMap,
+                language = strings.language
+            )
+        } else {
+            null
+        }
     }
+
+    val asyncGroupedDays by produceState(
+        initialValue = syncSmallGroupedDays ?: emptyList(),
+        displayedTransactions,
+        activeFilterAccount,
+        accountMap,
+        baseCurrency,
+        ratesMap,
+        strings.language
+    ) {
+        if (syncSmallGroupedDays != null) {
+            value = syncSmallGroupedDays
+        } else {
+            value = withContext(Dispatchers.Default) {
+                groupLedgerTransactionsByDay(
+                    transactions = displayedTransactions,
+                    contextAccount = activeFilterAccount,
+                    accountMap = accountMap,
+                    baseCurrency = baseCurrency,
+                    ratesMap = ratesMap,
+                    language = strings.language
+                )
+            }
+        }
+    }
+
+    val groupedDays = syncSmallGroupedDays ?: asyncGroupedDays
 
     Box(
         modifier = modifier

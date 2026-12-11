@@ -276,7 +276,7 @@ class MainActivity : ComponentActivity() {
                         val selectedAccountId by viewModel.selectedAccountId.collectAsStateWithLifecycle()
                         val transactionEditorRequest by viewModel.transactionEditorRequest.collectAsStateWithLifecycle()
                         val activeBook by viewModel.activeBook.collectAsStateWithLifecycle()
-                        val accountLookups by viewModel.accountLookups.collectAsStateWithLifecycle()
+                        val selectedAccountDepth by viewModel.selectedAccountDepth.collectAsStateWithLifecycle()
 
                         val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
                         val snackbarHostState = remember { SnackbarHostState() }
@@ -393,7 +393,7 @@ class MainActivity : ComponentActivity() {
                         val rootNavKey = RootNavKey(
                             bucket = activeBucket,
                             accountId = if (activeBucket == NavBucket.REGISTER) selectedAccountId else null,
-                            accountDepth = if (activeBucket == NavBucket.REGISTER) (accountLookups.depthMap[selectedAccountId] ?: 0) else 0,
+                            accountDepth = if (activeBucket == NavBucket.REGISTER) selectedAccountDepth else 0,
                             editorRequest = if (activeBucket == NavBucket.EDITOR) transactionEditorRequest else null
                         )
 
@@ -1115,7 +1115,6 @@ private fun AccountsTabRoute(
     val accountsTabIndex by viewModel.accountsTabIndex.collectAsStateWithLifecycle()
     val accountSearchQuery by viewModel.accountSearchQuery.collectAsStateWithLifecycle()
     val pendingProposals by viewModel.pendingProposals.collectAsStateWithLifecycle()
-    val homeFinancialPulse by viewModel.homeFinancialPulse.collectAsStateWithLifecycle()
     val isAutoSyncing by viewModel.isAutoSyncing.collectAsStateWithLifecycle()
     val autoSyncError by viewModel.autoSyncError.collectAsStateWithLifecycle()
     val needsFilePermissionRelink by viewModel.needsFilePermissionRelink.collectAsStateWithLifecycle()
@@ -1161,7 +1160,6 @@ private fun AccountsTabRoute(
                 }
             }
         },
-        financialPulse = homeFinancialPulse,
         activeBook = activeBook,
         isAutoSyncing = isAutoSyncing,
         autoSyncError = autoSyncError,
@@ -1776,7 +1774,7 @@ private fun GnuCashDrawerSheet(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.pocket_plus_logo_1796747988605),
+                        painter = painterResource(id = R.drawable.ic_brand_logo),
                         contentDescription = strings.appTitle,
                         modifier = Modifier
                             .size(44.dp)

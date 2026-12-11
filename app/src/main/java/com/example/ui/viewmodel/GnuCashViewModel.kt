@@ -43,6 +43,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicInteger
+import com.example.ui.reports.HistoricalRateLookup
 import com.example.ui.reports.ReportAnalytics
 import com.example.ui.reports.ReportsDashboardState
 import kotlinx.coroutines.Dispatchers
@@ -81,8 +82,10 @@ import com.example.data.local.CurrencyPreferencesManager
 import com.example.data.local.LedgerBook
 import com.example.data.local.LinkedStorageKind
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -235,7 +238,7 @@ data class AccountLookups(
     val postableSortedByPath: List<Account> = emptyList()
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class GnuCashViewModel(application: Application) : AndroidViewModel(application) {
 
     private val sharedPrefs = application.getSharedPreferences("gnucash_prefs", Context.MODE_PRIVATE)
@@ -529,6 +532,15 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AccountLookups())
 
+    // Lightweight depth state for MainActivity root navigation key so balance updates don't recompose root
+    val selectedAccountDepth: StateFlow<Int> = combine(
+        _selectedAccountId,
+        accountLookups
+    ) { selectedId, lookups ->
+        if (selectedId == null) 0 else (lookups.depthMap[selectedId] ?: 0)
+    }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
     val accountLastUsedMap: StateFlow<Map<String, Long>> = _activeRepository
         .flatMapLatest { it.accountLastUsedFlow }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
@@ -558,27 +570,27 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Background-Computed Rich Reports Dashboard (0 main-thread math, uses historical FX snapshots)
-    private data class ReportFilterTuple(
+    private data class ReportPeriodCore(
+        val txns: List<TransactionWithSplits>,
+        val accounts: List<Account>,
+        val accountMap: Map<String, Account>,
+        val rates: Map<String, Double>,
+        val fx: HistoricalRateLookup,
+        val histRatesCount: Int,
         val period: ReportPeriod,
-        val customRange: Pair<Long, Long>,
-        val categoryMode: Int,
-        val selectedCategoryId: String?,
-        val inspectedAccountId: String,
+        val range: Pair<Long, Long>,
         val baseCurrency: String,
-        val language: AppLanguage
+        val language: AppLanguage,
+        val inspectable: List<Account>,
+        val cashFlow: com.example.ui.reports.CashFlowSummary,
+        val netWorthSeries: com.example.ui.reports.NetWorthSeries,
+        val monthlyFlow: List<com.example.ui.reports.MonthlyFlowPoint>,
+        val accountMovers: List<com.example.ui.reports.AccountMoverItem>,
+        val currencyReport: com.example.ui.reports.CurrencyAllocationReport
     )
 
-    private val reportFilterFlow = combine(
-        combine(_reportPeriod, _customReportRange) { period, custom -> period to custom },
-        _reportCategoryMode,
-        _reportSelectedCategoryId,
-        _reportInspectedAccountId,
-        combine(_baseCurrency, _language) { bc, lang -> bc to lang }
-    ) { (period, custom), catMode, selCat, inspAcc, (bc, lang) ->
-        ReportFilterTuple(period, custom, catMode, selCat, inspAcc, bc, lang)
-    }
-
-    // Lazy Reports Dashboard: runs heavy 12-month analytics ONLY when Reports screen is active
+    // Lazy Reports Dashboard: runs heavy 12-month analytics ONLY when Reports screen is active,
+    // and splits period-level analytics from interactive category/account taps so minor taps don't recompute charts.
     val reportsDashboardState: StateFlow<ReportsDashboardState> = _currentScreen
         .map { it == AppScreen.REPORTS }
         .distinctUntilChanged()
@@ -586,89 +598,144 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             if (!isReportsActive) {
                 flowOf(ReportsDashboardState())
             } else {
-                combine(
+                val periodFilters = combine(
+                    _reportPeriod,
+                    _customReportRange,
+                    _baseCurrency,
+                    _language
+                ) { period, customRange, baseCurr, lang ->
+                    Triple(period to customRange, baseCurr, lang)
+                }
+
+                val periodCoreFlow = combine(
                     allTransactions,
                     flatAccounts,
                     ratesMap,
                     historicalRates,
-                    reportFilterFlow
-                ) { txns, accounts, rates, histRates, filters ->
+                    periodFilters
+                ) { txns, accounts, rates, histRates, (periodAndCustom, baseCurr, lang) ->
+                    val (period, customRange) = periodAndCustom
+                    val fx = HistoricalRateLookup(histRates, rates)
+                    val accMap = accounts.associateBy { it.id }
                     val inspectable = accounts
                         .filter { !it.isPlaceholder && !it.isHidden }
                         .sortedWith(compareBy<Account> { it.type.ordinal }.thenByDescending { abs(it.totalBalanceBaseCents) })
-
-                    val resolvedInspectedId = filters.inspectedAccountId.takeIf { id ->
-                        id.isNotBlank() && inspectable.any { it.id == id }
-                    } ?: inspectable.firstOrNull { it.type == AccountType.ASSET }?.id
-                        ?: inspectable.firstOrNull()?.id.orEmpty()
-
-                    val inspectedAcc = inspectable.firstOrNull { it.id == resolvedInspectedId }
                     val range = ReportAnalytics.resolvePeriodRange(
-                        period = filters.period,
+                        period = period,
                         allTransactions = txns,
-                        customRange = filters.customRange
+                        customRange = customRange
                     )
-                    val targetType = if (filters.categoryMode == 0) AccountType.EXPENSE else AccountType.INCOME
 
-                    val cashFlow = ReportAnalytics.computeCashFlowSummary(txns, accounts, range, rates, filters.baseCurrency, histRates)
-                    val netWorthSeries = ReportAnalytics.computeNetWorthSeries(txns, accounts, filters.period, range, rates, filters.baseCurrency, filters.language, histRates)
+                    val cashFlow = ReportAnalytics.computeCashFlowSummary(
+                        txns, accounts, range, rates, baseCurr, histRates,
+                        precomputedFx = fx, precomputedAccountMap = accMap
+                    )
+                    val netWorthSeries = ReportAnalytics.computeNetWorthSeries(
+                        txns, accounts, period, range, rates, baseCurr, lang, histRates,
+                        precomputedFx = fx, precomputedAccountMap = accMap
+                    )
                     val monthlyFlow = ReportAnalytics.computeMonthlyCashFlow(
                         transactions = txns,
                         accounts = accounts,
-                        period = filters.period,
+                        period = period,
                         ratesMap = rates,
-                        baseCurrency = filters.baseCurrency,
-                        language = filters.language,
+                        baseCurrency = baseCurr,
+                        language = lang,
                         historicalRates = histRates,
-                        customRange = if (filters.period == ReportPeriod.CUSTOM) range else null,
-                        range = range
-                    )
-                    val categoryItems = ReportAnalytics.computeCategoryBreakdown(txns, accounts, targetType, range, rates, filters.baseCurrency, histRates)
-                    val topTxns = ReportAnalytics.computeTopTransactions(
-                        transactions = txns,
-                        accounts = accounts,
-                        targetType = targetType,
+                        customRange = if (period == ReportPeriod.CUSTOM) range else null,
                         range = range,
-                        ratesMap = rates,
-                        baseCurrency = filters.baseCurrency,
-                        filterCategoryAccountId = filters.selectedCategoryId,
+                        precomputedFx = fx,
+                        precomputedAccountMap = accMap
+                    )
+                    val movers = ReportAnalytics.computeAccountMovers(
+                        accounts, txns, range, rates, baseCurr, histRates,
+                        precomputedFx = fx
+                    )
+                    val currReport = ReportAnalytics.computeCurrencyAllocation(accounts, rates, baseCurr)
+
+                    ReportPeriodCore(
+                        txns = txns,
+                        accounts = accounts,
+                        accountMap = accMap,
+                        rates = rates,
+                        fx = fx,
+                        histRatesCount = histRates.size,
+                        period = period,
+                        range = range,
+                        baseCurrency = baseCurr,
+                        language = lang,
+                        inspectable = inspectable,
+                        cashFlow = cashFlow,
+                        netWorthSeries = netWorthSeries,
+                        monthlyFlow = monthlyFlow,
+                        accountMovers = movers,
+                        currencyReport = currReport
+                    )
+                }.flowOn(Dispatchers.Default)
+
+                combine(
+                    periodCoreFlow,
+                    _reportCategoryMode,
+                    _reportSelectedCategoryId,
+                    _reportInspectedAccountId
+                ) { core, categoryMode, selectedCategoryId, inspectedAccountId ->
+                    val resolvedInspectedId = inspectedAccountId.takeIf { id ->
+                        id.isNotBlank() && core.inspectable.any { it.id == id }
+                    } ?: core.inspectable.firstOrNull { it.type == AccountType.ASSET }?.id
+                        ?: core.inspectable.firstOrNull()?.id.orEmpty()
+
+                    val inspectedAcc = core.inspectable.firstOrNull { it.id == resolvedInspectedId }
+                    val targetType = if (categoryMode == 0) AccountType.EXPENSE else AccountType.INCOME
+
+                    val categoryItems = ReportAnalytics.computeCategoryBreakdown(
+                        core.txns, core.accounts, targetType, core.range, core.rates, core.baseCurrency,
+                        precomputedFx = core.fx, precomputedAccountMap = core.accountMap
+                    )
+                    val topTxns = ReportAnalytics.computeTopTransactions(
+                        transactions = core.txns,
+                        accounts = core.accounts,
+                        targetType = targetType,
+                        range = core.range,
+                        ratesMap = core.rates,
+                        baseCurrency = core.baseCurrency,
+                        filterCategoryAccountId = selectedCategoryId,
                         limit = 8,
-                        historicalRates = histRates
+                        precomputedFx = core.fx,
+                        precomputedAccountMap = core.accountMap
                     )
                     val accReport = inspectedAcc?.let { acc ->
                         ReportAnalytics.computeAccountTimeSeries(
                             account = acc,
-                            transactions = txns,
-                            accounts = accounts,
-                            period = filters.period,
-                            range = range,
-                            ratesMap = rates,
-                            baseCurrency = filters.baseCurrency,
-                            language = filters.language,
-                            historicalRates = histRates
+                            transactions = core.txns,
+                            accounts = core.accounts,
+                            period = core.period,
+                            range = core.range,
+                            ratesMap = core.rates,
+                            baseCurrency = core.baseCurrency,
+                            language = core.language,
+                            precomputedFx = core.fx,
+                            precomputedAccountMap = core.accountMap
                         )
                     }
-                    val movers = ReportAnalytics.computeAccountMovers(accounts, txns, range, rates, filters.baseCurrency, histRates)
-                    val currReport = ReportAnalytics.computeCurrencyAllocation(accounts, rates, filters.baseCurrency)
 
                     ReportsDashboardState(
                         isReady = true,
-                        period = filters.period,
-                        rangeStartMs = range.first,
-                        rangeEndMs = range.second,
-                        categoryMode = filters.categoryMode,
-                        selectedCategoryId = filters.selectedCategoryId,
+                        period = core.period,
+                        rangeStartMs = core.range.first,
+                        rangeEndMs = core.range.second,
+                        categoryMode = categoryMode,
+                        selectedCategoryId = selectedCategoryId,
                         inspectedAccountId = resolvedInspectedId,
-                        inspectableAccounts = inspectable,
-                        cashFlow = cashFlow,
-                        netWorthSeries = netWorthSeries,
-                        monthlyFlow = monthlyFlow,
+                        inspectableAccounts = core.inspectable,
+                        cashFlow = core.cashFlow,
+                        netWorthSeries = core.netWorthSeries,
+                        monthlyFlow = core.monthlyFlow,
                         categoryItems = categoryItems,
                         topTransactions = topTxns,
                         accountReport = accReport,
-                        accountMovers = movers,
-                        currencyReport = currReport,
-                        historicalRatesCount = histRates.size
+                        accountMovers = core.accountMovers,
+                        currencyReport = core.currencyReport,
+                        historicalRatesCount = core.histRatesCount
                     )
                 }.flowOn(Dispatchers.Default)
             }
@@ -727,10 +794,10 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Filtered Transactions (offloaded to Dispatchers.Default so typing/filtering never stalls UI frames)
+    // Filtered Transactions (debounced + offloaded to Dispatchers.Default so typing never stalls UI frames)
     val filteredTransactions: StateFlow<List<TransactionWithSplits>> = combine(
         allTransactions,
-        _txnSearchQuery,
+        _txnSearchQuery.debounce { if (it.isBlank()) 0L else 150L },
         _txnFilterAccount
     ) { txns, query, filterAccId ->
         val cleanQuery = query.trim()
@@ -955,6 +1022,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     "$postedDue due scheduled transaction(s) posted automatically"
                 }
             }
+            // Defer heavy background housekeeping slightly so initial Room queries for first frame complete without I/O contention
+            delay(1200L)
             refreshParserGroundingCache()
             refreshBackupsAndIntegrity(createDailyIfDue = true)
             refreshGitHistory()
@@ -1523,6 +1592,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     "$postedDue due scheduled transaction(s) posted automatically"
                 }
             }
+            // Defer heavy background housekeeping slightly so initial Room queries for first frame complete without I/O contention
+            delay(1200L)
             refreshParserGroundingCache()
             refreshBackupsAndIntegrity(createDailyIfDue = true)
             refreshGitHistory()

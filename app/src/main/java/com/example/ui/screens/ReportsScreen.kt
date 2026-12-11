@@ -1053,9 +1053,11 @@ private fun NetWorthTrendCard(
                 )
             }
 
+            val shortLabels = remember(series.points) { series.points.map { it.shortLabel } }
+            val detailLabels = remember(series.points) { series.points.map { it.detailLabel } }
             InteractiveAreaLineChart(
-                shortLabels = series.points.map { it.shortLabel },
-                detailLabels = series.points.map { it.detailLabel },
+                shortLabels = shortLabels,
+                detailLabels = detailLabels,
                 seriesList = activeSeries,
                 formatValue = { CurrencyUtils.formatCents(it, baseCurrency, locale) },
                 touchHint = strings.touchChartHint
@@ -1473,17 +1475,22 @@ private fun AccountInspectorCard(
                 val accentColor = parseColorSafe(report.account.colorHex)
 
                 // Balance evolution chart in native currency
-                InteractiveAreaLineChart(
-                    shortLabels = report.points.map { it.shortLabel },
-                    detailLabels = report.points.map { it.detailLabel },
-                    seriesList = listOf(
+                val shortLabels = remember(report.points) { report.points.map { it.shortLabel } }
+                val detailLabels = remember(report.points) { report.points.map { it.detailLabel } }
+                val accountSeries = remember(report.account.name, curr, accentColor, report.points) {
+                    listOf(
                         LineChartSeries(
                             label = "${report.account.name} ($curr)",
                             color = accentColor,
                             values = report.points.map { it.balanceNativeCents },
                             fillArea = true
                         )
-                    ),
+                    )
+                }
+                InteractiveAreaLineChart(
+                    shortLabels = shortLabels,
+                    detailLabels = detailLabels,
+                    seriesList = accountSeries,
                     formatValue = { CurrencyUtils.formatCents(it, curr, locale) },
                     touchHint = strings.touchChartHint
                 )
@@ -1622,10 +1629,11 @@ private fun AccountMoversCard(
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             var moverQuery by remember { mutableStateOf("") }
             val filteredMovers = remember(movers, moverQuery) {
-                if (moverQuery.isBlank()) movers
+                val queryTokens = AccountSearchUtils.tokenizeQuery(moverQuery)
+                if (queryTokens.isEmpty()) movers
                 else movers.filter {
-                    AccountSearchUtils.matchesText(
-                        moverQuery,
+                    AccountSearchUtils.matchesTextTokens(
+                        queryTokens,
                         it.accountName,
                         it.currency,
                         strings.accountTypeName(it.accountType)

@@ -216,10 +216,11 @@ fun AccountsScreen(
     ) {
         val baseList = when {
             isSearchActive && searchQuery.isNotBlank() -> {
+                val queryTokens = AccountSearchUtils.tokenizeQuery(searchQuery)
                 flatAccounts.filter { acc ->
-                    AccountSearchUtils.matchesAccount(
+                    AccountSearchUtils.matchesAccountTokens(
                         account = acc,
-                        rawQuery = searchQuery,
+                        tokens = queryTokens,
                         parentName = fullPathMap[acc.id].orEmpty(),
                         typeLabel = strings.accountTypeName(acc.type)
                     )

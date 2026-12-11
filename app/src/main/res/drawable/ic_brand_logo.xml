@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="72dp"
+    android:height="72dp"
+    android:viewportWidth="72"
+    android:viewportHeight="72">
+
+    <!-- Deep Botanical Pine Background -->
+    <path android:pathData="M0,0h72v72h-72z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="4"
+                android:startY="2"
+                android:endX="68"
+                android:endY="70"
+                android:type="linear">
+                <item android:color="#1F603E" android:offset="0.0" />
+                <item android:color="#133D28" android:offset="0.52" />
+                <item android:color="#0A2216" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle Emerald Glow -->
+    <path android:pathData="M36,33m-34,0a34,34 0,1 1,68 0a34,34 0,1 1,-68 0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="36"
+                android:centerY="32"
+                android:gradientRadius="34"
+                android:type="radial">
+                <item android:color="#335CD191" android:offset="0.0" />
+                <item android:color="#005CD191" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Translated by (-18, -18) to center the 108dp adaptive icon's 72dp core -->
+    <group
+        android:translateX="-18"
+        android:translateY="-18">
+
+        <!-- Soft Drop Shadow -->
+        <path
+            android:fillColor="#3806140D"
+            android:pathData="M38,39 L65,39 C68.87,39 72,42.13 72,46 L72,73 C72,76.87 68.87,80 65,80 L38,80 C34.13,80 31,76.87 31,73 L31,46 C31,42.13 34.13,39 38,39 Z" />
+
+        <!-- Back Emerald Ledger Sheet -->
+        <path android:pathData="M41,31 L66,31 C69.87,31 73,34.13 73,38 L73,66 C73,69.87 69.87,73 66,73 L41,73 C37.13,73 34,69.87 34,66 L34,38 C34,34.13 37.13,31 41,31 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="34"
+                    android:startY="31"
+                    android:endX="73"
+                    android:endY="73"
+                    android:type="linear">
+                    <item android:color="#49B97E" android:offset="0.0" />
+                    <item android:color="#24734A" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Front Alabaster Ledger Card -->
+        <path android:pathData="M37,36 L62,36 C65.87,36 69,39.13 69,43 L69,71 C69,74.87 65.87,78 62,78 L37,78 C33.13,78 30,74.87 30,71 L30,43 C30,39.13 33.13,36 37,36 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="30"
+                    android:startY="36"
+                    android:endX="69"
+                    android:endY="78"
+                    android:type="linear">
+                    <item android:color="#FCFBF8" android:offset="0.0" />
+                    <item android:color="#E8F0EB" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Left Spine Binding Accent -->
+        <path
+            android:fillColor="#1A5436"
+            android:pathData="M37,36 L38.5,36 L38.5,78 L37,78 C33.13,78 30,74.87 30,71 L30,43 C30,39.13 33.13,36 37,36 Z" />
+
+        <!-- Ledger Lines -->
+        <path
+            android:fillColor="#174B30"
+            android:pathData="M44,46 L56,46 C57.1,46 58,46.9 58,48 C58,49.1 57.1,50 56,50 L44,50 C42.9,50 42,49.1 42,48 C42,46.9 42.9,46 44,46 Z" />
+        <path
+            android:fillColor="#2FA166"
+            android:pathData="M44,54.5 L62,54.5 C63.1,54.5 64,55.4 64,56.5 C64,57.6 63.1,58.5 62,58.5 L44,58.5 C42.9,58.5 42,57.6 42,56.5 C42,55.4 42.9,54.5 44,54.5 Z" />
+        <path
+            android:fillColor="#7D9989"
+            android:pathData="M44,63 L54.5,63 C55.6,63 56.5,63.9 56.5,65 C56.5,66.1 55.6,67 54.5,67 L44,67 C42.9,67 42,66.1 42,65 C42,63.9 42.9,63 44,63 Z" />
+        <path
+            android:fillColor="#DF8F35"
+            android:pathData="M61.5,65m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0" />
+
+        <!-- Gold Plus Medallion Halo -->
+        <path
+            android:fillColor="#113623"
+            android:pathData="M69,39m-12,0a12,12 0,1 1,24 0a12,12 0,1 1,-24 0" />
+
+        <!-- Gold Plus Medallion -->
+        <path android:pathData="M69,39m-10.2,0a10.2,10.2 0,1 1,20.4 0a10.2,10.2 0,1 1,-20.4 0">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="60"
+                    android:startY="30"
+                    android:endX="78"
+                    android:endY="48"
+                    android:type="linear">
+                    <item android:color="#F6C873" android:offset="0.0" />
+                    <item android:color="#DF8F35" android:offset="0.6" />
+                    <item android:color="#C4711E" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- White Plus (+) Mark -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M67.7,33.6 L70.3,33.6 C70.69,33.6 71,33.91 71,34.3 L71,37 L73.7,37 C74.09,37 74.4,37.31 74.4,37.7 L74.4,40.3 C74.4,40.69 74.09,41 73.7,41 L71,41 L71,43.7 C71,44.09 70.69,44.4 70.3,44.4 L67.7,44.4 C67.31,44.4 67,44.09 67,43.7 L67,41 L64.3,41 C63.91,41 63.6,40.69 63.6,40.3 L63.6,37.7 C63.6,37.31 63.91,37 64.3,37 L67,37 L67,34.3 C67,33.91 67.31,33.6 67.7,33.6 Z" />
+    </group>
+</vector>

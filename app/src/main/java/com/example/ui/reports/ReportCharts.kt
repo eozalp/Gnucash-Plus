@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -178,7 +179,7 @@ fun InteractiveAreaLineChart(
                 .fillMaxWidth()
                 .height(190.dp)
         ) {
-            Canvas(
+            Spacer(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(pointCount) {
@@ -198,121 +199,155 @@ fun InteractiveAreaLineChart(
                             selectedIndex = (frac * (pointCount - 1)).roundToInt().coerceIn(0, pointCount - 1)
                         }
                     }
-            ) {
-                val padLeft = 10.dp.toPx()
-                val padRight = 10.dp.toPx()
-                val padTop = 12.dp.toPx()
-                val padBottom = 12.dp.toPx()
-                val chartW = (size.width - padLeft - padRight).coerceAtLeast(1f)
-                val chartH = (size.height - padTop - padBottom).coerceAtLeast(1f)
+                    .drawWithCache {
+                        val padLeft = 10.dp.toPx()
+                        val padRight = 10.dp.toPx()
+                        val padTop = 12.dp.toPx()
+                        val padBottom = 12.dp.toPx()
+                        val chartW = (size.width - padLeft - padRight).coerceAtLeast(1f)
+                        val chartH = (size.height - padTop - padBottom).coerceAtLeast(1f)
+                        val gridStrokeW = 1.dp.toPx()
+                        val zeroStrokeW = 1.4.dp.toPx()
+                        val crosshairStrokeW = 1.5.dp.toPx()
+                        val haloRadius = 10.dp.toPx()
+                        val outerDotRadius = 5.5.dp.toPx()
+                        val innerDotRadius = 4.dp.toPx()
 
-                fun xFor(i: Int): Float = padLeft + (i.toFloat() / (pointCount - 1).toFloat()) * chartW
-                fun yFor(value: Long): Float {
-                    val norm = (value - paddedMin).toFloat() / rangeSpan
-                    return padTop + chartH * (1f - norm.coerceIn(0f, 1f))
-                }
-
-                // Horizontal dashed gridlines
-                val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
-                for (step in 0..3) {
-                    val gy = padTop + chartH * (step / 3f)
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(padLeft, gy),
-                        end = Offset(size.width - padRight, gy),
-                        strokeWidth = 1.dp.toPx(),
-                        pathEffect = dashEffect
-                    )
-                }
-
-                // Emphasized Zero Baseline if 0 is inside visible range
-                if (paddedMin < 0L && paddedMax > 0L) {
-                    val zeroY = yFor(0L)
-                    drawLine(
-                        color = zeroColor,
-                        start = Offset(padLeft, zeroY),
-                        end = Offset(size.width - padRight, zeroY),
-                        strokeWidth = 1.4.dp.toPx()
-                    )
-                }
-
-                // Draw each series
-                seriesList.forEach { series ->
-                    val coords = series.values.mapIndexed { idx, v -> Offset(xFor(idx), yFor(v)) }
-                    if (coords.size < 2) return@forEach
-
-                    val strokePath = Path().apply {
-                        moveTo(coords.first().x, coords.first().y)
-                        for (i in 1 until coords.size) {
-                            val prev = coords[i - 1]
-                            val curr = coords[i]
-                            val midX = (prev.x + curr.x) * 0.5f
-                            cubicTo(midX, prev.y, midX, curr.y, curr.x, curr.y)
+                        fun xFor(i: Int): Float = padLeft + (i.toFloat() / (pointCount - 1).toFloat()) * chartW
+                        fun yFor(value: Long): Float {
+                            val norm = (value - paddedMin).toFloat() / rangeSpan
+                            return padTop + chartH * (1f - norm.coerceIn(0f, 1f))
                         }
-                    }
 
-                    if (series.fillArea) {
-                        val areaPath = Path().apply {
-                            addPath(strokePath)
-                            lineTo(coords.last().x, padTop + chartH)
-                            lineTo(coords.first().x, padTop + chartH)
-                            close()
-                        }
-                        drawPath(
-                            path = areaPath,
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    series.color.copy(alpha = 0.28f),
-                                    series.color.copy(alpha = 0.02f)
+                        val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+                        val crosshairDashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+
+                        data class CachedSeriesDraw(
+                            val series: LineChartSeries,
+                            val strokePath: Path,
+                            val strokeStyle: Stroke,
+                            val areaPath: Path?,
+                            val areaBrush: Brush?
+                        )
+
+                        val cachedSeries = seriesList.mapNotNull { series ->
+                            if (series.values.size < 2) return@mapNotNull null
+                            val coords = series.values.mapIndexed { idx, v -> Offset(xFor(idx), yFor(v)) }
+                            val strokePath = Path().apply {
+                                moveTo(coords.first().x, coords.first().y)
+                                for (i in 1 until coords.size) {
+                                    val prev = coords[i - 1]
+                                    val curr = coords[i]
+                                    val midX = (prev.x + curr.x) * 0.5f
+                                    cubicTo(midX, prev.y, midX, curr.y, curr.x, curr.y)
+                                }
+                            }
+                            val areaPath = if (series.fillArea) {
+                                Path().apply {
+                                    addPath(strokePath)
+                                    lineTo(coords.last().x, padTop + chartH)
+                                    lineTo(coords.first().x, padTop + chartH)
+                                    close()
+                                }
+                            } else {
+                                null
+                            }
+                            val areaBrush = if (series.fillArea) {
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        series.color.copy(alpha = 0.28f),
+                                        series.color.copy(alpha = 0.02f)
+                                    ),
+                                    startY = padTop,
+                                    endY = padTop + chartH
+                                )
+                            } else {
+                                null
+                            }
+                            CachedSeriesDraw(
+                                series = series,
+                                strokePath = strokePath,
+                                strokeStyle = Stroke(
+                                    width = if (series.fillArea) 2.8.dp.toPx() else 2.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
                                 ),
-                                startY = padTop,
-                                endY = padTop + chartH
+                                areaPath = areaPath,
+                                areaBrush = areaBrush
                             )
-                        )
+                        }
+
+                        val hasZeroBaseline = paddedMin < 0L && paddedMax > 0L
+                        val zeroY = if (hasZeroBaseline) yFor(0L) else 0f
+
+                        onDrawBehind {
+                            // Horizontal dashed gridlines
+                            for (step in 0..3) {
+                                val gy = padTop + chartH * (step / 3f)
+                                drawLine(
+                                    color = gridColor,
+                                    start = Offset(padLeft, gy),
+                                    end = Offset(size.width - padRight, gy),
+                                    strokeWidth = gridStrokeW,
+                                    pathEffect = dashEffect
+                                )
+                            }
+
+                            // Emphasized Zero Baseline if 0 is inside visible range
+                            if (hasZeroBaseline) {
+                                drawLine(
+                                    color = zeroColor,
+                                    start = Offset(padLeft, zeroY),
+                                    end = Offset(size.width - padRight, zeroY),
+                                    strokeWidth = zeroStrokeW
+                                )
+                            }
+
+                            // Draw cached series paths
+                            for (item in cachedSeries) {
+                                if (item.areaPath != null && item.areaBrush != null) {
+                                    drawPath(path = item.areaPath, brush = item.areaBrush)
+                                }
+                                drawPath(
+                                    path = item.strokePath,
+                                    color = item.series.color,
+                                    style = item.strokeStyle
+                                )
+                            }
+
+                            // Crosshair vertical guide at selectedIndex
+                            val activeX = xFor(safeIdx)
+                            drawLine(
+                                color = ForestGreenPrimary.copy(alpha = 0.55f),
+                                start = Offset(activeX, padTop),
+                                end = Offset(activeX, padTop + chartH),
+                                strokeWidth = crosshairStrokeW,
+                                pathEffect = crosshairDashEffect
+                            )
+
+                            // Active point halos & markers
+                            for (series in seriesList) {
+                                val v = series.values.getOrElse(safeIdx) { 0L }
+                                val pt = Offset(activeX, yFor(v))
+                                drawCircle(
+                                    color = series.color.copy(alpha = 0.22f),
+                                    radius = haloRadius,
+                                    center = pt
+                                )
+                                drawCircle(
+                                    color = surfaceBg,
+                                    radius = outerDotRadius,
+                                    center = pt
+                                )
+                                drawCircle(
+                                    color = series.color,
+                                    radius = innerDotRadius,
+                                    center = pt
+                                )
+                            }
+                        }
                     }
-
-                    drawPath(
-                        path = strokePath,
-                        color = series.color,
-                        style = Stroke(
-                            width = if (series.fillArea) 2.8.dp.toPx() else 2.dp.toPx(),
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round
-                        )
-                    )
-                }
-
-                // Crosshair vertical guide at selectedIndex
-                val activeX = xFor(safeIdx)
-                drawLine(
-                    color = ForestGreenPrimary.copy(alpha = 0.55f),
-                    start = Offset(activeX, padTop),
-                    end = Offset(activeX, padTop + chartH),
-                    strokeWidth = 1.5.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-                )
-
-                // Active point halos & markers
-                seriesList.forEach { series ->
-                    val v = series.values.getOrElse(safeIdx) { 0L }
-                    val pt = Offset(activeX, yFor(v))
-                    drawCircle(
-                        color = series.color.copy(alpha = 0.22f),
-                        radius = 10.dp.toPx(),
-                        center = pt
-                    )
-                    drawCircle(
-                        color = surfaceBg,
-                        radius = 5.5.dp.toPx(),
-                        center = pt
-                    )
-                    drawCircle(
-                        color = series.color,
-                        radius = 4.dp.toPx(),
-                        center = pt
-                    )
-                }
-            }
+            )
         }
 
         // Clean sparse X-axis labels (start, mid, end)

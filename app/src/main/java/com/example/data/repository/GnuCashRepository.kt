@@ -474,6 +474,7 @@ class GnuCashRepository(
             "payment", "expense", "transfer", "cash", "card", "the", "and", "for"
         )
 
+        val nonAlphaRegex = Regex("[^a-z]+")
         for (txn in txns) {
             val cleanTitle = txn.title.trim()
             val splits = splitsByTxn[txn.id] ?: continue
@@ -497,7 +498,7 @@ class GnuCashRepository(
 
             // Accumulate recurring payee tokens for EVERY destination split (not only the largest split)
             val normTitleAscii = SmartLedgerParser.normalizeText(cleanTitle)
-            val tokens = normTitleAscii.split(Regex("[^a-z]+")).filter { it.length >= 4 && it !in stopWords }.distinct()
+            val tokens = normTitleAscii.split(nonAlphaRegex).filter { it.length >= 4 && it !in stopWords }.distinct()
             if (tokens.isNotEmpty()) {
                 for (ds in debitSplits) {
                     val freqMap = accTokenFreq.getOrPut(ds.accountId) { HashMap() }

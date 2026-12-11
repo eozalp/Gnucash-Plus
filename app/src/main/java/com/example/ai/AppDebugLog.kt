@@ -29,6 +29,10 @@ object AppDebugLog {
     private var logFile: File? = null
     private var appContextRef: Context? = null
 
+    private val timestampFormat = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
+    }
+
     private val _entriesCount = MutableStateFlow(0)
     val entriesCount: StateFlow<Int> = _entriesCount.asStateFlow()
 
@@ -56,7 +60,7 @@ object AppDebugLog {
     fun e(category: String, message: String, throwable: Throwable? = null) = append("ERR ", category, message, throwable)
 
     private fun append(level: String, category: String, message: String, throwable: Throwable?) {
-        val ts = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+        val ts = timestampFormat.get()!!.format(Date())
         val baseLine = "[$ts][$level][$category] $message"
         val extra = if (throwable != null) {
             val sb = StringBuilder()

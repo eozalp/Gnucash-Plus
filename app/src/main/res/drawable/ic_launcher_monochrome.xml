@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Monochrome Ledger Silhouette for Android 13+ Material You Themed Icons -->
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M37,36 L55.5,36 C54.5,37.8 54,39.8 54,42 C54,49.7 60.3,56 68,56 L69,56 L69,71 C69,74.87 65.87,78 62,78 L37,78 C33.13,78 30,74.87 30,71 L30,43 C30,39.13 33.13,36 37,36 Z M42,46 C40.9,46 40,46.9 40,48 C40,49.1 40.9,50 42,50 L52,50 C53.1,50 54,49.1 54,48 C54,46.9 53.1,46 52,46 Z M42,55 C40.9,55 40,55.9 40,57 C40,58.1 40.9,59 42,59 L60,59 C61.1,59 62,58.1 62,57 C62,55.9 61.1,55 60,55 Z M42,64 C40.9,64 40,64.9 40,66 C40,67.1 40.9,68 42,68 L53,68 C54.1,68 55,67.1 55,66 C55,64.9 54.1,64 53,64 Z" />
+
+    <!-- Monochrome Plus Badge -->
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M69,39m-10,0a10,10 0,1 1,20 0a10,10 0,1 1,-20 0 M67.7,34 L70.3,34 L70.3,37.7 L74,37.7 L74,40.3 L70.3,40.3 L70.3,44 L67.7,44 L67.7,40.3 L64,40.3 L64,37.7 L67.7,37.7 Z" />
+</vector>

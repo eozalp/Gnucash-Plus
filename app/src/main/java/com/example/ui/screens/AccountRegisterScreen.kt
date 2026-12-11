@@ -196,13 +196,51 @@ fun AccountRegisterScreen(
     var txnToDelete by remember { mutableStateOf<TransactionWithSplits?>(null) }
     var txnToMove by remember { mutableStateOf<TransactionWithSplits?>(null) }
 
-    // Fast-path synchronous compute for small ledgers (<= 200 txns) so frame 0 renders immediately;
-    // for larger ledgers, offload filter + running-balance + day-grouping to Dispatchers.Default so
-    // tapping an account never drops frames during the drill-in slide animation.
-    val syncSmallRegister = remember(allTransactions, account, baseCurrency, ratesMap, registerSearchQuery, fullPathMap, strings.language) {
+    // Stage 1: Account filter + single sort + running balance map (independent of search query so
+    // typing in the search bar never re-scans allTransactions or recomputes running balances).
+    val syncSmallBase = remember(allTransactions, account, baseCurrency, ratesMap) {
         if (allTransactions.size <= 200) {
-            computeRegisterData(
+            computeRegisterBaseData(
                 allTransactions = allTransactions,
+                account = account,
+                baseCurrency = baseCurrency,
+                ratesMap = ratesMap
+            )
+        } else {
+            null
+        }
+    }
+
+    val asyncBase by produceState(
+        initialValue = syncSmallBase ?: RegisterComputedData(),
+        allTransactions,
+        account,
+        baseCurrency,
+        ratesMap
+    ) {
+        if (syncSmallBase != null) {
+            value = syncSmallBase
+        } else {
+            value = withContext(Dispatchers.Default) {
+                computeRegisterBaseData(
+                    allTransactions = allTransactions,
+                    account = account,
+                    baseCurrency = baseCurrency,
+                    ratesMap = ratesMap
+                )
+            }
+        }
+    }
+
+    val baseRegisterData = syncSmallBase ?: asyncBase
+    val accountTransactions = baseRegisterData.accountTransactions
+    val runningBalanceViewMap = baseRegisterData.runningBalanceViewMap
+
+    // Stage 2: Lightweight search filter + day grouping keyed on registerSearchQuery
+    val syncSmallDays = remember(accountTransactions, registerSearchQuery, fullPathMap, account, baseCurrency, ratesMap, strings.language) {
+        if (accountTransactions.size <= 200) {
+            filterAndGroupRegisterDays(
+                accountTransactions = accountTransactions,
                 account = account,
                 baseCurrency = baseCurrency,
                 ratesMap = ratesMap,
@@ -215,22 +253,22 @@ fun AccountRegisterScreen(
         }
     }
 
-    val asyncRegister by produceState(
-        initialValue = syncSmallRegister ?: RegisterComputedData(),
-        allTransactions,
+    val asyncDays by produceState(
+        initialValue = syncSmallDays ?: emptyList(),
+        accountTransactions,
+        registerSearchQuery,
+        fullPathMap,
         account,
         baseCurrency,
         ratesMap,
-        registerSearchQuery,
-        fullPathMap,
         strings.language
     ) {
-        if (syncSmallRegister != null) {
-            value = syncSmallRegister
+        if (syncSmallDays != null) {
+            value = syncSmallDays
         } else {
             value = withContext(Dispatchers.Default) {
-                computeRegisterData(
-                    allTransactions = allTransactions,
+                filterAndGroupRegisterDays(
+                    accountTransactions = accountTransactions,
                     account = account,
                     baseCurrency = baseCurrency,
                     ratesMap = ratesMap,
@@ -242,10 +280,7 @@ fun AccountRegisterScreen(
         }
     }
 
-    val registerData = syncSmallRegister ?: asyncRegister
-    val accountTransactions = registerData.accountTransactions
-    val runningBalanceViewMap = registerData.runningBalanceViewMap
-    val groupedRegisterDays = registerData.groupedDays
+    val groupedRegisterDays = syncSmallDays ?: asyncDays
 
     val breadcrumbJumpTargets = remember(flatAccounts, account) {
         val ancestors = mutableListOf<Account>()
@@ -1210,17 +1245,14 @@ private fun computeAccountRegisterDisplayMicros(
     }
 }
 
-private fun computeRegisterData(
+private fun computeRegisterBaseData(
     allTransactions: List<TransactionWithSplits>,
     account: Account,
     baseCurrency: String,
-    ratesMap: Map<String, Double>,
-    searchQuery: String,
-    fullPathMap: Map<String, String>,
-    language: AppLanguage
+    ratesMap: Map<String, Double>
 ): RegisterComputedData {
     val accountId = account.id
-    val accTxns = ArrayList<TransactionWithSplits>()
+    val chronological = ArrayList<TransactionWithSplits>()
     for (i in allTransactions.indices) {
         val txn = allTransactions[i]
         val splits = txn.splits
@@ -1231,13 +1263,11 @@ private fun computeRegisterData(
                 break
             }
         }
-        if (matched) accTxns.add(txn)
+        if (matched) chronological.add(txn)
     }
-    accTxns.sortByDescending { it.timestamp }
+    // Single sort ascending for running balance, then reverse once for newest-first display
+    chronological.sortWith(compareBy<TransactionWithSplits> { it.timestamp }.thenBy { it.id })
 
-    val chronological = accTxns.sortedWith(
-        compareBy<TransactionWithSplits> { it.timestamp }.thenBy { it.id }
-    )
     var runningNativeMicros = 0L
     val runningMap = HashMap<String, Long>(chronological.size * 2)
     val isNormalDebit = account.type.normalBalance == BalanceSide.DEBIT
@@ -1264,11 +1294,34 @@ private fun computeRegisterData(
         runningMap[txn.id] = converted
     }
 
+    val newestFirst = ArrayList<TransactionWithSplits>(chronological.size)
+    for (i in chronological.lastIndex downTo 0) {
+        newestFirst.add(chronological[i])
+    }
+
+    return RegisterComputedData(
+        accountTransactions = newestFirst,
+        runningBalanceViewMap = runningMap,
+        groupedDays = emptyList(),
+        isReady = true
+    )
+}
+
+private fun filterAndGroupRegisterDays(
+    accountTransactions: List<TransactionWithSplits>,
+    account: Account,
+    baseCurrency: String,
+    ratesMap: Map<String, Double>,
+    searchQuery: String,
+    fullPathMap: Map<String, String>,
+    language: AppLanguage
+): List<RegisterDayGroup> {
+    val accountId = account.id
     val q = searchQuery.trim().lowercase(Locale.ROOT)
     val filtered = if (q.isEmpty()) {
-        accTxns
+        accountTransactions
     } else {
-        accTxns.filter { txn ->
+        accountTransactions.filter { txn ->
             txn.title.lowercase(Locale.ROOT).contains(q) ||
                 txn.note.lowercase(Locale.ROOT).contains(q) ||
                 txn.splits.any { s ->
@@ -1276,20 +1329,12 @@ private fun computeRegisterData(
                 }
         }
     }
-
-    val grouped = groupRegisterTransactionsByDay(
+    return groupRegisterTransactionsByDay(
         transactions = filtered,
         contextAccount = account,
         viewCurrency = baseCurrency,
         ratesMap = ratesMap,
         language = language
-    )
-
-    return RegisterComputedData(
-        accountTransactions = accTxns,
-        runningBalanceViewMap = runningMap,
-        groupedDays = grouped,
-        isReady = true
     )
 }
 

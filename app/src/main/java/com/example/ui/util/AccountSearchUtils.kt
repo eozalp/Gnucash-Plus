@@ -9,6 +9,8 @@ import java.util.Locale
  */
 object AccountSearchUtils {
 
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+
     fun normalize(text: String): String {
         if (text.isEmpty()) return ""
         val sb = StringBuilder(text.length)
@@ -27,6 +29,16 @@ object AccountSearchUtils {
     }
 
     /**
+     * Normalizes and splits [rawQuery] once so callers filtering large lists avoid
+     * re-normalizing and re-splitting on every single item.
+     */
+    fun tokenizeQuery(rawQuery: String): List<String> {
+        val normQuery = normalize(rawQuery)
+        if (normQuery.isBlank()) return emptyList()
+        return normQuery.split(WHITESPACE_REGEX).filter { it.isNotBlank() }
+    }
+
+    /**
      * Returns true if every whitespace-separated word in [rawQuery] matches
      * the account's name, parent path, description, currency, or localized type label.
      */
@@ -36,11 +48,17 @@ object AccountSearchUtils {
         parentName: String = "",
         typeLabel: String = ""
     ): Boolean {
-        val normQuery = normalize(rawQuery)
-        if (normQuery.isBlank()) return true
-        val tokens = normQuery.split(Regex("""\s+""")).filter { it.isNotBlank() }
-        if (tokens.isEmpty()) return true
+        val tokens = tokenizeQuery(rawQuery)
+        return matchesAccountTokens(account, tokens, parentName, typeLabel)
+    }
 
+    fun matchesAccountTokens(
+        account: Account,
+        tokens: List<String>,
+        parentName: String = "",
+        typeLabel: String = ""
+    ): Boolean {
+        if (tokens.isEmpty()) return true
         val haystack = normalize(
             "${account.name} $parentName ${account.description} ${account.currency} $typeLabel"
         )
@@ -51,9 +69,11 @@ object AccountSearchUtils {
      * Generic text matcher for report rows (category names, mover account names, etc.).
      */
     fun matchesText(rawQuery: String, vararg fields: String): Boolean {
-        val normQuery = normalize(rawQuery)
-        if (normQuery.isBlank()) return true
-        val tokens = normQuery.split(Regex("""\s+""")).filter { it.isNotBlank() }
+        val tokens = tokenizeQuery(rawQuery)
+        return matchesTextTokens(tokens, *fields)
+    }
+
+    fun matchesTextTokens(tokens: List<String>, vararg fields: String): Boolean {
         if (tokens.isEmpty()) return true
         val haystack = normalize(fields.joinToString(" "))
         return tokens.all { tok -> haystack.contains(tok) }

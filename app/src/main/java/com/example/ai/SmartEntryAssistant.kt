@@ -57,10 +57,29 @@ object SmartDateParser {
         val resolved = parseDateToken(token, nowMs) ?: return input to null
 
         val cleanedBody = (body.substring(0, match.range.first) + " " + body.substring(match.range.last + 1))
-            .replace(Regex("""\s+"""), " ")
+            .replace(MULTI_SPACE_REGEX, " ")
             .trim()
         val rebuilt = if (suffix.isNotEmpty()) "$cleanedBody $suffix".trim() else cleanedBody
         return rebuilt to resolved
+    }
+
+    private val MULTI_SPACE_REGEX = Regex("""\s+""")
+    private val REL_DATE_REGEX = Regex("""^-(\d{1,3})([gdwh]?)$""")
+    private val ISO_DATE_REGEX = Regex("""^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$""")
+    private val DMY_DATE_REGEX = Regex("""^(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?$""")
+    private val TR_LOCALE = Locale.forLanguageTag("tr-TR")
+
+    private val shortDateTr = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue() = SimpleDateFormat("dd MMM", TR_LOCALE)
+    }
+    private val shortDateEn = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue() = SimpleDateFormat("dd MMM", Locale.ENGLISH)
+    }
+    private val fullDateTr = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue() = SimpleDateFormat("dd MMM yyyy", TR_LOCALE)
+    }
+    private val fullDateEn = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue() = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH)
     }
 
     fun parseDateToken(rawToken: String, nowMs: Long): ResolvedDateSigil? {
@@ -68,8 +87,8 @@ object SmartDateParser {
         if (norm.isBlank()) return null
 
         val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
-        val fmtTr = SimpleDateFormat("dd MMM", Locale("tr", "TR"))
-        val fmtEn = SimpleDateFormat("dd MMM", Locale.ENGLISH)
+        val fmtTr = shortDateTr.get()!!
+        val fmtEn = shortDateEn.get()!!
 
         when (norm) {
             "bugun", "today", "0", "0g", "0d" -> {
@@ -99,7 +118,7 @@ object SmartDateParser {
         }
 
         // Relative offset: `-3g`, `-5d`, `-1h`/`-1w` (weeks)
-        val relMatch = Regex("""^-(\d{1,3})([gdwh]?)$""").matchEntire(norm)
+        val relMatch = REL_DATE_REGEX.matchEntire(norm)
         if (relMatch != null) {
             val amount = relMatch.groupValues[1].toIntOrNull() ?: return null
             val unit = relMatch.groupValues[2]
@@ -117,7 +136,7 @@ object SmartDateParser {
         }
 
         // ISO full date: `YYYY-MM-DD`
-        val isoMatch = Regex("""^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$""").matchEntire(rawToken)
+        val isoMatch = ISO_DATE_REGEX.matchEntire(rawToken)
         if (isoMatch != null) {
             val y = isoMatch.groupValues[1].toIntOrNull() ?: return null
             val m = isoMatch.groupValues[2].toIntOrNull() ?: return null
@@ -129,15 +148,15 @@ object SmartDateParser {
                 val ts = cal.timeInMillis
                 return ResolvedDateSigil(
                     ts,
-                    SimpleDateFormat("dd MMM yyyy", Locale("tr", "TR")).format(Date(ts)),
-                    SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH).format(Date(ts)),
+                    fullDateTr.get()!!.format(Date(ts)),
+                    fullDateEn.get()!!.format(Date(ts)),
                     "^$rawToken"
                 )
             }
         }
 
         // Day.Month(.Year): `12.04` or `12/04/2026`
-        val dmyMatch = Regex("""^(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?$""").matchEntire(rawToken)
+        val dmyMatch = DMY_DATE_REGEX.matchEntire(rawToken)
         if (dmyMatch != null) {
             val d = dmyMatch.groupValues[1].toIntOrNull() ?: return null
             val m = dmyMatch.groupValues[2].toIntOrNull() ?: return null
@@ -153,8 +172,8 @@ object SmartDateParser {
                 val hasYear = yRaw.isNotEmpty()
                 return ResolvedDateSigil(
                     ts,
-                    SimpleDateFormat(if (hasYear) "dd MMM yyyy" else "dd MMM", Locale("tr", "TR")).format(Date(ts)),
-                    SimpleDateFormat(if (hasYear) "dd MMM yyyy" else "dd MMM", Locale.ENGLISH).format(Date(ts)),
+                    (if (hasYear) fullDateTr.get()!! else fmtTr).format(Date(ts)),
+                    (if (hasYear) fullDateEn.get()!! else fmtEn).format(Date(ts)),
                     "^$rawToken"
                 )
             }

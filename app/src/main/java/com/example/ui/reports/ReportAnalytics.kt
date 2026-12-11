@@ -364,10 +364,12 @@ object ReportAnalytics {
         range: Pair<Long, Long>,
         ratesMap: Map<String, Double>,
         baseCurrency: String,
-        historicalRates: List<HistoricalRateEntity> = emptyList()
+        historicalRates: List<HistoricalRateEntity> = emptyList(),
+        precomputedFx: HistoricalRateLookup? = null,
+        precomputedAccountMap: Map<String, Account>? = null
     ): CashFlowSummary {
-        val fx = HistoricalRateLookup(historicalRates, ratesMap)
-        val accMap = accounts.associateBy { it.id }
+        val fx = precomputedFx ?: HistoricalRateLookup(historicalRates, ratesMap)
+        val accMap = precomputedAccountMap ?: accounts.associateBy { it.id }
         var income = 0L
         var expense = 0L
         var txnCount = 0
@@ -420,11 +422,13 @@ object ReportAnalytics {
         ratesMap: Map<String, Double>,
         baseCurrency: String,
         language: AppLanguage,
-        historicalRates: List<HistoricalRateEntity> = emptyList()
+        historicalRates: List<HistoricalRateEntity> = emptyList(),
+        precomputedFx: HistoricalRateLookup? = null,
+        precomputedAccountMap: Map<String, Account>? = null
     ): NetWorthSeries {
-        val fx = HistoricalRateLookup(historicalRates, ratesMap)
+        val fx = precomputedFx ?: HistoricalRateLookup(historicalRates, ratesMap)
         val checkpoints = buildCheckpoints(period, range.first, range.second)
-        val accMap = accounts.associateBy { it.id }
+        val accMap = precomputedAccountMap ?: accounts.associateBy { it.id }
         val sortedTxns = transactions.sortedBy { it.timestamp }
 
         // Track native balance per Asset/Liability account so each checkpoint is valued at that date's FX rate
@@ -496,11 +500,13 @@ object ReportAnalytics {
         nowMs: Long = System.currentTimeMillis(),
         historicalRates: List<HistoricalRateEntity> = emptyList(),
         customRange: Pair<Long, Long>? = null,
-        range: Pair<Long, Long>? = null
+        range: Pair<Long, Long>? = null,
+        precomputedFx: HistoricalRateLookup? = null,
+        precomputedAccountMap: Map<String, Account>? = null
     ): List<MonthlyFlowPoint> {
-        val fx = HistoricalRateLookup(historicalRates, ratesMap)
+        val fx = precomputedFx ?: HistoricalRateLookup(historicalRates, ratesMap)
         val monthNames = if (language == AppLanguage.TURKISH) MONTHS_TR else MONTHS_EN
-        val accMap = accounts.associateBy { it.id }
+        val accMap = precomputedAccountMap ?: accounts.associateBy { it.id }
 
         val effectiveRange = range ?: customRange ?: resolvePeriodRange(period, transactions, nowMs, customRange)
         val rangeStart = min(effectiveRange.first, effectiveRange.second)
@@ -596,8 +602,24 @@ object ReportAnalytics {
         val maxEnd = buckets.last().second
 
         for (txn in transactions) {
-            if (txn.timestamp < minStart || txn.timestamp > maxEnd) continue
-            val bIdx = buckets.indexOfFirst { txn.timestamp in it.first..it.second }
+            val ts = txn.timestamp
+            if (ts < minStart || ts > maxEnd) continue
+            // Binary search sorted non-overlapping time buckets
+            var lo = 0
+            var hi = buckets.lastIndex
+            var bIdx = -1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                val b = buckets[mid]
+                if (ts < b.first) {
+                    hi = mid - 1
+                } else if (ts > b.second) {
+                    lo = mid + 1
+                } else {
+                    bIdx = mid
+                    break
+                }
+            }
             if (bIdx < 0) continue
             for (split in txn.splits) {
                 val acc = accMap[split.accountId] ?: continue
@@ -633,10 +655,12 @@ object ReportAnalytics {
         range: Pair<Long, Long>,
         ratesMap: Map<String, Double>,
         baseCurrency: String,
-        historicalRates: List<HistoricalRateEntity> = emptyList()
+        historicalRates: List<HistoricalRateEntity> = emptyList(),
+        precomputedFx: HistoricalRateLookup? = null,
+        precomputedAccountMap: Map<String, Account>? = null
     ): List<CategoryBreakdownItem> {
-        val fx = HistoricalRateLookup(historicalRates, ratesMap)
-        val accMap = accounts.associateBy { it.id }
+        val fx = precomputedFx ?: HistoricalRateLookup(historicalRates, ratesMap)
+        val accMap = precomputedAccountMap ?: accounts.associateBy { it.id }
         val sums = mutableMapOf<String, Long>()
         val counts = mutableMapOf<String, Int>()
         val palette = if (targetType == AccountType.INCOME) INCOME_PALETTE else EXPENSE_PALETTE
@@ -692,10 +716,12 @@ object ReportAnalytics {
         baseCurrency: String,
         filterCategoryAccountId: String? = null,
         limit: Int = 8,
-        historicalRates: List<HistoricalRateEntity> = emptyList()
+        historicalRates: List<HistoricalRateEntity> = emptyList(),
+        precomputedFx: HistoricalRateLookup? = null,
+        precomputedAccountMap: Map<String, Account>? = null
     ): List<TopTransactionItem> {
-        val fx = HistoricalRateLookup(historicalRates, ratesMap)
-        val accMap = accounts.associateBy { it.id }
+        val fx = precomputedFx ?: HistoricalRateLookup(historicalRates, ratesMap)
+        val accMap = precomputedAccountMap ?: accounts.associateBy { it.id }
         val result = mutableListOf<TopTransactionItem>()
 
         for (txn in transactions) {
@@ -745,10 +771,12 @@ object ReportAnalytics {
         ratesMap: Map<String, Double>,
         baseCurrency: String,
         language: AppLanguage,
-        historicalRates: List<HistoricalRateEntity> = emptyList()
+        historicalRates: List<HistoricalRateEntity> = emptyList(),
+        precomputedFx: HistoricalRateLookup? = null,
+        precomputedAccountMap: Map<String, Account>? = null
     ): AccountTimeSeriesReport {
-        val fx = HistoricalRateLookup(historicalRates, ratesMap)
-        val accMap = accounts.associateBy { it.id }
+        val fx = precomputedFx ?: HistoricalRateLookup(historicalRates, ratesMap)
+        val accMap = precomputedAccountMap ?: accounts.associateBy { it.id }
         val checkpoints = buildCheckpoints(period, range.first, range.second)
         val relevantTxns = transactions
             .filter { txn -> txn.splits.any { it.accountId == account.id } }
@@ -848,9 +876,10 @@ object ReportAnalytics {
         range: Pair<Long, Long>,
         ratesMap: Map<String, Double>,
         baseCurrency: String,
-        historicalRates: List<HistoricalRateEntity> = emptyList()
+        historicalRates: List<HistoricalRateEntity> = emptyList(),
+        precomputedFx: HistoricalRateLookup? = null
     ): List<AccountMoverItem> {
-        val fx = HistoricalRateLookup(historicalRates, ratesMap)
+        val fx = precomputedFx ?: HistoricalRateLookup(historicalRates, ratesMap)
         val eligible = accounts.filter { !it.isPlaceholder && !it.isHidden }
         val accMap = eligible.associateBy { it.id }
 
