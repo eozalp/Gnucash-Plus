@@ -1010,12 +1010,10 @@ object ReportAnalytics {
         var totalLiabilitiesBase = 0L
 
         val rawSlices = grouped.entries.map { (curr, accs) ->
-            val assetsNativeMicros = accs.filter { it.type == AccountType.ASSET }.sumOf { it.directBalanceMicros }
-            val liabsNativeMicros = accs.filter { it.type == AccountType.LIABILITY }.sumOf { it.directBalanceMicros }
-            val assetsNative = CurrencyUtils.microsToCents(assetsNativeMicros)
-            val liabsNative = CurrencyUtils.microsToCents(liabsNativeMicros)
-            val assetsBase = CurrencyUtils.convertMicrosToCents(assetsNativeMicros, curr, baseCurrency, ratesMap)
-            val liabsBase = CurrencyUtils.convertMicrosToCents(liabsNativeMicros, curr, baseCurrency, ratesMap)
+            val assetsNative = accs.filter { it.type == AccountType.ASSET }.sumOf { it.directBalanceCents }
+            val liabsNative = accs.filter { it.type == AccountType.LIABILITY }.sumOf { it.directBalanceCents }
+            val assetsBase = CurrencyUtils.convertCents(assetsNative, curr, baseCurrency, ratesMap)
+            val liabsBase = CurrencyUtils.convertCents(liabsNative, curr, baseCurrency, ratesMap)
             totalAssetsBase += assetsBase
             totalLiabilitiesBase += liabsBase
 

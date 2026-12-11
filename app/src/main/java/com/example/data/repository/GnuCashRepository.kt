@@ -1827,7 +1827,7 @@ class GnuCashRepository(
                     writer.write("Date,Transaction ID,Number,Description,Full Account Name,Split Type,Currency,Amount,Value,Memo,Reconciled\n")
                     for (txn in transactions) {
                         if (hitLimit()) return true
-                        val dateStr = dateFormat.format(Date(txn.timestamp))
+                        val dateStr = localDateFormat.format(Date(txn.timestamp))
                         val safeTitle = txn.title.replace("\"", "\"\"")
                         val txnSplits = splitsByTxn[txn.id] ?: emptyList()
                         for (split in txnSplits) {

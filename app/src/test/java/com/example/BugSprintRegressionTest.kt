@@ -27,15 +27,13 @@ class BugSprintRegressionTest {
             id = "acc_btc",
             name = "BTC Wallet",
             type = AccountType.ASSET,
-            currencyCode = "BTC",
-            directBalanceCents = 0L,
-            directBalanceMicros = 4_900L // 0.0049 BTC
+            currency = "BTC"
         )
         val expAcc = Account(
             id = "acc_exp",
             name = "Hosting",
             type = AccountType.EXPENSE,
-            currencyCode = "BTC"
+            currency = "BTC"
         )
         val rates = mapOf("TRY" to 1.0, "BTC" to 3_500_000.0)
         val now = 1_750_000_000_000L
@@ -66,8 +64,8 @@ class BugSprintRegressionTest {
         val rateLookup = HistoricalRateLookup.fromEntities(
             entities = listOf(
                 HistoricalRateEntity(
+                    dateKey = "2025-06-15",
                     currencyCode = "USD",
-                    dateIso = "2025-06-15",
                     rateToTry = 40.0
                 )
             ),
@@ -88,8 +86,8 @@ class BugSprintRegressionTest {
 
     @Test
     fun reportAnalytics_topTransactionsExcludesExpenseRefunds() {
-        val cash = Account(id = "cash", name = "Cash", type = AccountType.ASSET, currencyCode = "TRY")
-        val food = Account(id = "food", name = "Food", type = AccountType.EXPENSE, currencyCode = "TRY")
+        val cash = Account(id = "cash", name = "Cash", type = AccountType.ASSET, currency = "TRY")
+        val food = Account(id = "food", name = "Food", type = AccountType.EXPENSE, currency = "TRY")
         val now = 1_750_000_000_000L
         val purchase = TransactionWithSplits(
             id = "t_buy",
@@ -131,8 +129,8 @@ class BugSprintRegressionTest {
         assertEquals(1.0, InlineMathEvaluator.evaluate("0,500 + 0,500")!!, 0.0001)
 
         val accounts = listOf(
-            Account(id = "cash", name = "Nakit", type = AccountType.ASSET, currencyCode = "TRY"),
-            Account(id = "food", name = "Yemek", type = AccountType.EXPENSE, currencyCode = "TRY")
+            Account(id = "cash", name = "Nakit", type = AccountType.ASSET, currency = "TRY"),
+            Account(id = "food", name = "Yemek", type = AccountType.EXPENSE, currency = "TRY")
         )
         val parsed = SmartLedgerParser.parse(
             rawText = "kahve 12,50, yemek 20",
