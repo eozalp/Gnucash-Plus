@@ -381,6 +381,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     private var screenBeforeEditor: AppScreen = AppScreen.ACCOUNTS
     private var screenBeforeSmartInput: AppScreen = AppScreen.ACCOUNTS
+    private var screenBeforeRegister: AppScreen = AppScreen.ACCOUNTS
+    private var screenBeforeSecondary: AppScreen = AppScreen.ACCOUNTS
 
     // Passcode security (salted PBKDF2 hash persisted in backup-excluded security prefs; plaintext PIN never stored)
     private val securityPrefs = application.getSharedPreferences("alvetak_security_prefs", Context.MODE_PRIVATE)
@@ -1683,18 +1685,36 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     // --- Navigation & Preferences ---
     fun navigateTo(screen: AppScreen) {
+        val cur = _currentScreen.value
         if (screen == AppScreen.VOICE_AI) {
-            val cur = _currentScreen.value
             if (cur != AppScreen.VOICE_AI && cur != AppScreen.TRANSACTION_EDITOR) {
                 screenBeforeSmartInput = cur
             }
             _currentScreen.value = AppScreen.VOICE_AI
             return
         }
+        if (screen == AppScreen.SETTINGS || screen == AppScreen.SCHEDULED ||
+            screen == AppScreen.AI_DIAGNOSTICS || screen == AppScreen.MCP_SERVER
+        ) {
+            if (cur == AppScreen.ACCOUNTS || cur == AppScreen.TRANSACTIONS ||
+                cur == AppScreen.REPORTS || cur == AppScreen.ACCOUNT_REGISTER
+            ) {
+                screenBeforeSecondary = cur
+            }
+        }
         if (screen != AppScreen.ACCOUNT_REGISTER) {
             _accountBackStack.value = emptyList()
         }
         _currentScreen.value = screen
+    }
+
+    fun navigateBackFromSecondary() {
+        val target = screenBeforeSecondary
+        if (target == AppScreen.ACCOUNT_REGISTER && _selectedAccountId.value == null) {
+            _currentScreen.value = AppScreen.ACCOUNTS
+        } else {
+            _currentScreen.value = target
+        }
     }
 
     fun closeSmartInput() {
@@ -1718,9 +1738,21 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openAccountRegister(accountId: String) {
+        val curScreen = _currentScreen.value
         val current = _selectedAccountId.value
-        if (_currentScreen.value == AppScreen.ACCOUNT_REGISTER && current != null && current != accountId) {
-            _accountBackStack.value = _accountBackStack.value + current
+        if (curScreen != AppScreen.ACCOUNT_REGISTER) {
+            if (curScreen == AppScreen.ACCOUNTS || curScreen == AppScreen.TRANSACTIONS || curScreen == AppScreen.REPORTS) {
+                screenBeforeRegister = curScreen
+            }
+            _accountBackStack.value = emptyList()
+        } else if (current != null && current != accountId) {
+            val stack = _accountBackStack.value
+            val existingIdx = stack.indexOf(accountId)
+            _accountBackStack.value = if (existingIdx >= 0) {
+                stack.subList(0, existingIdx)
+            } else {
+                stack + current
+            }
         }
         _selectedAccountId.value = accountId
         _currentScreen.value = AppScreen.ACCOUNT_REGISTER
@@ -1734,7 +1766,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             _selectedAccountId.value = previous
         } else {
             _selectedAccountId.value = null
-            _currentScreen.value = AppScreen.ACCOUNTS
+            _currentScreen.value = screenBeforeRegister
         }
     }
 

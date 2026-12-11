@@ -448,10 +448,6 @@ class MainActivity : ComponentActivity() {
                             editorRequest = if (activeBucket == NavBucket.EDITOR) transactionEditorRequest else null
                         )
 
-                        BackHandler(enabled = drawerState.isOpen) {
-                            scope.launch { drawerState.close() }
-                        }
-
                         Box(modifier = Modifier.fillMaxSize()) {
                             ModalNavigationDrawer(
                                 drawerState = drawerState,
@@ -698,7 +694,7 @@ class MainActivity : ComponentActivity() {
 
                                         NavBucket.SECONDARY -> {
                                             BackHandler(enabled = !drawerState.isOpen) {
-                                                viewModel.navigateTo(AppScreen.ACCOUNTS)
+                                                viewModel.navigateBackFromSecondary()
                                             }
 
                                             Scaffold(
@@ -807,6 +803,11 @@ class MainActivity : ComponentActivity() {
                                     .imePadding()
                                     .padding(bottom = if (hasBottomBarVisible) 80.dp else 0.dp)
                             )
+
+                            // Composed AFTER ModalNavigationDrawer & all inner screens so Back ALWAYS closes an open drawer first.
+                            BackHandler(enabled = drawerState.isOpen) {
+                                scope.launch { drawerState.close() }
+                            }
                         }
 
                         GlobalOverlaysRoute(

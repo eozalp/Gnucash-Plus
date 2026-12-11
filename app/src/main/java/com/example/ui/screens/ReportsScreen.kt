@@ -6,9 +6,11 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -73,6 +76,7 @@ import androidx.compose.ui.platform.testTag
 import com.example.ui.components.AlvetakMotion
 import com.example.ui.components.tactilePress
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -779,25 +783,28 @@ private fun ReportLensBar(
                     targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                     label = "ReportLensFg"
                 )
-                Row(
+                Column(
                     modifier = Modifier
                         .weight(1f)
-                        .height(42.dp)
+                        .height(50.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(bg)
                         .clickable { onSelectTab(tab) }
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
                         .testTag("report_tab_${tab.name.lowercase()}"),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = label,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         color = fg,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -839,8 +846,12 @@ private fun CashFlowHeroCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = GoldShimmer,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
+                    letterSpacing = 0.8.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                Spacer(modifier = Modifier.width(8.dp))
 
                 val financeColors = LocalFinanceColors.current
                 summary.savingsRatePct?.let { rate ->
@@ -931,17 +942,23 @@ private fun CashFlowHeroCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "${strings.dailyAvgSpendLabel}: ${CurrencyUtils.formatCents(summary.dailyAverageExpenseCents, baseCurrency, locale).maskIfPrivate(hideBalancesHero)}",
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 11.sp,
-                    color = Color.White.copy(alpha = 0.85f)
+                    color = Color.White.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "${summary.transactionCount} ${strings.txnCountLabel}",
                     fontFamily = JetBrainsMonoFontFamily,
+                    maxLines = 1,
                     fontSize = 11.sp,
                     color = GoldShimmer
                 )
@@ -1040,7 +1057,12 @@ private fun NetWorthTrendCard(
             }
 
             // Toggleable Series Chips
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 FilterChip(
                     selected = showNet,
                     onClick = { if (!showNet || showAssets || showLiabilities) showNet = !showNet },
@@ -1508,20 +1530,26 @@ private fun AccountInspectorCard(
                 )
 
                 // KPI Grid: Start / End / Change
+                val hideBalancesAcc = LocalHideBalances.current
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val hideBalancesAcc = LocalHideBalances.current
                     KpiStatTile(
                         label = strings.periodStartLabel,
                         value = CurrencyUtils.formatCents(report.startBalanceNativeCents, curr, locale).maskIfPrivate(hideBalancesAcc),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
                     )
                     KpiStatTile(
                         label = strings.periodEndLabel,
                         value = CurrencyUtils.formatCents(report.endBalanceNativeCents, curr, locale).maskIfPrivate(hideBalancesAcc),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
                     )
                     val isPos = report.deltaNativeCents >= 0L
                     KpiStatTile(
@@ -1529,26 +1557,34 @@ private fun AccountInspectorCard(
                         value = ((if (isPos) "+" else "") + CurrencyUtils.formatCents(report.deltaNativeCents, curr, locale)).maskIfPrivate(hideBalancesAcc),
                         subValue = report.deltaPct?.let { String.format(locale, "%+.1f%%", it) },
                         valueColor = if (isPos) IncomeGreen else ExpenseRed,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
                     )
                 }
 
                 // Inflow / Outflow / Min-Max row
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     KpiStatTile(
                         label = strings.inflowLabel,
-                        value = CurrencyUtils.formatCents(report.inflowNativeCents, curr, locale),
+                        value = CurrencyUtils.formatCents(report.inflowNativeCents, curr, locale).maskIfPrivate(hideBalancesAcc),
                         valueColor = IncomeGreen,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
                     )
                     KpiStatTile(
                         label = strings.outflowLabel,
-                        value = CurrencyUtils.formatCents(report.outflowNativeCents, curr, locale),
+                        value = CurrencyUtils.formatCents(report.outflowNativeCents, curr, locale).maskIfPrivate(hideBalancesAcc),
                         valueColor = ExpenseRed,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
                     )
                 }
 
@@ -1558,16 +1594,23 @@ private fun AccountInspectorCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(strings.minMaxLabel, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "${CurrencyUtils.formatCents(report.minNativeCents, curr, locale)}  →  ${CurrencyUtils.formatCents(report.maxNativeCents, curr, locale)}",
+                            text = "${CurrencyUtils.formatCents(report.minNativeCents, curr, locale).maskIfPrivate(hideBalancesAcc)}  →  ${CurrencyUtils.formatCents(report.maxNativeCents, curr, locale).maskIfPrivate(hideBalancesAcc)}",
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
@@ -1598,20 +1641,23 @@ private fun AccountInspectorCard(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Column(horizontalAlignment = Alignment.End) {
                                     val pos = act.deltaNativeCents >= 0L
                                     Text(
-                                        text = (if (pos) "+" else "") + CurrencyUtils.formatCents(act.deltaNativeCents, curr, locale),
+                                        text = ((if (pos) "+" else "") + CurrencyUtils.formatCents(act.deltaNativeCents, curr, locale)).maskIfPrivate(hideBalancesAcc),
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (pos) IncomeGreen else ExpenseRed
+                                        color = if (pos) IncomeGreen else ExpenseRed,
+                                        maxLines = 1
                                     )
                                     Text(
-                                        text = CurrencyUtils.formatCents(act.runningBalanceNativeCents, curr, locale),
+                                        text = CurrencyUtils.formatCents(act.runningBalanceNativeCents, curr, locale).maskIfPrivate(hideBalancesAcc),
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -1881,6 +1927,7 @@ private fun CurrencyAllocationCard(
             if (report.slices.isEmpty()) {
                 Text(strings.noDataInPeriod, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
+                val hideBalancesSlice = LocalHideBalances.current
                 CurrencyAllocationStackedBar(slices = report.slices)
 
                 report.slices.forEach { slice ->
@@ -1931,17 +1978,19 @@ private fun CurrencyAllocationCard(
 
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(
-                                        text = CurrencyUtils.formatCents(slice.netNativeCents, slice.currencyCode, locale),
+                                        text = CurrencyUtils.formatCents(slice.netNativeCents, slice.currencyCode, locale).maskIfPrivate(hideBalancesSlice),
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp
+                                        fontSize = 14.sp,
+                                        maxLines = 1
                                     )
                                     if (slice.currencyCode != baseCurrency) {
                                         Text(
-                                            text = "≈ ${CurrencyUtils.formatCents(slice.netBaseCents, baseCurrency, locale)}",
+                                            text = "≈ ${CurrencyUtils.formatCents(slice.netBaseCents, baseCurrency, locale).maskIfPrivate(hideBalancesSlice)}",
                                             fontFamily = JetBrainsMonoFontFamily,
                                             fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
                                         )
                                     }
                                 }
@@ -1949,19 +1998,28 @@ private fun CurrencyAllocationCard(
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "${strings.assetsLineLabel}: ${CurrencyUtils.formatCents(slice.assetsNativeCents, slice.currencyCode, locale)}",
+                                    text = "${strings.assetsLineLabel}: ${CurrencyUtils.formatCents(slice.assetsNativeCents, slice.currencyCode, locale).maskIfPrivate(hideBalancesSlice)}",
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 11.sp,
-                                    color = IncomeGreen
+                                    color = IncomeGreen,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "${strings.liabilitiesLineLabel}: ${CurrencyUtils.formatCents(slice.liabilitiesNativeCents, slice.currencyCode, locale)}",
+                                    text = "${strings.liabilitiesLineLabel}: ${CurrencyUtils.formatCents(slice.liabilitiesNativeCents, slice.currencyCode, locale).maskIfPrivate(hideBalancesSlice)}",
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 11.sp,
-                                    color = ExpenseRed
+                                    color = ExpenseRed,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
