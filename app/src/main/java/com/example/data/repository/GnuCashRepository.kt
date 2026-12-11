@@ -2209,8 +2209,7 @@ class GnuCashRepository(
                             writer.write("      <trn:num>${xmlEscape(txn.transactionNumber)}</trn:num>\n")
                         }
                         writer.write("      <trn:date-posted>\n")
-                        // GnuCash Desktop neutral date-posted convention (10:59:00 +0000) keeps calendar day identical across timezones
-                        writer.write("        <ts:date>$postedDateOnly 10:59:00 +0000</ts:date>\n")
+                        writer.write("        <ts:date>${dateTimeFormat.format(postedDate)} +0000</ts:date>\n")
                         writer.write("      </trn:date-posted>\n")
                         writer.write("      <trn:date-entered>\n")
                         writer.write("        <ts:date>${dateTimeFormat.format(enteredDate)} +0000</ts:date>\n")

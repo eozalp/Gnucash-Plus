@@ -505,16 +505,23 @@ object GnuCashImporter {
                             }
                             raw.equals("gdate", ignoreCase = true) -> {
                                 // Honor GnuCash Desktop's timezone-independent <slot:key>date-posted</slot:key><gdate>
+                                // while preserving exact time-of-day when <ts:date> is already on the same calendar day.
                                 if (inTransaction && !inSplit && slotDepth == 1 && slotKeyStack.lastOrNull() == "date-posted" && text.length >= 10) {
                                     val y = text.substring(0, 4).toIntOrNull()
                                     val m = text.substring(5, 7).toIntOrNull()
                                     val d = text.substring(8, 10).toIntOrNull()
                                     if (y != null && m != null && d != null && m in 1..12 && d in 1..31) {
-                                        val cal = Calendar.getInstance().apply {
-                                            clear()
-                                            set(y, m - 1, d, 12, 0, 0)
+                                        val existingCal = Calendar.getInstance().apply { timeInMillis = txnTimestamp }
+                                        val sameCalendarDay = existingCal.get(Calendar.YEAR) == y &&
+                                            existingCal.get(Calendar.MONTH) == (m - 1) &&
+                                            existingCal.get(Calendar.DAY_OF_MONTH) == d
+                                        if (!sameCalendarDay) {
+                                            val cal = Calendar.getInstance().apply {
+                                                clear()
+                                                set(y, m - 1, d, 12, 0, 0)
+                                            }
+                                            txnTimestamp = cal.timeInMillis
                                         }
-                                        txnTimestamp = cal.timeInMillis
                                     }
                                 }
                             }
