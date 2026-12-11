@@ -915,11 +915,14 @@ object GnuCashImporter {
     private fun parseSqliteGnuCashDate(raw: String, dateParser: FastDateParser): Long {
         val s = raw.trim()
         if (s.isEmpty()) return System.currentTimeMillis()
-        // GnuCash SQLite stores dates as "YYYYMMDDHHMMSS" or "YYYY-MM-DD HH:MM:SS"
+        // GnuCash SQLite stores dates as "YYYYMMDDHHMMSS" or "YYYY-MM-DD HH:MM:SS" (UTC)
         if (s.length >= 14 && s.substring(0, 14).all { it.isDigit() }) {
             val formatted = "${s.substring(0, 4)}-${s.substring(4, 6)}-${s.substring(6, 8)} " +
                 "${s.substring(8, 10)}:${s.substring(10, 12)}:${s.substring(12, 14)} +0000"
             return dateParser.parse(formatted)
+        }
+        if (s.length == 19 && s[4] == '-' && s[7] == '-' && s[10] == ' ' && s[13] == ':' && s[16] == ':') {
+            return dateParser.parse("$s +0000")
         }
         return dateParser.parse(s)
     }
@@ -1436,7 +1439,7 @@ object GnuCashImporter {
         return (d * 1_000_000.0).roundToLong()
     }
 
-    private fun parseCleanDecimalOrNull(raw: String): Double? {
+    internal fun parseCleanDecimalOrNull(raw: String): Double? {
         val cleaned = raw
             .replace("₺", "")
             .replace("$", "")
@@ -1452,7 +1455,18 @@ object GnuCashImporter {
                 cleaned.replace(",", "")
             }
         } else if (cleaned.contains(',')) {
-            cleaned.replace(',', '.')
+            val unsigned = cleaned.removePrefix("-").removePrefix("+")
+            val parts = unsigned.split(',')
+            val isUsThousands = parts.size >= 2 &&
+                parts.first().length in 1..3 &&
+                !parts.first().startsWith('0') &&
+                parts.drop(1).all { it.length == 3 && it.all(Char::isDigit) } &&
+                parts.first().all(Char::isDigit)
+            if (isUsThousands) {
+                cleaned.replace(",", "")
+            } else {
+                cleaned.replace(',', '.')
+            }
         } else {
             cleaned
         }

@@ -86,6 +86,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -277,6 +279,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     private val _activeRepository = MutableStateFlow(openRepoForBook(_activeBook.value))
     private val repository: GnuCashRepository get() = _activeRepository.value
+    private val driveSyncMutex = Mutex()
 
     @Volatile
     private var cachedGrounding: GnuCashRepository.LedgerGroundingBundle =
@@ -850,15 +853,19 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 when {
                     acc.type == AccountType.INCOME && split.type == SplitType.CREDIT ->
                         income += CurrencyUtils.convertMicrosToCents(split.effectiveAmountMicros, split.currencyCode, baseCurr, rates)
+                    acc.type == AccountType.INCOME && split.type == SplitType.DEBIT ->
+                        income -= CurrencyUtils.convertMicrosToCents(split.effectiveAmountMicros, split.currencyCode, baseCurr, rates)
                     acc.type == AccountType.EXPENSE && split.type == SplitType.DEBIT ->
                         expense += CurrencyUtils.convertMicrosToCents(split.effectiveAmountMicros, split.currencyCode, baseCurr, rates)
+                    acc.type == AccountType.EXPENSE && split.type == SplitType.CREDIT ->
+                        expense -= CurrencyUtils.convertMicrosToCents(split.effectiveAmountMicros, split.currencyCode, baseCurr, rates)
                 }
             }
         }
         HomeFinancialPulse(
             netWorthBaseCents = nw,
-            monthIncomeBaseCents = income,
-            monthExpenseBaseCents = expense
+            monthIncomeBaseCents = income.coerceAtLeast(0L),
+            monthExpenseBaseCents = expense.coerceAtLeast(0L)
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeFinancialPulse())
@@ -881,16 +888,18 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         for (txn in filteredTxns) {
             for (split in txn.splits) {
                 val acc = accountMap[split.accountId]
-                if (acc != null && acc.type == AccountType.EXPENSE && split.type == SplitType.DEBIT) {
+                if (acc != null && acc.type == AccountType.EXPENSE) {
                     val converted = CurrencyUtils.convertMicrosToCents(split.effectiveAmountMicros, split.currencyCode, baseCurr, rates)
-                    expenseSums[acc.name] = expenseSums.getOrDefault(acc.name, 0L) + converted
-                    totalExp += converted
+                    val delta = if (split.type == SplitType.DEBIT) converted else -converted
+                    expenseSums[acc.name] = expenseSums.getOrDefault(acc.name, 0L) + delta
                 }
             }
         }
+        val positiveEntries = expenseSums.entries.filter { it.value > 0L }.sortedByDescending { it.value }
+        totalExp = positiveEntries.sumOf { it.value }
 
         val colors = listOf("#C62828", "#E65100", "#F57C00", "#D81B60", "#6A1B9A", "#00838F", "#2E7D32")
-        expenseSums.entries.sortedByDescending { it.value }.mapIndexed { idx, entry ->
+        positiveEntries.mapIndexed { idx, entry ->
             val pct = if (totalExp > 0L) entry.value.toFloat() / totalExp.toFloat() else 0f
             CategoryExpense(
                 accountName = entry.key,
@@ -916,12 +925,13 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             if (txn.timestamp !in range.first..range.second) continue
             for (split in txn.splits) {
                 val acc = accMap[split.accountId]
-                if (acc != null && acc.type == AccountType.INCOME && split.type == SplitType.CREDIT) {
-                    sum += CurrencyUtils.convertMicrosToCents(split.effectiveAmountMicros, split.currencyCode, baseCurr, rates)
+                if (acc != null && acc.type == AccountType.INCOME) {
+                    val converted = CurrencyUtils.convertMicrosToCents(split.effectiveAmountMicros, split.currencyCode, baseCurr, rates)
+                    sum += if (split.type == SplitType.CREDIT) converted else -converted
                 }
             }
         }
-        sum
+        sum.coerceAtLeast(0L)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
@@ -939,12 +949,13 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             if (txn.timestamp !in range.first..range.second) continue
             for (split in txn.splits) {
                 val acc = accMap[split.accountId]
-                if (acc != null && acc.type == AccountType.EXPENSE && split.type == SplitType.DEBIT) {
-                    sum += CurrencyUtils.convertMicrosToCents(split.effectiveAmountMicros, split.currencyCode, baseCurr, rates)
+                if (acc != null && acc.type == AccountType.EXPENSE) {
+                    val converted = CurrencyUtils.convertMicrosToCents(split.effectiveAmountMicros, split.currencyCode, baseCurr, rates)
+                    sum += if (split.type == SplitType.DEBIT) converted else -converted
                 }
             }
         }
-        sum
+        sum.coerceAtLeast(0L)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
@@ -986,12 +997,16 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     val a = accMap[s.accountId]
                     if (a != null) {
                         val converted = CurrencyUtils.convertMicrosToCents(s.effectiveAmountMicros, s.currencyCode, baseCurr, rates)
-                        if (a.type == AccountType.INCOME && s.type == SplitType.CREDIT) inc += converted
-                        if (a.type == AccountType.EXPENSE && s.type == SplitType.DEBIT) exp += converted
+                        if (a.type == AccountType.INCOME) {
+                            inc += if (s.type == SplitType.CREDIT) converted else -converted
+                        }
+                        if (a.type == AccountType.EXPENSE) {
+                            exp += if (s.type == SplitType.DEBIT) converted else -converted
+                        }
                     }
                 }
             }
-            bars.add(MonthlyBar(monthNames[c.get(Calendar.MONTH)], inc, exp))
+            bars.add(MonthlyBar(monthNames[c.get(Calendar.MONTH)], inc.coerceAtLeast(0L), exp.coerceAtLeast(0L)))
         }
         bars
     }.flowOn(Dispatchers.Default)
@@ -1084,17 +1099,24 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private val revertedCommitHashes = mutableSetOf<String>()
+
     /**
      * 1-Tap Git Undo for Snackbars: reverts the most recent commit that contains actual ledger ops.
      */
     fun undoLatestCommit() {
         val bookId = _activeBook.value.id
         viewModelScope.launch {
-            val latestRevertible = withContext(Dispatchers.IO) {
+            val commits = withContext(Dispatchers.IO) {
                 gitStore.loadCommits(bookId, limit = 10)
-                    .firstOrNull { it.ops.isNotEmpty() && it.origin != CommitOrigin.REVERT }
+            }
+            // If the very latest commit is already a REVERT, ignore duplicate/consecutive Undo taps
+            if (commits.firstOrNull()?.origin == CommitOrigin.REVERT) return@launch
+            val latestRevertible = commits.firstOrNull {
+                it.ops.isNotEmpty() && it.origin != CommitOrigin.REVERT && it.hash !in revertedCommitHashes
             }
             if (latestRevertible != null) {
+                revertedCommitHashes.add(latestRevertible.hash)
                 revertCommit(latestRevertible.hash)
             }
         }
@@ -1497,7 +1519,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         GnuCashImporter.parseStream(
                             inputStream = stream,
                             fileName = snapshot.fileName,
-                            defaultCurrency = _baseCurrency.value,
+                            defaultCurrency = active.ledgerCurrency,
                             totalBytesHint = snapshot.sizeBytes,
                             cacheDir = app.cacheDir,
                             onProgress = { update ->
@@ -1642,11 +1664,16 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             _books.value = remaining
             AppDatabase.closeAndRemove(app, removed.dbName)
             if (_activeBook.value.id == removed.id) {
+                autoSyncJob?.cancel()
                 val next = remaining.first()
                 _activeBook.value = next
                 _activeRepository.value = openRepoForBook(next)
+                _lastExportTimestampMs.value = readLastExportTs(next.id)
                 _selectedAccountId.value = null
                 _accountBackStack.value = emptyList()
+                _driveSaveConflict.value = null
+                _reloadGuardPrompt.value = null
+                _autoSyncError.value = null
                 repository.initializeIfNeeded(_language.value, next.ledgerCurrency)
                 refreshParserGroundingCache()
                 refreshBackupsAndIntegrity(createDailyIfDue = true)
@@ -2144,7 +2171,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         GnuCashImporter.parseStream(
                             inputStream = stream,
                             fileName = fileName,
-                            defaultCurrency = _baseCurrency.value,
+                            defaultCurrency = _activeBook.value.ledgerCurrency,
                             totalBytesHint = if (measuredSize > 0L) measuredSize else fileSize,
                             cacheDir = app.cacheDir,
                             onProgress = { update ->
@@ -2597,6 +2624,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     fun saveToLinkedDriveFile(forceOverwrite: Boolean = false, silent: Boolean = false) {
         val book = _activeBook.value
+        val targetRepo = repository
         val uriStr = book.linkedFileUri ?: return
         val uri = Uri.parse(uriStr)
         val linkedLower = (book.linkedFileName ?: "").lowercase(Locale.US)
@@ -2611,12 +2639,12 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         }
 
         viewModelScope.launch {
+            driveSyncMutex.withLock {
             val startedAt = System.currentTimeMillis()
             _driveSaveConflict.value = null
             _reloadGuardPrompt.value = null
-            if (silent) {
-                _isAutoSyncing.value = true
-            } else {
+            _isAutoSyncing.value = true
+            if (!silent) {
                 _ledgerExportState.value = LedgerExportState.Exporting(
                     format = format,
                     phase = ExportPhase.LOADING,
@@ -2788,7 +2816,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     if (!silent) {
                         runCatching {
                             LedgerBackupManager.createSnapshot(
-                                repository = repository,
+                                repository = targetRepo,
                                 filesDir = app.filesDir,
                                 cacheDir = app.cacheDir,
                                 bookId = book.id,
@@ -2799,7 +2827,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
                     // 4. Atomic Write-Then-Verify: stage to temp file, verify GZIP + XML + non-empty accounts
                     val staged = LedgerBackupManager.stageAndVerifyExport(
-                        repository = repository,
+                        repository = targetRepo,
                         cacheDir = app.cacheDir,
                         format = format,
                         sinceTimestampMs = null,
@@ -2873,20 +2901,24 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     syncedBooks
                 }
                 _books.value = finalBooks
-                _activeBook.value = finalBooks.firstOrNull { it.id == book.id } ?: book
+                if (_activeBook.value.id == book.id) {
+                    _activeBook.value = finalBooks.firstOrNull { it.id == book.id } ?: book
+                }
                 _autoSyncError.value = null
                 _needsFilePermissionRelink.value = false
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        val snap = repository.captureStateSnapshot()
-                        gitStore.recordSyncBase(
-                            bookId = book.id,
-                            state = snap,
-                            fileSha256 = verified.sha256
-                        )
+                if (!hadNewEditsDuringSave) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val snap = targetRepo.captureStateSnapshot()
+                            gitStore.recordSyncBase(
+                                bookId = book.id,
+                                state = snap,
+                                fileSha256 = verified.sha256
+                            )
+                        }
                     }
                 }
-                if (hadNewEditsDuringSave && _activeBook.value.autoSyncEnabled) {
+                if (hadNewEditsDuringSave && _activeBook.value.id == book.id && _activeBook.value.autoSyncEnabled) {
                     scheduleAutoSync()
                 }
                 refreshBackupsAndIntegrity(createDailyIfDue = false)
@@ -2922,11 +2954,13 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     "Failed to save to mounted file."
                 }
                 if (silent) {
-                    _isAutoSyncing.value = false
                     _autoSyncError.value = msg
                 } else {
                     _ledgerExportState.value = LedgerExportState.Error(msg, needsSaveAs = true)
                 }
+            } finally {
+                _isAutoSyncing.value = false
+            }
             }
         }
     }
@@ -3367,8 +3401,9 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
     fun acceptProposal(proposal: PendingAiProposal) {
         viewModelScope.launch {
-            repository.acceptProposal(proposal)
-            markActiveBookDirty()
+            if (repository.acceptProposal(proposal)) {
+                markActiveBookDirty()
+            }
         }
     }
 
@@ -3381,8 +3416,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     fun acceptSelectedProposals() {
         viewModelScope.launch {
             val selected = pendingProposals.value.filter { it.isSelected }
-            if (selected.isNotEmpty()) {
-                repository.acceptProposalsBatch(selected)
+            if (selected.isNotEmpty() && repository.acceptProposalsBatch(selected) > 0) {
                 markActiveBookDirty()
             }
         }
@@ -3400,8 +3434,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
     fun acceptAllProposals() {
         viewModelScope.launch {
             val all = pendingProposals.value
-            if (all.isNotEmpty()) {
-                repository.acceptProposalsBatch(all)
+            if (all.isNotEmpty() && repository.acceptProposalsBatch(all) > 0) {
                 markActiveBookDirty()
             }
         }

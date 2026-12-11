@@ -501,11 +501,25 @@ object LedgerBackupManager {
             }
             var debitSum = 0L
             var creditSum = 0L
+            var debitAmtSum = 0L
+            var creditAmtSum = 0L
+            var hasMultiCurrency = false
+            val firstCurr = txnSplits.first().currencyCode
             for (sp in txnSplits) {
-                val effective = if (sp.valueCents > 0L) sp.valueCents else sp.amountCents
-                if (sp.type == SplitType.DEBIT) debitSum += effective else creditSum += effective
+                if (!sp.currencyCode.equals(firstCurr, ignoreCase = true)) hasMultiCurrency = true
+                val effVal = sp.effectiveValueMicros
+                val effAmt = sp.effectiveAmountMicros
+                if (sp.type == SplitType.DEBIT) {
+                    debitSum += effVal
+                    debitAmtSum += effAmt
+                } else {
+                    creditSum += effVal
+                    creditAmtSum += effAmt
+                }
             }
-            if (debitSum != creditSum) {
+            val balanced = (debitSum == creditSum && (debitSum > 0L || (debitAmtSum == 0L && creditAmtSum == 0L))) ||
+                (!hasMultiCurrency && debitAmtSum == creditAmtSum && debitAmtSum > 0L)
+            if (!balanced) {
                 unbalanced++
             }
         }

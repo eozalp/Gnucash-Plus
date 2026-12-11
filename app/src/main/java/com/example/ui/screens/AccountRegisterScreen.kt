@@ -159,8 +159,6 @@ fun AccountRegisterScreen(
     val haptic = LocalHapticFeedback.current
     val hideBalances = LocalHideBalances.current
 
-    BackHandler { onNavigateUp() }
-
     val accountMap = accountLookups?.accountMap ?: remember(flatAccounts) { flatAccounts.associateBy { it.id } }
     val fullPathMap = accountLookups?.fullPathMap ?: remember(flatAccounts) { AccountSearchUtils.buildFullPathMap(flatAccounts) }
     val childCountMap = accountLookups?.childCountMap ?: remember(flatAccounts) { flatAccounts.groupingBy { it.parentId }.eachCount() }
@@ -169,10 +167,12 @@ fun AccountRegisterScreen(
     }
 
     val account = accountMap[accountId]
-    if (account == null) {
-        onNavigateUp()
-        return
+    LaunchedEffect(account == null) {
+        if (account == null) {
+            onNavigateUp()
+        }
     }
+    if (account == null) return
 
     val headerColor = resolveAccountHeaderBarColor(account)
     val fullColonPath = fullPathMap[account.id] ?: account.name
@@ -188,6 +188,15 @@ fun AccountRegisterScreen(
     var formatAbsoluteDate by remember { mutableStateOf(false) }
     var showRegisterSearch by remember(accountId) { mutableStateOf(false) }
     var registerSearchQuery by remember(accountId) { mutableStateOf("") }
+
+    BackHandler {
+        if (showRegisterSearch) {
+            showRegisterSearch = false
+            registerSearchQuery = ""
+        } else {
+            onNavigateUp()
+        }
+    }
     var showBreadcrumbMenu by remember { mutableStateOf(false) }
     var showHeaderOverflow by remember { mutableStateOf(false) }
     var showAccountDialog by remember { mutableStateOf(false) }
@@ -1318,16 +1327,21 @@ private fun filterAndGroupRegisterDays(
     language: AppLanguage
 ): List<RegisterDayGroup> {
     val accountId = account.id
-    val q = searchQuery.trim().lowercase(Locale.ROOT)
-    val filtered = if (q.isEmpty()) {
+    val tokens = AccountSearchUtils.tokenizeQuery(searchQuery)
+    val filtered = if (tokens.isEmpty()) {
         accountTransactions
     } else {
         accountTransactions.filter { txn ->
-            txn.title.lowercase(Locale.ROOT).contains(q) ||
-                txn.note.lowercase(Locale.ROOT).contains(q) ||
-                txn.splits.any { s ->
-                    s.accountId != accountId && (fullPathMap[s.accountId]?.lowercase(Locale.ROOT)?.contains(q) == true)
-                }
+            val titleNorm = AccountSearchUtils.normalize(txn.title)
+            val noteNorm = AccountSearchUtils.normalize(txn.note)
+            val otherPathsNorm = txn.splits
+                .filter { it.accountId != accountId }
+                .mapNotNull { fullPathMap[it.accountId]?.let(AccountSearchUtils::normalize) }
+            tokens.all { token ->
+                titleNorm.contains(token) ||
+                    noteNorm.contains(token) ||
+                    otherPathsNorm.any { it.contains(token) }
+            }
         }
     }
     return groupRegisterTransactionsByDay(

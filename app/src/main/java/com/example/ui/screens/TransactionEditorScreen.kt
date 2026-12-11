@@ -721,9 +721,14 @@ fun TransactionEditorScreen(
                             Icon(Icons.Default.Add, contentDescription = "Add Split", tint = Color.White)
                         }
                         IconButton(
+                            enabled = isBalanced,
                             onClick = {
-                                hasCustomMultiSplits = splitRows.size > 2
-                                if (splitRows.size == 2) {
+                                val primaryMatch = splitRows.size == 2 &&
+                                    splitRows.any { it.accountId == effectivePrimaryAccount?.id } &&
+                                    splitRows[0].type != splitRows[1].type &&
+                                    splitRows[0].accountId != splitRows[1].accountId
+                                hasCustomMultiSplits = !primaryMatch
+                                if (primaryMatch) {
                                     val first = splitRows.first()
                                     val second = splitRows.last()
                                     val firstCurr = accountMap[first.accountId]?.currency?.ifBlank { txnCurrency } ?: txnCurrency
@@ -744,7 +749,11 @@ fun TransactionEditorScreen(
                             },
                             modifier = Modifier.testTag("split_editor_done")
                         ) {
-                            Icon(Icons.Default.Check, contentDescription = "Done", tint = Color.White)
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = if (isTr) "Tamam" else "Done",
+                                tint = if (isBalanced) Color.White else Color.White.copy(alpha = 0.35f)
+                            )
                         }
                     }
                 }
@@ -950,7 +959,7 @@ fun TransactionEditorScreen(
         // =====================================================================
         // MODE 1: FULL-SCREEN NEW / EDIT TRANSACTION FORM (Screenshot 7)
         // =====================================================================
-        val (debitLabel, creditLabel) = splitToggleLabels(primaryAccount?.type, isTr)
+        val (debitLabel, creditLabel) = splitToggleLabels(effectivePrimaryAccount?.type, isTr)
         val switchLabel = if (isCreditOnPrimary) creditLabel else debitLabel
         val financeColors = LocalFinanceColors.current
         val amountAccentColor by animateColorAsState(
@@ -983,7 +992,7 @@ fun TransactionEditorScreen(
                 val rowCurr = accountMap[row.accountId]?.currency?.ifBlank { txnCurrency } ?: txnCurrency
                 CurrencyUtils.convertMicros(m, rowCurr, txnCurrency, ratesMap)
             }
-            d == c && d > 0L
+            kotlin.math.abs(d - c) <= CurrencyUtils.MICROS_PER_CENT && d > 0L
         } else {
             evaluateAmountMicros(amountExpression) > 0L && effectivePrimaryAccount != null && transferAccountId.isNotBlank() && transferAccountId != effectivePrimaryAccount.id
         }
@@ -1697,7 +1706,7 @@ fun TransactionEditorScreen(
         AccountSearchPickerDialog(
             title = if (isTr) "Transfer Hesabı" else "Transfer Account",
             selectedAccountId = transferAccountId,
-            accounts = postableAccounts.filter { it.id != primaryAccount?.id },
+            accounts = postableAccounts.filter { it.id != effectivePrimaryAccount?.id },
             onDismiss = { showTransferPicker = false },
             onAccountSelected = { id ->
                 transferAccountId = id
@@ -1722,9 +1731,18 @@ fun TransactionEditorScreen(
         }
     }
 
-    // Date Picker Dialog (Themed)
+    // Date Picker Dialog (Themed, UTC-midnight safe)
     if (showDatePicker) {
-        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = timestampMs)
+        val localInitCal = Calendar.getInstance().apply { timeInMillis = timestampMs }
+        val initUtcMs = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(
+                localInitCal.get(Calendar.YEAR),
+                localInitCal.get(Calendar.MONTH),
+                localInitCal.get(Calendar.DAY_OF_MONTH)
+            )
+        }.timeInMillis
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initUtcMs)
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             colors = com.example.ui.components.alvetakDatePickerColors(),
@@ -1732,10 +1750,16 @@ fun TransactionEditorScreen(
                 TextButton(
                     onClick = {
                         datePickerState.selectedDateMillis?.let { pickedDateMs ->
-                            // Preserve existing hour/minute/second
+                            // Unpack UTC date components so local timezone offset never shifts the picked day
+                            val utcPicked = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+                                timeInMillis = pickedDateMs
+                            }
                             val oldCal = Calendar.getInstance().apply { timeInMillis = timestampMs }
                             val newCal = Calendar.getInstance().apply {
-                                timeInMillis = pickedDateMs
+                                timeInMillis = timestampMs
+                                set(Calendar.YEAR, utcPicked.get(Calendar.YEAR))
+                                set(Calendar.MONTH, utcPicked.get(Calendar.MONTH))
+                                set(Calendar.DAY_OF_MONTH, utcPicked.get(Calendar.DAY_OF_MONTH))
                                 set(Calendar.HOUR_OF_DAY, oldCal.get(Calendar.HOUR_OF_DAY))
                                 set(Calendar.MINUTE, oldCal.get(Calendar.MINUTE))
                                 set(Calendar.SECOND, oldCal.get(Calendar.SECOND))
@@ -1744,7 +1768,7 @@ fun TransactionEditorScreen(
                         }
                         showDatePicker = false
                     }
-                ) { Text("OK", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) }
+                ) { Text(if (isTr) "Tamam" else "OK", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { showDatePicker = false }) { Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -1791,7 +1815,7 @@ fun TransactionEditorScreen(
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(12.dp)
-                    ) { Text("OK", fontWeight = FontWeight.Bold) }
+                    ) { Text(if (isTr) "Tamam" else "OK", fontWeight = FontWeight.Bold) }
                 }
             }
         ) {

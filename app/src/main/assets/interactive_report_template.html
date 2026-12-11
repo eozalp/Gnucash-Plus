@@ -765,9 +765,15 @@ function fmtNum(v, dec=0) {
   return new Intl.NumberFormat('tr-TR', { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(v);
 }
 function fmtMoney(v, curr = STATE.baseCurrency) {
-  const s = symOf(curr);
+  const c = (curr || 'TRY').toUpperCase();
+  const s = symOf(c);
   const abs = Math.abs(v);
   const sign = v < 0 ? '-' : '';
+  const highPrec = ['XAU','XAG','XPT','XPD','ALT','BTC','ETH'].includes(c) || (abs > 0 && abs < 1);
+  if (highPrec && abs > 0 && Math.abs(abs - Math.round(abs)) > 1e-6) {
+    const dec = abs < 0.1 ? 6 : abs < 10 ? 4 : 2;
+    return sign + s + fmtNum(abs, dec);
+  }
   return sign + s + fmtNum(Math.round(abs));
 }
 function fmtCompact(v, curr = STATE.baseCurrency) {
@@ -850,7 +856,7 @@ function parseGnuCashXml(xmlText, fileName, meta) {
     acc.fullPath = parts.reverse().join(':') || acc.name;
   });
 
-  // Parse gnc:pricedb
+  // Parse gnc:pricedb (preserve meta.ratesToTry over older XML prices; sort chronologically)
   for (const p of doc.getElementsByTagName('price')) {
     const cmdId = p.getElementsByTagName('price:commodity')[0]?.getElementsByTagName('cmdty:id')[0]?.textContent?.trim()?.toUpperCase();
     const curId = p.getElementsByTagName('price:currency')[0]?.getElementsByTagName('cmdty:id')[0]?.textContent?.trim()?.toUpperCase();
@@ -859,13 +865,14 @@ function parseGnuCashXml(xmlText, fileName, meta) {
     if (!cmdId || !curId || !dt || val <= 0) continue;
     if (curId === 'TRY') {
       (STATE.histRates[cmdId] ||= []).push({ date: dt, rateToTry: val });
-      STATE.ratesToTry[cmdId] = val;
     } else if (cmdId === 'TRY' && val > 0) {
       (STATE.histRates[curId] ||= []).push({ date: dt, rateToTry: 1 / val });
-      STATE.ratesToTry[curId] = 1 / val;
     }
   }
-  Object.values(STATE.histRates).forEach(arr => arr.sort((a, b) => a.date.localeCompare(b.date)));
+  Object.entries(STATE.histRates).forEach(([code, arr]) => {
+    arr.sort((a, b) => a.date.localeCompare(b.date));
+    if (!STATE.ratesToTry[code] && arr.length) STATE.ratesToTry[code] = arr[arr.length - 1].rateToTry;
+  });
 
   // Parse transactions
   STATE.txns = [];
@@ -1016,17 +1023,23 @@ function computePeriodMetrics(start, end) {
   const monthly = {};          // YYYY-MM -> {inc, exp, net}
   const monthSnapEnd = {};     // YYYY-MM -> {ast, lia, nw}
 
-  // Track running native balances for month-end net worth curve
+  // Build contiguous month sequence across [start..end] so zero-activity months don't inflate burn rate
   const runNative = {};
-  const monthsInRange = new Set();
-  for (const t of STATE.txns) {
-    if (t.date >= start && t.date <= end) monthsInRange.add(t.date.slice(0, 7));
+  const sortedMonths = [];
+  if (start && end && start <= end) {
+    let [sy, sm] = start.slice(0, 7).split('-').map(Number);
+    const [ey, em] = end.slice(0, 7).split('-').map(Number);
+    let guard = 0;
+    while ((sy < ey || (sy === ey && sm <= em)) && guard++ < 240) {
+      sortedMonths.push(`${sy}-${String(sm).padStart(2, '0')}`);
+      sm++; if (sm > 12) { sm = 1; sy++; }
+    }
   }
-  const sortedMonths = [...monthsInRange].sort();
   let mPtr = 0;
 
   function captureMonthNetWorth(mo) {
-    const moEnd = mo + '-31';
+    const rawEnd = mo + '-31';
+    const moEnd = rawEnd > end ? end : rawEnd;
     let ast = 0, lia = 0;
     for (const [id, qty] of Object.entries(runNative)) {
       const a = STATE.accounts[id];
@@ -1599,8 +1612,9 @@ function renderAssetsChart() {
     ctx.fillStyle = C.text; ctx.font = '600 11.5px sans-serif'; ctx.textAlign = 'right';
     ctx.fillText(it.acc.name.slice(0, 17), padL - 10, y + 14);
     ctx.fillStyle = col; rRect(ctx, padL, y + 3, bw, 16, 4); ctx.fill();
-    ctx.fillStyle = it.isLia ? C.gold : C.text; ctx.font = '600 11px monospace'; ctx.textAlign = 'left';
-    ctx.fillText((it.isLia ? '−' : '') + fmtCompact(Math.abs(it.val)), padL + bw + 8, y + 15);
+    ctx.fillStyle = it.isLia ? C.gold : (it.val < 0 ? C.exp : C.text); ctx.font = '600 11px monospace'; ctx.textAlign = 'left';
+    const signedDisp = it.isLia ? -it.val : it.val;
+    ctx.fillText(fmtCompact(signedDisp), padL + bw + 8, y + 15);
     STATE.hitBoxes['cvAssets'].push({
       x: 0, y, w: W, h: 28,
       html: `<strong>${esc(it.acc.fullPath)}</strong><br>${it.isLia ? 'Borç' : 'Varlık'}: ${fmtMoney(it.val)}<br>Kendi dövizi: ${fmtMoney(M.snapNative[it.acc.id] || 0, it.acc.currency)}`
@@ -1659,13 +1673,23 @@ function renderCompareChart() {
     ctx.fillStyle = C.muted; ctx.textAlign = 'center'; ctx.font = '500 13px sans-serif';
     ctx.fillText('Soldan karşılaştırmak istediğiniz hesapları seçin', W/2, H/2); return;
   }
+  const openingBal = {};
   const moDeltas = {};
   for (const t of STATE.txns) {
-    if (t.date < STATE.start || t.date > STATE.end) continue;
+    if (t.date > STATE.end) break;
+    const isBefore = t.date < STATE.start;
     const mo = t.date.slice(0, 7);
     for (const s of t.splits) {
       if (!STATE.cmpSelected.has(s.accId)) continue;
       const a = STATE.accounts[s.accId];
+      if (isBefore) {
+        if (isAst(a.type) || isLia(a.type)) {
+          let v = convertToBase(s.qty, a.currency, STATE.start);
+          if (isLia(a.type)) v = -v;
+          openingBal[s.accId] = (openingBal[s.accId] || 0) + v;
+        }
+        continue;
+      }
       let v = convertToBase(s.val, t.currency, t.date);
       if (isInc(a.type) || isLia(a.type)) v = -v;
       (moDeltas[s.accId] ||= {})[mo] = ((moDeltas[s.accId]?.[mo]) || 0) + v;
@@ -1674,7 +1698,8 @@ function renderCompareChart() {
   const series = {};
   let minV = 0, maxV = 0;
   ids.forEach(id => {
-    let cum = 0;
+    const a = STATE.accounts[id];
+    let cum = (isAst(a.type) || isLia(a.type)) ? (openingBal[id] || 0) : 0;
     const raw = mos.map(mo => { const d = moDeltas[id]?.[mo] || 0; cum += d; return { d, cum }; });
     const base = raw.find(x => Math.abs(x.cum) > 0.01)?.cum || 1;
     series[id] = raw.map(x => STATE.cmpMode === 'monthly' ? x.d : STATE.cmpMode === 'indexed' ? (x.cum / Math.abs(base)) * 100 : x.cum);

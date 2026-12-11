@@ -239,13 +239,47 @@ class HistoricalRateLookup(
         return (amountCents.toDouble() * (fromRate / toRate)).roundToLong()
     }
 
+    fun convertMicrosAt(
+        amountMicros: Long,
+        fromCurrency: String,
+        toCurrency: String,
+        timestampMs: Long
+    ): Long {
+        if (amountMicros == 0L) return 0L
+        val from = fromCurrency.uppercase(Locale.US)
+        val to = toCurrency.uppercase(Locale.US)
+        if (from == to) return amountMicros
+        val fromRate = rateToTryAt(from, timestampMs)
+        val toRate = rateToTryAt(to, timestampMs)
+        if (toRate <= 0.0) return amountMicros
+        return (amountMicros.toDouble() * (fromRate / toRate)).roundToLong()
+    }
+
+    fun convertMicrosToCentsAt(
+        amountMicros: Long,
+        fromCurrency: String,
+        toCurrency: String,
+        timestampMs: Long
+    ): Long {
+        if (amountMicros == 0L) return 0L
+        val from = fromCurrency.uppercase(Locale.US)
+        val to = toCurrency.uppercase(Locale.US)
+        if (from == to) return CurrencyUtils.microsToCents(amountMicros)
+        val fromRate = rateToTryAt(from, timestampMs)
+        val toRate = rateToTryAt(to, timestampMs)
+        if (toRate <= 0.0) return CurrencyUtils.microsToCents(amountMicros)
+        val centsInFrom = amountMicros.toDouble() / CurrencyUtils.MICROS_PER_CENT.toDouble()
+        return (centsInFrom * (fromRate / toRate)).roundToLong()
+    }
+
     private fun parseIsoDateEndOfDay(dateKey: String): Long? {
         if (dateKey.length < 10 || dateKey[4] != '-' || dateKey[7] != '-') return null
         val y = dateKey.substring(0, 4).toIntOrNull() ?: return null
         val m = dateKey.substring(5, 7).toIntOrNull() ?: return null
         val d = dateKey.substring(8, 10).toIntOrNull() ?: return null
         if (m !in 1..12 || d !in 1..31) return null
-        return GregorianCalendar(y, m - 1, d, 23, 59, 59).timeInMillis
+        // Start-of-day (00:00:00.000) so same-day transactions match their same-day FX snapshot
+        return GregorianCalendar(y, m - 1, d, 0, 0, 0).timeInMillis
     }
 }
 
@@ -379,7 +413,7 @@ object ReportAnalytics {
             txnCount++
             for (split in txn.splits) {
                 val acc = accMap[split.accountId] ?: continue
-                val converted = fx.convertCentsAt(split.amountCents, split.currencyCode, baseCurrency, txn.timestamp)
+                val converted = fx.convertMicrosToCentsAt(split.effectiveAmountMicros, split.currencyCode, baseCurrency, txn.timestamp)
                 when (acc.type) {
                     AccountType.INCOME -> {
                         income += if (split.type == SplitType.CREDIT) converted else -converted
@@ -392,9 +426,9 @@ object ReportAnalytics {
             }
         }
 
+        val net = income - expense
         val safeIncome = max(0L, income)
         val safeExpense = max(0L, expense)
-        val net = safeIncome - safeExpense
         val savingsRate = if (safeIncome > 0L) ((net.toFloat() / safeIncome.toFloat()) * 100f) else null
         val days = (((range.second - range.first) / 86_400_000L).toInt() + 1).coerceAtLeast(1)
         val dailyAvg = safeExpense / days
@@ -431,32 +465,33 @@ object ReportAnalytics {
         val accMap = precomputedAccountMap ?: accounts.associateBy { it.id }
         val sortedTxns = transactions.sortedBy { it.timestamp }
 
-        // Track native balance per Asset/Liability account so each checkpoint is valued at that date's FX rate
-        val runningNativeByAcc = HashMap<String, Long>(accounts.size)
+        // Track native balance in micros per Asset/Liability account so sub-cent commodities (ALT/XAU/BTC) stay exact
+        val runningNativeMicrosByAcc = HashMap<String, Long>(accounts.size)
         var txnIndex = 0
         val points = ArrayList<NetWorthPoint>(checkpoints.size)
 
         val spanDays = (((range.second - range.first) / 86_400_000L).toInt() + 1).coerceAtLeast(1)
 
-        for (cp in checkpoints) {
-            while (txnIndex < sortedTxns.size && sortedTxns[txnIndex].timestamp <= cp) {
+        for ((cpIdx, cp) in checkpoints.withIndex()) {
+            val isOpeningCp = cpIdx == 0 && checkpoints.size > 1 && cp == range.first
+            while (txnIndex < sortedTxns.size && (if (isOpeningCp) sortedTxns[txnIndex].timestamp < cp else sortedTxns[txnIndex].timestamp <= cp)) {
                 val txn = sortedTxns[txnIndex]
                 for (split in txn.splits) {
                     val acc = accMap[split.accountId] ?: continue
                     if (acc.type != AccountType.ASSET && acc.type != AccountType.LIABILITY) continue
-                    val amountInAcc = fx.convertCentsAt(split.amountCents, split.currencyCode, acc.currency, txn.timestamp)
+                    val amountInAcc = fx.convertMicrosAt(split.effectiveAmountMicros, split.currencyCode, acc.currency, txn.timestamp)
                     val deltaInAcc = signedDelta(acc.type, split.type, amountInAcc)
-                    runningNativeByAcc[acc.id] = runningNativeByAcc.getOrDefault(acc.id, 0L) + deltaInAcc
+                    runningNativeMicrosByAcc[acc.id] = runningNativeMicrosByAcc.getOrDefault(acc.id, 0L) + deltaInAcc
                 }
                 txnIndex++
             }
 
             var assetsAtCp = 0L
             var liabsAtCp = 0L
-            for ((accId, nativeBal) in runningNativeByAcc) {
-                if (nativeBal == 0L) continue
+            for ((accId, nativeBalMicros) in runningNativeMicrosByAcc) {
+                if (nativeBalMicros == 0L) continue
                 val acc = accMap[accId] ?: continue
-                val baseVal = fx.convertCentsAt(nativeBal, acc.currency, baseCurrency, cp)
+                val baseVal = fx.convertMicrosToCentsAt(nativeBalMicros, acc.currency, baseCurrency, cp)
                 if (acc.type == AccountType.ASSET) assetsAtCp += baseVal else liabsAtCp += baseVal
             }
 
@@ -623,7 +658,7 @@ object ReportAnalytics {
             if (bIdx < 0) continue
             for (split in txn.splits) {
                 val acc = accMap[split.accountId] ?: continue
-                val converted = fx.convertCentsAt(split.amountCents, split.currencyCode, baseCurrency, txn.timestamp)
+                val converted = fx.convertMicrosToCentsAt(split.effectiveAmountMicros, split.currencyCode, baseCurrency, txn.timestamp)
                 if (acc.type == AccountType.INCOME) {
                     incomes[bIdx] += if (split.type == SplitType.CREDIT) converted else -converted
                 } else if (acc.type == AccountType.EXPENSE) {
@@ -633,14 +668,16 @@ object ReportAnalytics {
         }
 
         return buckets.mapIndexed { idx, bucket ->
-            val inc = max(0L, incomes[idx])
-            val exp = max(0L, expenses[idx])
+            val rawInc = incomes[idx]
+            val rawExp = expenses[idx]
+            val inc = max(0L, rawInc)
+            val exp = max(0L, rawExp)
             MonthlyFlowPoint(
                 shortLabel = bucket.third.first,
                 fullLabel = bucket.third.second,
                 incomeCents = inc,
                 expenseCents = exp,
-                netCents = inc - exp
+                netCents = rawInc - rawExp
             )
         }
     }
@@ -671,7 +708,7 @@ object ReportAnalytics {
             for (split in txn.splits) {
                 val acc = accMap[split.accountId] ?: continue
                 if (acc.type != targetType) continue
-                val converted = fx.convertCentsAt(split.amountCents, split.currencyCode, baseCurrency, txn.timestamp)
+                val converted = fx.convertMicrosToCentsAt(split.effectiveAmountMicros, split.currencyCode, baseCurrency, txn.timestamp)
                 val signed = if (targetType == AccountType.EXPENSE) {
                     if (split.type == SplitType.DEBIT) converted else -converted
                 } else {
@@ -733,12 +770,29 @@ object ReportAnalytics {
             }
             if (matchingSplits.isEmpty()) continue
 
-            val primarySplit = matchingSplits.maxByOrNull { it.amountCents } ?: continue
-            val primaryAcc = accMap[primarySplit.accountId] ?: continue
-            val totalBase = matchingSplits.sumOf { s ->
-                fx.convertCentsAt(s.amountCents, s.currencyCode, baseCurrency, txn.timestamp)
+            val signedWithBase = matchingSplits.map { s ->
+                val baseMag = fx.convertMicrosToCentsAt(s.effectiveAmountMicros, s.currencyCode, baseCurrency, txn.timestamp)
+                val signedBase = if (targetType == AccountType.EXPENSE) {
+                    if (s.type == SplitType.DEBIT) baseMag else -baseMag
+                } else {
+                    if (s.type == SplitType.CREDIT) baseMag else -baseMag
+                }
+                s to signedBase
             }
-            val totalNative = matchingSplits.sumOf { it.amountCents }
+            val totalBase = signedWithBase.sumOf { it.second }
+            if (totalBase <= 0L) continue
+
+            val primaryPair = signedWithBase.maxByOrNull { it.second } ?: continue
+            val primarySplit = primaryPair.first
+            val primaryAcc = accMap[primarySplit.accountId] ?: continue
+            val totalNative = signedWithBase.sumOf { (s, _) ->
+                val natMag = fx.convertMicrosToCentsAt(s.effectiveAmountMicros, s.currencyCode, primarySplit.currencyCode, txn.timestamp)
+                if (targetType == AccountType.EXPENSE) {
+                    if (s.type == SplitType.DEBIT) natMag else -natMag
+                } else {
+                    if (s.type == SplitType.CREDIT) natMag else -natMag
+                }
+            }
 
             result.add(
                 TopTransactionItem(
@@ -792,18 +846,19 @@ object ReportAnalytics {
         val activities = mutableListOf<AccountActivityItem>()
 
         // Pre-compute running balance for activities in period
-        var activityRunning = 0L
+        var activityRunningMicros = 0L
         for (txn in relevantTxns) {
-            var deltaForTxn = 0L
+            var deltaMicrosForTxn = 0L
             for (split in txn.splits) {
                 if (split.accountId != account.id) continue
-                val inAccCurr = fx.convertCentsAt(split.amountCents, split.currencyCode, account.currency, txn.timestamp)
-                deltaForTxn += signedDelta(account.type, split.type, inAccCurr)
+                val inAccCurr = fx.convertMicrosAt(split.effectiveAmountMicros, split.currencyCode, account.currency, txn.timestamp)
+                deltaMicrosForTxn += signedDelta(account.type, split.type, inAccCurr)
             }
-            activityRunning += deltaForTxn
+            activityRunningMicros += deltaMicrosForTxn
             if (txn.timestamp in range.first..range.second) {
                 periodTxnCount++
-                if (deltaForTxn >= 0L) inflowNative += deltaForTxn else outflowNative += abs(deltaForTxn)
+                val deltaCents = CurrencyUtils.microsToCents(deltaMicrosForTxn)
+                if (deltaCents >= 0L) inflowNative += deltaCents else outflowNative += abs(deltaCents)
                 val otherSplit = txn.splits.firstOrNull { it.accountId != account.id }
                 val otherName = otherSplit?.let { accMap[it.accountId]?.name } ?: ""
                 activities.add(
@@ -811,8 +866,8 @@ object ReportAnalytics {
                         transactionId = txn.id,
                         title = txn.title,
                         timestampMs = txn.timestamp,
-                        deltaNativeCents = deltaForTxn,
-                        runningBalanceNativeCents = activityRunning,
+                        deltaNativeCents = deltaCents,
+                        runningBalanceNativeCents = CurrencyUtils.microsToCents(activityRunningMicros),
                         counterpartyName = otherName
                     )
                 )
@@ -820,24 +875,26 @@ object ReportAnalytics {
         }
 
         val spanDays = (((range.second - range.first) / 86_400_000L).toInt() + 1).coerceAtLeast(1)
+        var runningNativeMicros = 0L
 
-        for (cp in checkpoints) {
-            while (txnIndex < relevantTxns.size && relevantTxns[txnIndex].timestamp <= cp) {
+        for ((cpIdx, cp) in checkpoints.withIndex()) {
+            val isOpeningCp = cpIdx == 0 && checkpoints.size > 1 && cp == range.first
+            while (txnIndex < relevantTxns.size && (if (isOpeningCp) relevantTxns[txnIndex].timestamp < cp else relevantTxns[txnIndex].timestamp <= cp)) {
                 val txn = relevantTxns[txnIndex]
                 for (split in txn.splits) {
                     if (split.accountId != account.id) continue
-                    val inAccCurr = fx.convertCentsAt(split.amountCents, split.currencyCode, account.currency, txn.timestamp)
-                    runningNative += signedDelta(account.type, split.type, inAccCurr)
+                    val inAccCurr = fx.convertMicrosAt(split.effectiveAmountMicros, split.currencyCode, account.currency, txn.timestamp)
+                    runningNativeMicros += signedDelta(account.type, split.type, inAccCurr)
                 }
                 txnIndex++
             }
-            val baseEq = fx.convertCentsAt(runningNative, account.currency, baseCurrency, cp)
+            val baseEq = fx.convertMicrosToCentsAt(runningNativeMicros, account.currency, baseCurrency, cp)
             points.add(
                 AccountBalancePoint(
                     timestampMs = cp,
                     shortLabel = formatCheckpointShort(cp, period, language, spanDays),
                     detailLabel = formatCheckpointDetail(cp, language),
-                    balanceNativeCents = runningNative,
+                    balanceNativeCents = CurrencyUtils.microsToCents(runningNativeMicros),
                     balanceBaseCents = baseEq
                 )
             )
@@ -895,7 +952,7 @@ object ReportAnalytics {
             val seenAccs = mutableSetOf<String>()
             for (split in txn.splits) {
                 val acc = accMap[split.accountId] ?: continue
-                val inAccCurr = fx.convertCentsAt(split.amountCents, split.currencyCode, acc.currency, txn.timestamp)
+                val inAccCurr = fx.convertMicrosAt(split.effectiveAmountMicros, split.currencyCode, acc.currency, txn.timestamp)
                 val delta = signedDelta(acc.type, split.type, inAccCurr)
                 if (isBefore) {
                     startBalances[acc.id] = startBalances.getOrDefault(acc.id, 0L) + delta
@@ -910,13 +967,16 @@ object ReportAnalytics {
 
         return eligible.mapNotNull { acc ->
             val count = periodCounts.getOrDefault(acc.id, 0)
-            val deltaNative = periodDeltas.getOrDefault(acc.id, 0L)
-            if (count == 0 && deltaNative == 0L) return@mapNotNull null
+            val deltaNativeMicros = periodDeltas.getOrDefault(acc.id, 0L)
+            if (count == 0 && deltaNativeMicros == 0L) return@mapNotNull null
 
-            val startNative = startBalances.getOrDefault(acc.id, 0L)
-            val endNative = startNative + deltaNative
-            val deltaBase = fx.convertCentsAt(deltaNative, acc.currency, baseCurrency, range.second)
-            val deltaPct = if (startNative != 0L) (deltaNative.toFloat() / abs(startNative).toFloat()) * 100f else null
+            val startNativeMicros = startBalances.getOrDefault(acc.id, 0L)
+            val endNativeMicros = startNativeMicros + deltaNativeMicros
+            val startNative = CurrencyUtils.microsToCents(startNativeMicros)
+            val endNative = CurrencyUtils.microsToCents(endNativeMicros)
+            val deltaNative = CurrencyUtils.microsToCents(deltaNativeMicros)
+            val deltaBase = fx.convertMicrosToCentsAt(deltaNativeMicros, acc.currency, baseCurrency, range.second)
+            val deltaPct = if (startNativeMicros != 0L) (deltaNativeMicros.toFloat() / abs(startNativeMicros).toFloat()) * 100f else null
 
             AccountMoverItem(
                 accountId = acc.id,
@@ -950,10 +1010,12 @@ object ReportAnalytics {
         var totalLiabilitiesBase = 0L
 
         val rawSlices = grouped.entries.map { (curr, accs) ->
-            val assetsNative = accs.filter { it.type == AccountType.ASSET }.sumOf { it.directBalanceCents }
-            val liabsNative = accs.filter { it.type == AccountType.LIABILITY }.sumOf { it.directBalanceCents }
-            val assetsBase = CurrencyUtils.convertCents(assetsNative, curr, baseCurrency, ratesMap)
-            val liabsBase = CurrencyUtils.convertCents(liabsNative, curr, baseCurrency, ratesMap)
+            val assetsNativeMicros = accs.filter { it.type == AccountType.ASSET }.sumOf { it.directBalanceMicros }
+            val liabsNativeMicros = accs.filter { it.type == AccountType.LIABILITY }.sumOf { it.directBalanceMicros }
+            val assetsNative = CurrencyUtils.microsToCents(assetsNativeMicros)
+            val liabsNative = CurrencyUtils.microsToCents(liabsNativeMicros)
+            val assetsBase = CurrencyUtils.convertMicrosToCents(assetsNativeMicros, curr, baseCurrency, ratesMap)
+            val liabsBase = CurrencyUtils.convertMicrosToCents(liabsNativeMicros, curr, baseCurrency, ratesMap)
             totalAssetsBase += assetsBase
             totalLiabilitiesBase += liabsBase
 

@@ -941,7 +941,7 @@ fun GnuCashAccountCard(
                         )
                         val subtitleText = when {
                             !parentPathSubtitle.isNullOrBlank() && subAccountCount > 0 ->
-                                "$parentPathSubtitle · " + (if (isTr) "$subAccountCount alt hesap" else "$subAccountCount sub-accounts")
+                                "$parentPathSubtitle · " + (if (isTr) "$subAccountCount alt hesap" else if (subAccountCount == 1) "1 sub-account" else "$subAccountCount sub-accounts")
                             !parentPathSubtitle.isNullOrBlank() -> parentPathSubtitle
                             subAccountCount > 0 ->
                                 if (isTr) "$subAccountCount alt hesap" else if (subAccountCount == 1) "1 sub-account" else "$subAccountCount sub-accounts"

@@ -1517,13 +1517,17 @@ object SmartLedgerParser {
         val out = mutableListOf<String>()
         val cur = StringBuilder()
         var inQuotes = false
-        for (ch in input) {
+        for (i in input.indices) {
+            val ch = input[i]
+            val isDecimalComma = ch == ',' &&
+                i > 0 && i + 1 < input.length &&
+                input[i - 1].isDigit() && input[i + 1].isDigit()
             when {
                 ch == '"' -> {
                     inQuotes = !inQuotes
                     cur.append(ch)
                 }
-                !inQuotes && ch in delimiters -> {
+                !inQuotes && ch in delimiters && !isDecimalComma -> {
                     val s = cur.toString().trim()
                     if (s.isNotBlank()) out.add(s)
                     cur.clear()
@@ -2637,16 +2641,19 @@ object SmartLedgerParser {
                 }
             }
             hasComma -> {
+                val before = token.substringBeforeLast(',')
                 val after = token.substringAfterLast(',')
-                if (after.length == 3 && token.substringBeforeLast(',').all { it.isDigit() }) {
+                // Thousands group never starts with '0' (so "0,500" is 0.5, not 500)
+                if (after.length == 3 && before.isNotEmpty() && !before.startsWith('0') && before.all { it.isDigit() }) {
                     token.replace(",", "")
                 } else {
                     token.replace(',', '.')
                 }
             }
             hasDot -> {
+                val before = token.substringBeforeLast('.')
                 val after = token.substringAfterLast('.')
-                if (after.length == 3 && token.substringBeforeLast('.').all { it.isDigit() }) {
+                if (after.length == 3 && before.isNotEmpty() && !before.startsWith('0') && before.all { it.isDigit() }) {
                     token.replace(".", "")
                 } else {
                     token

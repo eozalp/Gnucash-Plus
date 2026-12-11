@@ -357,13 +357,20 @@ class GnuCashRepository(
                     }
                 }
                 if (txnsWithSplits.isNotEmpty()) {
+                    if (!replaceExisting) {
+                        // In MERGE_LEDGER mode, clear old splits of updated transactions before upserting new splits
+                        // so changed/regenerated split GUIDs never leave duplicate splits behind.
+                        txnsWithSplits.forEach { dao.deleteSplitsForTransaction(it.id) }
+                    }
                     txnsWithSplits.chunked(500).forEach {
                         dao.insertTransactions(it)
                         reportSaveChunk(it.size)
                     }
                 }
-                if (book.splits.isNotEmpty()) {
-                    book.splits.chunked(500).forEach {
+                val validTxnIds = txnsWithSplits.mapTo(HashSet(txnsWithSplits.size)) { it.id }
+                val validSplits = book.splits.filter { it.transactionId in validTxnIds }
+                if (validSplits.isNotEmpty()) {
+                    validSplits.chunked(500).forEach {
                         dao.insertSplits(it)
                         reportSaveChunk(it.size)
                     }
@@ -931,7 +938,17 @@ class GnuCashRepository(
         dao.deleteAllPendingProposals()
     }
 
-    suspend fun acceptProposal(proposal: PendingAiProposal) = withContext(Dispatchers.IO) {
+    suspend fun acceptProposal(proposal: PendingAiProposal): Boolean = withContext(Dispatchers.IO) {
+        if (proposal.amountCents <= 0L ||
+            proposal.fromAccountId.isBlank() ||
+            proposal.toAccountId.isBlank() ||
+            proposal.fromAccountId == proposal.toAccountId
+        ) {
+            return@withContext false
+        }
+        if (dao.getAccountById(proposal.fromAccountId) == null || dao.getAccountById(proposal.toAccountId) == null) {
+            return@withContext false
+        }
         saveSimpleTransfer(
             title = proposal.title.trim(),
             timestamp = proposal.createdAt,
@@ -950,12 +967,15 @@ class GnuCashRepository(
             )
         }
         dao.deletePendingProposal(proposal.id)
+        true
     }
 
-    suspend fun acceptProposalsBatch(proposals: List<PendingAiProposal>) = withContext(Dispatchers.IO) {
+    suspend fun acceptProposalsBatch(proposals: List<PendingAiProposal>): Int = withContext(Dispatchers.IO) {
+        var accepted = 0
         for (p in proposals) {
-            acceptProposal(p)
+            if (acceptProposal(p)) accepted++
         }
+        accepted
     }
 
     // --- Ledger CRUD Operations ---
@@ -1074,12 +1094,12 @@ class GnuCashRepository(
                 id = if (s.id.isBlank()) newGnuCashGuid() else s.id,
                 transactionId = txn.id,
                 accountId = s.accountId,
-                amountCents = if (s.amountCents > 0L) s.amountCents else CurrencyUtils.microsToCents(amtMicros),
+                amountCents = CurrencyUtils.microsToCents(amtMicros),
                 type = s.type,
                 currencyCode = s.currencyCode,
                 memo = s.memo,
                 reconciledState = s.reconciledState,
-                valueCents = if (s.valueCents > 0L) s.valueCents else CurrencyUtils.microsToCents(valMicros),
+                valueCents = CurrencyUtils.microsToCents(valMicros),
                 action = s.action,
                 amountMicros = amtMicros,
                 valueMicros = valMicros
@@ -1383,28 +1403,41 @@ class GnuCashRepository(
     suspend fun executeScheduledTransaction(schedId: String) = withContext(Dispatchers.IO) {
         val scheds = dao.getAllScheduledTransactions()
         val sched = scheds.firstOrNull { it.id == schedId } ?: return@withContext
+        if (sched.amountCents <= 0L || sched.fromAccountId == sched.toAccountId) {
+            return@withContext
+        }
         if (dao.getAccountById(sched.fromAccountId) == null || dao.getAccountById(sched.toAccountId) == null) {
             return@withContext
         }
 
         val now = System.currentTimeMillis()
-        saveSimpleTransfer(
-            title = sched.templateTitle,
-            timestamp = now,
-            note = sched.note.ifBlank { "Scheduled" },
-            fromAccountId = sched.fromAccountId,
-            toAccountId = sched.toAccountId,
-            amountCents = sched.amountCents,
-            currencyCode = sched.currencyCode
-        )
+        val preferredDay = java.util.Calendar.getInstance().apply {
+            timeInMillis = sched.startDate.takeIf { it > 0L } ?: now
+        }.get(java.util.Calendar.DAY_OF_MONTH)
 
-        var nextDate = sched.frequency.nextRunDateFrom(sched.nextRunDate.takeIf { it > 0L } ?: now)
+        var nextDate = sched.frequency.nextRunDateFrom(sched.nextRunDate.takeIf { it > 0L } ?: now, preferredDay)
         var guard = 0
         while (nextDate <= now && guard < 120) {
-            nextDate = sched.frequency.nextRunDateFrom(nextDate)
+            nextDate = sched.frequency.nextRunDateFrom(nextDate, preferredDay)
             guard++
         }
-        dao.updateScheduledTransaction(sched.copy(lastRunDate = now, nextRunDate = nextDate))
+        if (nextDate <= now) {
+            nextDate = sched.frequency.nextRunDateFrom(now, preferredDay)
+        }
+
+        val execBlock: suspend () -> Unit = {
+            saveSimpleTransfer(
+                title = sched.templateTitle,
+                timestamp = now,
+                note = sched.note.ifBlank { "Scheduled" },
+                fromAccountId = sched.fromAccountId,
+                toAccountId = sched.toAccountId,
+                amountCents = sched.amountCents,
+                currencyCode = sched.currencyCode
+            )
+            dao.updateScheduledTransaction(sched.copy(lastRunDate = now, nextRunDate = nextDate))
+        }
+        if (db != null) db.withTransaction { execBlock() } else execBlock()
     }
 
     /**
@@ -1421,31 +1454,41 @@ class GnuCashRepository(
             if (dao.getAccountById(sched.fromAccountId) == null || dao.getAccountById(sched.toAccountId) == null) {
                 continue
             }
-            var runDate = sched.nextRunDate
-            var lastPostedDate = sched.lastRunDate
-            var runsForThisSchedule = 0
-            while (runDate <= nowMs && runsForThisSchedule < 12) {
-                saveSimpleTransfer(
-                    title = sched.templateTitle,
-                    timestamp = runDate,
-                    note = sched.note.ifBlank { "Scheduled" },
-                    fromAccountId = sched.fromAccountId,
-                    toAccountId = sched.toAccountId,
-                    amountCents = sched.amountCents,
-                    currencyCode = sched.currencyCode
-                )
-                lastPostedDate = runDate
-                executedCount++
-                runsForThisSchedule++
-                runDate = sched.frequency.nextRunDateFrom(runDate)
+            val preferredDay = java.util.Calendar.getInstance().apply {
+                timeInMillis = sched.startDate.takeIf { it > 0L } ?: sched.nextRunDate
+            }.get(java.util.Calendar.DAY_OF_MONTH)
+
+            val processOne: suspend () -> Unit = {
+                var runDate = sched.nextRunDate
+                var lastPostedDate = sched.lastRunDate
+                var runsForThisSchedule = 0
+                while (runDate <= nowMs && runsForThisSchedule < 12) {
+                    saveSimpleTransfer(
+                        title = sched.templateTitle,
+                        timestamp = runDate,
+                        note = sched.note.ifBlank { "Scheduled" },
+                        fromAccountId = sched.fromAccountId,
+                        toAccountId = sched.toAccountId,
+                        amountCents = sched.amountCents,
+                        currencyCode = sched.currencyCode
+                    )
+                    lastPostedDate = runDate
+                    executedCount++
+                    runsForThisSchedule++
+                    runDate = sched.frequency.nextRunDateFrom(runDate, preferredDay)
+                }
+                // If schedule was extremely overdue (>12 cycles), skip ahead past now so it doesn't loop forever
+                var advanceGuard = 0
+                while (runDate <= nowMs && advanceGuard < 120) {
+                    runDate = sched.frequency.nextRunDateFrom(runDate, preferredDay)
+                    advanceGuard++
+                }
+                if (runDate <= nowMs) {
+                    runDate = sched.frequency.nextRunDateFrom(nowMs, preferredDay)
+                }
+                dao.updateScheduledTransaction(sched.copy(lastRunDate = lastPostedDate, nextRunDate = runDate))
             }
-            // If schedule was extremely overdue (>12 cycles), skip ahead past now so it doesn't loop forever
-            var advanceGuard = 0
-            while (runDate <= nowMs && advanceGuard < 120) {
-                runDate = sched.frequency.nextRunDateFrom(runDate)
-                advanceGuard++
-            }
-            dao.updateScheduledTransaction(sched.copy(lastRunDate = lastPostedDate, nextRunDate = runDate))
+            if (db != null) db.withTransaction { processOne() } else processOne()
         }
         executedCount
     }
@@ -1700,7 +1743,7 @@ class GnuCashRepository(
             onItemProgress: ((Int) -> Unit)? = null
         ): Boolean {
             val utc = java.util.TimeZone.getTimeZone("UTC")
-            val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = utc }
+            val localDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
             val dateTimeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply { timeZone = utc }
             var writtenItems = 0
             var lastEmitMs = 0L
@@ -1738,7 +1781,7 @@ class GnuCashRepository(
                     for (txn in transactions) {
                         if (hitLimit()) return true
                         writer.write("D")
-                        writer.write(dateFormat.format(Date(txn.timestamp)))
+                        writer.write(localDateFormat.format(Date(txn.timestamp)))
                         writer.write("\nP")
                         writer.write(txn.title)
                         writer.write("\n")
@@ -2027,13 +2070,14 @@ class GnuCashRepository(
                         writer.write("    </gnc:pricedb>\n")
                     }
 
+                    val rootSpace = SupportedCurrencies.commoditySpaceFor(bookCurrency)
                     // Mandatory GnuCash Root Account (compatible with GnuCash Desktop 2.6–5.x & GnuCash Pocket)
                     writer.write("    <gnc:account version=\"2.0.0\">\n")
                     writer.write("      <act:name>Root Account</act:name>\n")
                     writer.write("      <act:id type=\"guid\">$rootGuid</act:id>\n")
                     writer.write("      <act:type>ROOT</act:type>\n")
                     writer.write("      <act:commodity>\n")
-                    writer.write("        <cmdty:space>CURRENCY</cmdty:space>\n")
+                    writer.write("        <cmdty:space>${xmlEscape(rootSpace)}</cmdty:space>\n")
                     writer.write("        <cmdty:id>${xmlEscape(bookCurrency)}</cmdty:id>\n")
                     writer.write("      </act:commodity>\n")
                     writer.write("      <act:commodity-scu>${currencyFraction(bookCurrency)}</act:commodity-scu>\n")
@@ -2048,8 +2092,13 @@ class GnuCashRepository(
                             rootGuid
                         }
                         val gncType = sanitizeGnuCashAccountType(acc.gnuCashType, acc.type)
-                        val space = normalizeCommoditySpace(acc.commoditySpace)
                         val accCurrency = acc.currency.ifBlank { bookCurrency }
+                        val rawSpace = normalizeCommoditySpace(acc.commoditySpace)
+                        val space = if (rawSpace == "CURRENCY" && !SupportedCurrencies.isIso4217(accCurrency)) {
+                            "USER"
+                        } else {
+                            rawSpace
+                        }
                         val baseScu = if (acc.commodityScu > 0) acc.commodityScu else currencyFraction(accCurrency)
                         val scu = if (acc.id in subCentAccounts || accCurrency.uppercase(Locale.US) in subCentCurrencies) {
                             maxOf(baseScu, 1_000_000)
@@ -2120,12 +2169,13 @@ class GnuCashRepository(
                         }
                         val postedDate = Date(txn.timestamp)
                         val enteredDate = Date(if (txn.dateEntered > 0L) txn.dateEntered else txn.timestamp)
-                        val postedDateOnly = dateFormat.format(postedDate)
+                        val postedDateOnly = localDateFormat.format(postedDate)
+                        val txnSpace = SupportedCurrencies.commoditySpaceFor(txnCurrency)
 
                         writer.write("    <gnc:transaction version=\"2.0.0\">\n")
                         writer.write("      <trn:id type=\"guid\">$txnGuid</trn:id>\n")
                         writer.write("      <trn:currency>\n")
-                        writer.write("        <cmdty:space>CURRENCY</cmdty:space>\n")
+                        writer.write("        <cmdty:space>${xmlEscape(txnSpace)}</cmdty:space>\n")
                         writer.write("        <cmdty:id>${xmlEscape(txnCurrency)}</cmdty:id>\n")
                         writer.write("      </trn:currency>\n")
                         if (txn.transactionNumber.isNotBlank()) {
@@ -2329,10 +2379,15 @@ class GnuCashRepository(
         return if (frac < 10) "$prefix$whole.0$frac" else "$prefix$whole.$frac"
     }
 
+    private fun isIllegalXml10Char(ch: Char): Boolean {
+        val code = ch.code
+        return (code in 0x00..0x08) || code == 0x0B || code == 0x0C || (code in 0x0E..0x1F) || code == 0xFFFE || code == 0xFFFF
+    }
+
     private fun xmlEscape(text: String): String {
         var needsEscape = false
         for (ch in text) {
-            if (ch == '&' || ch == '<' || ch == '>' || ch == '"' || ch == '\'') {
+            if (ch == '&' || ch == '<' || ch == '>' || ch == '"' || ch == '\'' || isIllegalXml10Char(ch)) {
                 needsEscape = true
                 break
             }
@@ -2340,6 +2395,7 @@ class GnuCashRepository(
         if (!needsEscape) return text
         val sb = StringBuilder(text.length + 16)
         for (ch in text) {
+            if (isIllegalXml10Char(ch)) continue
             when (ch) {
                 '&' -> sb.append("&amp;")
                 '<' -> sb.append("&lt;")

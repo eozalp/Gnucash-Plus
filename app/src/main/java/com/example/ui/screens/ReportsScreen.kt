@@ -108,6 +108,8 @@ import com.example.ui.theme.GoldenCoin
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalFinanceColors
+import com.example.ui.theme.LocalHideBalances
+import com.example.ui.theme.maskIfPrivate
 import com.example.ui.util.AccountSearchUtils
 import com.example.ui.util.CurrencyUtils
 import com.example.ui.viewmodel.ReportPeriod
@@ -307,6 +309,7 @@ fun ReportsScreen(
                             )
                             CategoryDonutCard(
                                 items = categoryItems,
+                                isIncome = categoryMode == 1,
                                 selectedCategoryId = selectedCategoryId,
                                 onSelectCategory = onSelectCategory,
                                 onOpenRegister = onOpenAccountRegister,
@@ -846,7 +849,7 @@ private fun CashFlowHeroCard(
                         color = if (rate >= 0f) financeColors.onDarkCardIncome.copy(alpha = 0.18f) else financeColors.onDarkCardExpense.copy(alpha = 0.22f)
                     ) {
                         Text(
-                            text = "${strings.savingsRateLabel}: ${String.format(Locale.US, "%+.0f%%", rate)}",
+                            text = "${strings.savingsRateLabel}: ${String.format(locale, "%+.0f%%", rate)}",
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
@@ -858,9 +861,10 @@ private fun CashFlowHeroCard(
             }
 
             val heroFinanceColors = LocalFinanceColors.current
+            val hideBalancesHero = LocalHideBalances.current
             Text(
-                text = (if (summary.netCashFlowCents >= 0L) "+" else "") +
-                    CurrencyUtils.formatCents(summary.netCashFlowCents, baseCurrency, locale),
+                text = ((if (summary.netCashFlowCents >= 0L) "+" else "") +
+                    CurrencyUtils.formatCents(summary.netCashFlowCents, baseCurrency, locale)).maskIfPrivate(hideBalancesHero),
                 fontFamily = JetBrainsMonoFontFamily,
                 fontSize = 30.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -904,7 +908,7 @@ private fun CashFlowHeroCard(
                 Column {
                     Text(strings.totalIncome, fontSize = 11.sp, color = Color.White.copy(alpha = 0.76f))
                     Text(
-                        text = CurrencyUtils.formatCents(summary.incomeCents, baseCurrency, locale),
+                        text = CurrencyUtils.formatCents(summary.incomeCents, baseCurrency, locale).maskIfPrivate(hideBalancesHero),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
@@ -914,7 +918,7 @@ private fun CashFlowHeroCard(
                 Column(horizontalAlignment = Alignment.End) {
                     Text(strings.totalExpenses, fontSize = 11.sp, color = Color.White.copy(alpha = 0.76f))
                     Text(
-                        text = CurrencyUtils.formatCents(summary.expenseCents, baseCurrency, locale),
+                        text = CurrencyUtils.formatCents(summary.expenseCents, baseCurrency, locale).maskIfPrivate(hideBalancesHero),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
@@ -930,7 +934,7 @@ private fun CashFlowHeroCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "${strings.dailyAvgSpendLabel}: ${CurrencyUtils.formatCents(summary.dailyAverageExpenseCents, baseCurrency, locale)}",
+                    text = "${strings.dailyAvgSpendLabel}: ${CurrencyUtils.formatCents(summary.dailyAverageExpenseCents, baseCurrency, locale).maskIfPrivate(hideBalancesHero)}",
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 11.sp,
                     color = Color.White.copy(alpha = 0.85f)
@@ -1017,12 +1021,13 @@ private fun NetWorthTrendCard(
                     )
                 }
 
+                val hideBalances = LocalHideBalances.current
                 val isUp = series.changeCents >= 0L
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = (if (isUp) IncomeGreen else ExpenseRed).copy(alpha = 0.14f)
                 ) {
-                    val deltaText = (if (isUp) "+" else "") + CurrencyUtils.formatCents(series.changeCents, baseCurrency, locale)
+                    val deltaText = ((if (isUp) "+" else "") + CurrencyUtils.formatCents(series.changeCents, baseCurrency, locale)).maskIfPrivate(hideBalances)
                     Text(
                         text = deltaText,
                         fontFamily = JetBrainsMonoFontFamily,
@@ -1055,11 +1060,12 @@ private fun NetWorthTrendCard(
 
             val shortLabels = remember(series.points) { series.points.map { it.shortLabel } }
             val detailLabels = remember(series.points) { series.points.map { it.detailLabel } }
+            val hideBalancesNw = LocalHideBalances.current
             InteractiveAreaLineChart(
                 shortLabels = shortLabels,
                 detailLabels = detailLabels,
                 seriesList = activeSeries,
-                formatValue = { CurrencyUtils.formatCents(it, baseCurrency, locale) },
+                formatValue = { CurrencyUtils.formatCents(it, baseCurrency, locale).maskIfPrivate(hideBalancesNw) },
                 touchHint = strings.touchChartHint
             )
         }
@@ -1135,6 +1141,7 @@ private fun CategoryModeSwitch(
 @Composable
 private fun CategoryDonutCard(
     items: List<CategoryBreakdownItem>,
+    isIncome: Boolean = false,
     selectedCategoryId: String?,
     onSelectCategory: (String?) -> Unit,
     onOpenRegister: (String) -> Unit,
@@ -1143,6 +1150,7 @@ private fun CategoryDonutCard(
     strings: AppStrings,
     modifier: Modifier = Modifier
 ) {
+    val hideBalances = LocalHideBalances.current
     Card(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1151,7 +1159,11 @@ private fun CategoryDonutCard(
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(
-                text = strings.expensesBreakdownHeader,
+                text = if (isIncome) {
+                    if (strings.language == com.example.ui.i18n.AppLanguage.TURKISH) "GELİR DAĞILIMI" else "INCOME BREAKDOWN"
+                } else {
+                    strings.expensesBreakdownHeader
+                },
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1257,7 +1269,7 @@ private fun CategoryDonutCard(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = "${item.transactionCount} ${strings.txnCountLabel} · Ø ${CurrencyUtils.formatCents(item.avgTxnCents, baseCurrency, locale)}",
+                                                text = "${item.transactionCount} ${strings.txnCountLabel} · Ø ${CurrencyUtils.formatCents(item.avgTxnCents, baseCurrency, locale).maskIfPrivate(hideBalances)}",
                                                 fontFamily = JetBrainsMonoFontFamily,
                                                 fontSize = 10.sp,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1267,7 +1279,7 @@ private fun CategoryDonutCard(
 
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
-                                            text = CurrencyUtils.formatCents(item.amountCents, baseCurrency, locale),
+                                            text = CurrencyUtils.formatCents(item.amountCents, baseCurrency, locale).maskIfPrivate(hideBalances),
                                             fontFamily = JetBrainsMonoFontFamily,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.sp
@@ -1500,21 +1512,22 @@ private fun AccountInspectorCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val hideBalancesAcc = LocalHideBalances.current
                     KpiStatTile(
                         label = strings.periodStartLabel,
-                        value = CurrencyUtils.formatCents(report.startBalanceNativeCents, curr, locale),
+                        value = CurrencyUtils.formatCents(report.startBalanceNativeCents, curr, locale).maskIfPrivate(hideBalancesAcc),
                         modifier = Modifier.weight(1f)
                     )
                     KpiStatTile(
                         label = strings.periodEndLabel,
-                        value = CurrencyUtils.formatCents(report.endBalanceNativeCents, curr, locale),
+                        value = CurrencyUtils.formatCents(report.endBalanceNativeCents, curr, locale).maskIfPrivate(hideBalancesAcc),
                         modifier = Modifier.weight(1f)
                     )
                     val isPos = report.deltaNativeCents >= 0L
                     KpiStatTile(
                         label = strings.periodChangeLabel,
-                        value = (if (isPos) "+" else "") + CurrencyUtils.formatCents(report.deltaNativeCents, curr, locale),
-                        subValue = report.deltaPct?.let { String.format(Locale.US, "%+.1f%%", it) },
+                        value = ((if (isPos) "+" else "") + CurrencyUtils.formatCents(report.deltaNativeCents, curr, locale)).maskIfPrivate(hideBalancesAcc),
+                        subValue = report.deltaPct?.let { String.format(locale, "%+.1f%%", it) },
                         valueColor = if (isPos) IncomeGreen else ExpenseRed,
                         modifier = Modifier.weight(1f)
                     )
@@ -1766,19 +1779,20 @@ private fun BalanceSheetHealthCard(
                 )
             }
 
+            val hideBalancesAlloc = LocalHideBalances.current
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 KpiStatTile(
                     label = strings.totalAssets,
-                    value = CurrencyUtils.formatCents(report.totalAssetsBaseCents, baseCurrency, locale),
+                    value = CurrencyUtils.formatCents(report.totalAssetsBaseCents, baseCurrency, locale).maskIfPrivate(hideBalancesAlloc),
                     valueColor = IncomeGreen,
                     modifier = Modifier.weight(1f)
                 )
                 KpiStatTile(
                     label = strings.totalLiabilities,
-                    value = CurrencyUtils.formatCents(report.totalLiabilitiesBaseCents, baseCurrency, locale),
+                    value = CurrencyUtils.formatCents(report.totalLiabilitiesBaseCents, baseCurrency, locale).maskIfPrivate(hideBalancesAlloc),
                     valueColor = ExpenseRed,
                     modifier = Modifier.weight(1f)
                 )
@@ -1796,7 +1810,7 @@ private fun BalanceSheetHealthCard(
                 ) {
                     Text(strings.netWorthFormula, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
                     Text(
-                        text = CurrencyUtils.formatCents(report.netWorthBaseCents, baseCurrency, locale),
+                        text = CurrencyUtils.formatCents(report.netWorthBaseCents, baseCurrency, locale).maskIfPrivate(hideBalancesAlloc),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 16.sp,
@@ -1813,7 +1827,7 @@ private fun BalanceSheetHealthCard(
                     ) {
                         Text(strings.debtToAssetRatioLabel, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
-                            text = String.format(Locale.US, "%.1f%%", ratio),
+                            text = String.format(locale, "%.1f%%", ratio),
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,

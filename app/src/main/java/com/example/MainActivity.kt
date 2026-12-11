@@ -198,6 +198,8 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_VIEW -> {
                 if (intent.data != null) {
                     incomingExternalFileUri.value = intent.data
+                    intent.data = null
+                    intent.action = null
                     return
                 }
             }
@@ -236,7 +238,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleIncomingIntent(intent)
+        if (savedInstanceState == null) {
+            handleIncomingIntent(intent)
+        }
 
         setContent {
             val currentLanguage by viewModel.language.collectAsStateWithLifecycle()
@@ -379,10 +383,12 @@ class MainActivity : ComponentActivity() {
                                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                             type = "text/html"
                                             putExtra(Intent.EXTRA_STREAM, contentUri)
-                                            putExtra(Intent.EXTRA_SUBJECT, "${activeBook.name} — İnteraktif Rapor")
+                                            putExtra(
+                                                Intent.EXTRA_SUBJECT,
+                                                if (isTr) "${activeBook.name} — İnteraktif Rapor" else "${activeBook.name} — Interactive Report"
+                                            )
                                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                         }
-                                        viewModel.onExternalFilePickerOpened()
                                         startActivity(
                                             Intent.createChooser(
                                                 shareIntent,
@@ -525,7 +531,7 @@ class MainActivity : ComponentActivity() {
                                         }
 
                                         NavBucket.MAIN_TABS -> {
-                                            BackHandler(enabled = lastMainTabScreen != AppScreen.ACCOUNTS) {
+                                            BackHandler(enabled = !drawerState.isOpen && lastMainTabScreen != AppScreen.ACCOUNTS) {
                                                 viewModel.navigateTo(AppScreen.ACCOUNTS)
                                             }
 
@@ -691,7 +697,7 @@ class MainActivity : ComponentActivity() {
                                         }
 
                                         NavBucket.SECONDARY -> {
-                                            BackHandler {
+                                            BackHandler(enabled = !drawerState.isOpen) {
                                                 viewModel.navigateTo(AppScreen.ACCOUNTS)
                                             }
 
@@ -797,6 +803,8 @@ class MainActivity : ComponentActivity() {
                                 hostState = snackbarHostState,
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                                    .imePadding()
                                     .padding(bottom = if (hasBottomBarVisible) 80.dp else 0.dp)
                             )
                         }
@@ -1427,7 +1435,9 @@ private fun RegisterRoute(
         onDeleteAccount = { accId ->
             viewModel.deleteAccount(accId) { result ->
                 if (result is com.example.data.repository.AccountDeleteResult.Deleted) {
-                    viewModel.navigateUpFromAccountRegister()
+                    if (accId == accountId) {
+                        viewModel.navigateUpFromAccountRegister()
+                    }
                     showFeedback(
                         if (result.deletedTransactionsCount > 0) "Hesap ve ${result.deletedTransactionsCount} işlem silindi" else "Hesap silindi",
                         if (result.deletedTransactionsCount > 0) "Account & ${result.deletedTransactionsCount} txn(s) deleted" else "Account deleted",

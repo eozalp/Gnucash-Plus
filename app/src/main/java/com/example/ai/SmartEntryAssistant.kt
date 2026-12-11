@@ -369,16 +369,18 @@ object InlineMathEvaluator {
                     }
                 }
                 hasDot -> {
+                    val before = tok.substringBeforeLast('.')
                     val after = tok.substringAfterLast('.')
-                    if (after.length == 3 && tok.substringBeforeLast('.').all { it.isDigit() }) {
+                    if (after.length == 3 && before.isNotEmpty() && !before.startsWith('0') && before.all { it.isDigit() }) {
                         tok.replace(".", "")
                     } else {
                         tok
                     }
                 }
                 hasComma -> {
+                    val before = tok.substringBeforeLast(',')
                     val after = tok.substringAfterLast(',')
-                    if (after.length == 3 && tok.substringBeforeLast(',').all { it.isDigit() }) {
+                    if (after.length == 3 && before.isNotEmpty() && !before.startsWith('0') && before.all { it.isDigit() }) {
                         tok.replace(",", "")
                     } else {
                         tok.replace(',', '.')

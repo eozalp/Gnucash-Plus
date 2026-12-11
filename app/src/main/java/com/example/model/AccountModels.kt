@@ -31,14 +31,30 @@ enum class RecurrenceFrequency(val displayName: String, val approxDays: Int) {
      * Advances [anchorMs] using true Gregorian calendar rules so monthly/yearly schedules
      * preserve their calendar day instead of drifting by 30/365-day approximations.
      */
-    fun nextRunDateFrom(anchorMs: Long): Long {
+    fun nextRunDateFrom(anchorMs: Long, preferredDayOfMonth: Int? = null): Long {
         val cal = java.util.Calendar.getInstance().apply { timeInMillis = anchorMs }
         when (this) {
             DAILY -> cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
             WEEKLY -> cal.add(java.util.Calendar.WEEK_OF_YEAR, 1)
             BIWEEKLY -> cal.add(java.util.Calendar.WEEK_OF_YEAR, 2)
-            MONTHLY -> cal.add(java.util.Calendar.MONTH, 1)
-            YEARLY -> cal.add(java.util.Calendar.YEAR, 1)
+            MONTHLY -> {
+                val targetDay = preferredDayOfMonth ?: cal.get(java.util.Calendar.DAY_OF_MONTH)
+                cal.set(java.util.Calendar.DAY_OF_MONTH, 1)
+                cal.add(java.util.Calendar.MONTH, 1)
+                cal.set(
+                    java.util.Calendar.DAY_OF_MONTH,
+                    minOf(targetDay, cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH))
+                )
+            }
+            YEARLY -> {
+                val targetDay = preferredDayOfMonth ?: cal.get(java.util.Calendar.DAY_OF_MONTH)
+                cal.set(java.util.Calendar.DAY_OF_MONTH, 1)
+                cal.add(java.util.Calendar.YEAR, 1)
+                cal.set(
+                    java.util.Calendar.DAY_OF_MONTH,
+                    minOf(targetDay, cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH))
+                )
+            }
         }
         return cal.timeInMillis
     }
