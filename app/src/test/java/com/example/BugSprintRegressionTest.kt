@@ -171,4 +171,51 @@ class BugSprintRegressionTest {
         assertEquals(31, marCal.get(Calendar.DAY_OF_MONTH))
         assertTrue(mar > feb)
     }
+
+    @Test
+    fun smartInput_dollarSignInAccountNameDoesNotHijackCurrency() {
+        val kasaDollar = Account(id = "kasa_d", name = "Kasa$", type = AccountType.ASSET, currency = "TRY")
+        val spacedDollar = Account(id = "nakit_d", name = "Nakit $", type = AccountType.ASSET, currency = "TRY")
+        val food = Account(id = "food", name = "Yemek", type = AccountType.EXPENSE, currency = "TRY")
+        val accounts = listOf(kasaDollar, spacedDollar, food)
+
+        // Autocomplete must quote accounts containing `$` or other special parser chars
+        assertEquals("@\"Kasa$\"", com.example.ai.SmartAutocompleteEngine.formatTagInsertion("@", "Kasa$"))
+        assertEquals("@\"Nakit $\"", com.example.ai.SmartAutocompleteEngine.formatTagInsertion("@", "Nakit $"))
+
+        // Quoted or unquoted @tag with `$` must NOT switch currency to USD
+        val p1 = SmartLedgerParser.parse(
+            memoId = "m_q",
+            text = "@\"Nakit $\" 250 #Yemek",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertEquals(1, p1.proposals.size)
+        assertEquals("TRY", p1.proposals[0].currencyCode)
+        assertEquals(spacedDollar.id, p1.proposals[0].fromAccountId)
+
+        val p2 = SmartLedgerParser.parse(
+            memoId = "m_u",
+            text = "@Kasa$ 250 #Yemek",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertEquals(1, p2.proposals.size)
+        assertEquals("TRY", p2.proposals[0].currencyCode)
+        assertEquals(kasaDollar.id, p2.proposals[0].fromAccountId)
+
+        // Genuine USD amount must still detect USD
+        val pUsd = SmartLedgerParser.parse(
+            memoId = "m_usd",
+            text = "@\"Nakit $\" 85$ #Yemek",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH
+        )
+        assertEquals(1, pUsd.proposals.size)
+        assertEquals("USD", pUsd.proposals[0].currencyCode)
+        assertEquals(8500L, pUsd.proposals[0].amountCents)
+    }
 }

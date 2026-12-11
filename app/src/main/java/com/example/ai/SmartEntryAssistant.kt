@@ -1602,34 +1602,34 @@ object SmartAutocompleteEngine {
         return 0
     }
 
+    private val SPECIAL_ACCOUNT_CHARS = setOf(
+        '#', '@', '+', ',', ';', ':', '$', '€', '£', '₺', '?', '/', '^', '>', '<', '*', '(', ')', '='
+    )
+
+    private fun sanitizeAccountForQuotes(raw: String): String =
+        raw.trim().replace('"', '\'')
+
     fun formatTagInsertion(prefix: String, value: String): String {
-        val clean = value.trim()
-        val needsQuotes = clean.any {
-            it.isWhitespace() || it == '#' || it == '@' || it == '+' || it == ',' || it == ';' || it == ':' || it.isDigit()
-        }
+        val clean = sanitizeAccountForQuotes(value)
+        val needsQuotes = clean.any { it.isWhitespace() || it in SPECIAL_ACCOUNT_CHARS || it.isDigit() }
         return if (needsQuotes) "$prefix\"$clean\"" else "$prefix$clean"
     }
 
     private fun formatOpenPathTag(prefix: String, folderName: String): String {
-        val clean = folderName.trim()
-        val needsQuotes = clean.any {
-            it.isWhitespace() || it == '#' || it == '@' || it == '+' || it == ',' || it == ';' || it == ':'
-        }
+        val clean = sanitizeAccountForQuotes(folderName)
+        val needsQuotes = clean.any { it.isWhitespace() || it in SPECIAL_ACCOUNT_CHARS }
         return if (needsQuotes) "$prefix\"$clean>" else "$prefix$clean>"
     }
 
     private fun formatPathPrefix(folderName: String): String {
-        val clean = folderName.trim()
-        val needsQuotes = clean.any {
-            it.isWhitespace() || it == '#' || it == '@' || it == '+' || it == ',' || it == ';' || it == ':'
-        }
+        val clean = sanitizeAccountForQuotes(folderName)
+        val needsQuotes = clean.any { it.isWhitespace() || it in SPECIAL_ACCOUNT_CHARS }
         return if (needsQuotes) "\"$clean>" else "$clean>"
     }
 
     private fun formatBareAccountInsertion(accountName: String): String {
-        val clean = accountName.trim()
-        val needsQuotes = clean.startsWith("#") || clean.startsWith("@") ||
-            clean.any { it == '+' || it == ',' || it == ';' || it == ':' }
+        val clean = sanitizeAccountForQuotes(accountName)
+        val needsQuotes = clean.any { it in SPECIAL_ACCOUNT_CHARS }
         return if (needsQuotes) "\"$clean\"" else clean
     }
 

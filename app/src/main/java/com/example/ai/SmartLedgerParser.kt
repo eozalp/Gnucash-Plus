@@ -2701,24 +2701,24 @@ object SmartLedgerParser {
     }
 
     private fun detectCurrency(raw: String, defaultCurrency: String): String {
-        // Check explicit currency markers OUTSIDE quoted account names first so `850 tl #"Euro Hesabı (EUR)"`
-        // honors `tl` instead of being overridden by `(EUR)` inside the account name.
-        val unquoted = transformOutsideQuotes(raw) { it }.let {
-            val quoted = findQuotedRanges(raw)
-            if (quoted.isEmpty()) raw else {
-                val sb = StringBuilder(raw.length)
-                var cursor = 0
-                for (qr in quoted) {
-                    if (qr.first > cursor) sb.append(raw.substring(cursor, qr.first))
-                    sb.append(' ')
-                    cursor = qr.last + 1
-                }
-                if (cursor < raw.length) sb.append(raw.substring(cursor))
-                sb.toString()
+        // Check explicit currency markers OUTSIDE quoted account names and @/# account tags so
+        // `850 tl #"Euro Hesabı (EUR)"`, `@Kasa$ 250 yemek`, or `@"Nakit $" 100` never let a
+        // currency symbol/word inside an account name hijack the transaction currency.
+        val quoted = findQuotedRanges(raw)
+        val withoutQuotes = if (quoted.isEmpty()) raw else {
+            val sb = StringBuilder(raw.length)
+            var cursor = 0
+            for (qr in quoted) {
+                if (qr.first > cursor) sb.append(raw.substring(cursor, qr.first))
+                sb.append(' ')
+                cursor = qr.last + 1
             }
+            if (cursor < raw.length) sb.append(raw.substring(cursor))
+            sb.toString()
         }
+        val sanitized = withoutQuotes.replace(Regex("""[@#][^\s,;+]+"""), " ")
         for ((regex, code) in CURRENCY_PATTERNS) {
-            if (regex.containsMatchIn(unquoted)) return code
+            if (regex.containsMatchIn(sanitized)) return code
         }
         return SupportedCurrencies.normalizeCode(defaultCurrency)
     }
@@ -2746,7 +2746,7 @@ object SmartLedgerParser {
             seg
                 .replace(Regex("""(?<![\p{L}\p{N}])\d+(?:[.,]\d+)?[kKmM](?![\p{L}\p{N}])"""), " ")
                 .replace(MONEY_NUMBER_REGEX, " ")
-                .replace(Regex("""[₺$€£]"""), " ")
+                .replace(Regex("""(?<![\p{L}])[₺$€£](?![\p{L}])"""), " ")
                 .replace(Regex("""(?<![\p{L}\p{N}])(?:tl|try|lira\w*|usd|dolar\w*|eur|euro\w*|gbp|sterlin\w*|xau|chf|jpy)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE), " ")
         }
         return cleaned.replace(Regex("""\s+"""), " ").trim()
@@ -2773,7 +2773,7 @@ object SmartLedgerParser {
         }
         val cleaned = transformOutsideQuotes(withoutTok) { seg ->
             seg
-                .replace(Regex("""[₺$€£]"""), " ")
+                .replace(Regex("""(?<![\p{L}])[₺$€£](?![\p{L}])"""), " ")
                 .replace(Regex("""(?<![\p{L}\p{N}])(?:tl|try|lira\w*|usd|dolar\w*|eur|euro\w*|gbp|sterlin\w*|xau|chf|jpy)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE), " ")
         }
         return cleaned.replace(Regex("""\s+"""), " ").trim()
@@ -2961,13 +2961,13 @@ object SmartLedgerParser {
     )
 
     private val CURRENCY_PATTERNS: List<Pair<Regex, String>> = listOf(
-        Regex("""(\$|usd|dolar\w*)""", RegexOption.IGNORE_CASE) to "USD",
-        Regex("""(€|eur|euro\w*|avro\w*)""", RegexOption.IGNORE_CASE) to "EUR",
-        Regex("""(£|gbp|sterlin\w*|pound\w*)""", RegexOption.IGNORE_CASE) to "GBP",
+        Regex("""((?<![\p{L}])\$(?![\p{L}])|\busd\b|\bdolar\w*)""", RegexOption.IGNORE_CASE) to "USD",
+        Regex("""((?<![\p{L}])€(?![\p{L}])|\beur\b|\beuro\w*|\bavro\w*)""", RegexOption.IGNORE_CASE) to "EUR",
+        Regex("""((?<![\p{L}])£(?![\p{L}])|\bgbp\b|\bsterlin\w*|\bpound\w*)""", RegexOption.IGNORE_CASE) to "GBP",
         Regex("""(\bxau\b|gram\s*alt[ıi]n|çeyrek|ceyrek)""", RegexOption.IGNORE_CASE) to "XAU",
-        Regex("""(\bchf\b|frank\w*)""", RegexOption.IGNORE_CASE) to "CHF",
-        Regex("""(\bjpy\b|yen\w*)""", RegexOption.IGNORE_CASE) to "JPY",
-        Regex("""(₺|\btl\b|\btry\b|türk\s*liras[ıi]|turk\s*liras[ıi]|lira\w*)""", RegexOption.IGNORE_CASE) to "TRY"
+        Regex("""(\bchf\b|\bfrank\w*)""", RegexOption.IGNORE_CASE) to "CHF",
+        Regex("""(\bjpy\b|\byen\w*)""", RegexOption.IGNORE_CASE) to "JPY",
+        Regex("""((?<![\p{L}])₺(?![\p{L}])|\btl\b|\btry\b|türk\s*liras[ıi]|turk\s*liras[ıi]|\blira\w*)""", RegexOption.IGNORE_CASE) to "TRY"
     )
 
     private val STOP_WORDS = setOf(
