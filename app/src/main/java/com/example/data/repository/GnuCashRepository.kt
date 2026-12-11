@@ -336,6 +336,10 @@ class GnuCashRepository(
             }
         }
 
+        val validTxnIds = txnsWithSplits.mapTo(HashSet(txnsWithSplits.size)) { it.id }
+        val validSplits = book.splits.filter { it.transactionId in validTxnIds }
+        val droppedSplitsCount = (book.splits.size - validSplits.size).coerceAtLeast(0)
+
         if (db != null) {
             db.withTransaction {
                 if (replaceExisting) {
@@ -343,6 +347,8 @@ class GnuCashRepository(
                     dao.deleteAllTransactions()
                     dao.deleteAllAccounts()
                     dao.deleteAllPendingProposals()
+                    dao.deleteAllScheduledTransactions()
+                    dao.deleteAllHistoricalRates()
                 }
                 if (newRates.isNotEmpty()) {
                     newRates.chunked(250).forEach {
@@ -358,17 +364,17 @@ class GnuCashRepository(
                 }
                 if (txnsWithSplits.isNotEmpty()) {
                     if (!replaceExisting) {
-                        // In MERGE_LEDGER mode, clear old splits of updated transactions before upserting new splits
+                        // In MERGE_LEDGER mode, batch-clear old splits of updated transactions before upserting new splits
                         // so changed/regenerated split GUIDs never leave duplicate splits behind.
-                        txnsWithSplits.forEach { dao.deleteSplitsForTransaction(it.id) }
+                        txnsWithSplits.map { it.id }.chunked(500).forEach { ids ->
+                            dao.deleteSplitsForTransactions(ids)
+                        }
                     }
                     txnsWithSplits.chunked(500).forEach {
                         dao.insertTransactions(it)
                         reportSaveChunk(it.size)
                     }
                 }
-                val validTxnIds = txnsWithSplits.mapTo(HashSet(txnsWithSplits.size)) { it.id }
-                val validSplits = book.splits.filter { it.transactionId in validTxnIds }
                 if (validSplits.isNotEmpty()) {
                     validSplits.chunked(500).forEach {
                         dao.insertSplits(it)
@@ -387,7 +393,7 @@ class GnuCashRepository(
                 rates = newRates,
                 accounts = book.accounts,
                 transactions = txnsWithSplits,
-                splits = book.splits
+                splits = validSplits
             )
             if (book.historicalRates.isNotEmpty()) {
                 dao.insertHistoricalRates(book.historicalRates)
@@ -403,7 +409,7 @@ class GnuCashRepository(
                 progress = 1.0f,
                 accountsCount = book.accounts.size,
                 transactionsCount = txnsWithSplits.size,
-                splitsCount = book.splits.size
+                splitsCount = validSplits.size
             )
         )
 
@@ -411,9 +417,10 @@ class GnuCashRepository(
             formatLabel = book.formatLabel,
             accountsImported = book.accounts.size,
             transactionsImported = txnsWithSplits.size,
-            splitsImported = book.splits.size,
+            splitsImported = validSplits.size,
             currencies = book.detectedCurrencies.sorted(),
-            durationMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L)
+            durationMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L),
+            droppedSplitsCount = droppedSplitsCount
         )
     }
 
@@ -1509,14 +1516,25 @@ class GnuCashRepository(
         val startedAt = System.currentTimeMillis()
         onProgress?.invoke(ExportProgressUpdate(ExportPhase.LOADING, 0.05f))
 
-        val accountsList = dao.getAllAccounts()
+        // Read a single consistent SQLite snapshot so concurrent writes never produce a torn export
+        val snapshotBlock: suspend () -> Triple<List<AccountEntity>, List<TransactionEntity>, Pair<List<SplitEntity>, List<ExportPriceEntry>>> = {
+            val accs = dao.getAllAccounts()
+            val txns = dao.getAllTransactions()
+            val spls = dao.getAllSplits()
+            val prices = resolveExportPrices()
+            Triple(accs, txns, spls to prices)
+        }
+        val (accountsList, allTransactions, splitsAndPrices) = if (db != null) {
+            db.withTransaction { snapshotBlock() }
+        } else {
+            snapshotBlock()
+        }
         val accountsById = accountsList.associateBy { it.id }
-        val allTransactions = dao.getAllTransactions()
         val transactions = filterTransactionsForExport(allTransactions, sinceTimestampMs)
         val txnIds = transactions.map { it.id }.toHashSet()
-        val allSplits = dao.getAllSplits().filter { it.transactionId in txnIds }
+        val allSplits = splitsAndPrices.first.filter { it.transactionId in txnIds }
         val splitsByTxn = allSplits.groupBy { it.transactionId }
-        val priceEntries = resolveExportPrices()
+        val priceEntries = splitsAndPrices.second
 
         val totalWorkItems = (
             (if (format.isGnuCashXml) accountsList.size else 0) +
@@ -1610,14 +1628,25 @@ class GnuCashRepository(
         maxChars: Int = 16_000,
         sinceTimestampMs: Long? = null
     ): ExportPreviewResult = withContext(Dispatchers.IO) {
-        val accountsList = dao.getAllAccounts()
+        // Read a single consistent SQLite snapshot so concurrent writes never produce a torn export
+        val snapshotBlock: suspend () -> Triple<List<AccountEntity>, List<TransactionEntity>, Pair<List<SplitEntity>, List<ExportPriceEntry>>> = {
+            val accs = dao.getAllAccounts()
+            val txns = dao.getAllTransactions()
+            val spls = dao.getAllSplits()
+            val prices = resolveExportPrices()
+            Triple(accs, txns, spls to prices)
+        }
+        val (accountsList, allTransactions, splitsAndPrices) = if (db != null) {
+            db.withTransaction { snapshotBlock() }
+        } else {
+            snapshotBlock()
+        }
         val accountsById = accountsList.associateBy { it.id }
-        val allTransactions = dao.getAllTransactions()
         val transactions = filterTransactionsForExport(allTransactions, sinceTimestampMs)
         val txnIds = transactions.map { it.id }.toHashSet()
-        val allSplits = dao.getAllSplits().filter { it.transactionId in txnIds }
+        val allSplits = splitsAndPrices.first.filter { it.transactionId in txnIds }
         val splitsByTxn = allSplits.groupBy { it.transactionId }
-        val priceEntries = resolveExportPrices()
+        val priceEntries = splitsAndPrices.second
 
         val sb = StringBuilder(minOf(maxChars + 512, 20_000))
         val previewFormat = if (format.isGnuCashXml) ExportFormat.GNUCASH_XML else format
@@ -1777,22 +1806,23 @@ class GnuCashRepository(
 
             when (format) {
                 ExportFormat.QIF -> {
+                    fun qifSafe(s: String): String = s.replace("\r\n", " ").replace('\r', ' ').replace('\n', ' ')
                     writer.write("!Type:Bank\n")
                     for (txn in transactions) {
                         if (hitLimit()) return true
                         writer.write("D")
                         writer.write(localDateFormat.format(Date(txn.timestamp)))
                         writer.write("\nP")
-                        writer.write(txn.title)
+                        writer.write(qifSafe(txn.title))
                         writer.write("\n")
                         if (txn.note.isNotBlank()) {
                             writer.write("M")
-                            writer.write(txn.note)
+                            writer.write(qifSafe(txn.note))
                             writer.write("\n")
                         }
                         if (txn.transactionNumber.isNotBlank()) {
                             writer.write("N")
-                            writer.write(txn.transactionNumber)
+                            writer.write(qifSafe(txn.transactionNumber))
                             writer.write("\n")
                         }
                         val txnSplits = splitsByTxn[txn.id] ?: emptyList()
@@ -1805,11 +1835,11 @@ class GnuCashRepository(
 
                         for (split in txnSplits) {
                             writer.write("S")
-                            writer.write(buildColonPath(split.accountId))
+                            writer.write(qifSafe(buildColonPath(split.accountId)))
                             writer.write("\n")
                             if (split.memo.isNotBlank()) {
                                 writer.write("E")
-                                writer.write(split.memo)
+                                writer.write(qifSafe(split.memo))
                                 writer.write("\n")
                             }
                             writer.write("$")
@@ -1824,14 +1854,15 @@ class GnuCashRepository(
                 }
 
                 ExportFormat.CSV -> {
+                    fun csvSafe(s: String): String = s.replace("\r\n", " ").replace('\r', ' ').replace('\n', ' ').replace("\"", "\"\"")
                     writer.write("Date,Transaction ID,Number,Description,Full Account Name,Split Type,Currency,Amount,Value,Memo,Reconciled\n")
                     for (txn in transactions) {
                         if (hitLimit()) return true
                         val dateStr = localDateFormat.format(Date(txn.timestamp))
-                        val safeTitle = txn.title.replace("\"", "\"\"")
+                        val safeTitle = csvSafe(txn.title)
                         val txnSplits = splitsByTxn[txn.id] ?: emptyList()
                         for (split in txnSplits) {
-                            val accName = buildColonPath(split.accountId).replace("\"", "\"\"")
+                            val accName = csvSafe(buildColonPath(split.accountId))
                             val signedAmount = if (split.type == SplitType.CREDIT) -split.amountCents else split.amountCents
                             val effectiveValue = if (split.valueCents > 0L) split.valueCents else split.amountCents
                             val signedValue = if (split.type == SplitType.CREDIT) -effectiveValue else effectiveValue
@@ -1840,7 +1871,7 @@ class GnuCashRepository(
                             writer.write("\",\"")
                             writer.write(txn.id)
                             writer.write("\",\"")
-                            writer.write(txn.transactionNumber.replace("\"", "\"\""))
+                            writer.write(csvSafe(txn.transactionNumber))
                             writer.write("\",\"")
                             writer.write(safeTitle)
                             writer.write("\",\"")
@@ -1854,7 +1885,7 @@ class GnuCashRepository(
                             writer.write("\",\"")
                             writer.write(formatCentsDecimal(signedValue))
                             writer.write("\",\"")
-                            writer.write(split.memo.replace("\"", "\"\""))
+                            writer.write(csvSafe(split.memo))
                             writer.write("\",\"")
                             writer.write(sanitizeReconciledState(split.reconciledState))
                             writer.write("\"\n")
@@ -2182,7 +2213,8 @@ class GnuCashRepository(
                             writer.write("      <trn:num>${xmlEscape(txn.transactionNumber)}</trn:num>\n")
                         }
                         writer.write("      <trn:date-posted>\n")
-                        writer.write("        <ts:date>${dateTimeFormat.format(postedDate)} +0000</ts:date>\n")
+                        // GnuCash Desktop neutral date-posted convention (10:59:00 +0000) keeps calendar day identical across timezones
+                        writer.write("        <ts:date>$postedDateOnly 10:59:00 +0000</ts:date>\n")
                         writer.write("      </trn:date-posted>\n")
                         writer.write("      <trn:date-entered>\n")
                         writer.write("        <ts:date>${dateTimeFormat.format(enteredDate)} +0000</ts:date>\n")

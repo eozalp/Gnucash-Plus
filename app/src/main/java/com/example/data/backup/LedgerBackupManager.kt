@@ -145,6 +145,16 @@ object LedgerBackupManager {
                 format = format,
                 requireAtLeastOneAccount = requireNonEmptyAccounts
             )
+            if (format.isGnuCashXml) {
+                if (verification.verifiedAccounts != summary.accountsExported ||
+                    verification.verifiedTransactions != summary.transactionsExported
+                ) {
+                    throw IllegalStateException(
+                        "Export verification count mismatch: expected ${summary.accountsExported} accounts / ${summary.transactionsExported} txns, " +
+                            "verified ${verification.verifiedAccounts} accounts / ${verification.verifiedTransactions} txns."
+                    )
+                }
+            }
             return StagedExportResult(
                 stagedFile = tempFile,
                 summary = summary.copy(bytesWritten = verification.sizeBytes),
@@ -290,6 +300,55 @@ object LedgerBackupManager {
                 sizeBytes = sizeBytes,
                 verifiedAccounts = nonRootAccounts,
                 verifiedTransactions = transactionCount
+            )
+        }
+
+        if (format == ExportFormat.CSV) {
+            var headerOk = false
+            var rowCount = 0
+            file.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                lines.forEach { raw ->
+                    val trimmed = raw.trim()
+                    if (trimmed.isNotEmpty()) {
+                        if (!headerOk) {
+                            headerOk = trimmed.contains(",") || trimmed.contains(";")
+                        } else {
+                            rowCount++
+                        }
+                    }
+                }
+            }
+            if (!headerOk) {
+                throw IllegalStateException("Export verification failed: invalid CSV header.")
+            }
+            return VerifiedFileResult(
+                sha256 = sha256,
+                sizeBytes = sizeBytes,
+                verifiedAccounts = 0,
+                verifiedTransactions = rowCount
+            )
+        }
+
+        if (format == ExportFormat.QIF) {
+            var headerOk = false
+            var recordCount = 0
+            file.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                lines.forEach { raw ->
+                    val trimmed = raw.trim()
+                    if (!headerOk && trimmed.isNotEmpty()) {
+                        headerOk = trimmed.startsWith("!Type:") || trimmed.startsWith("!Account")
+                    }
+                    if (trimmed == "^") recordCount++
+                }
+            }
+            if (!headerOk) {
+                throw IllegalStateException("Export verification failed: invalid QIF header.")
+            }
+            return VerifiedFileResult(
+                sha256 = sha256,
+                sizeBytes = sizeBytes,
+                verifiedAccounts = 0,
+                verifiedTransactions = recordCount
             )
         }
 

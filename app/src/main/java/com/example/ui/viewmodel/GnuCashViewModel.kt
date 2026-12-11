@@ -1396,10 +1396,18 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
      * (e.g. after reboot or provider update) WITHOUT wiping any local Room data.
      */
     fun relinkMountedFileWithoutDataLoss(uri: Uri) {
+        val app = getApplication<Application>()
         val book = _activeBook.value
         takePersistableFilePermission(uri)
         val displayName = getDisplayNameForUri(uri)
-        val isGzip = displayName.lowercase(Locale.US).let { it.endsWith(".gnucash") || it.endsWith(".gnca") || it.endsWith(".gz") }
+        val probedGzip = runCatching {
+            app.contentResolver.openInputStream(uri)?.use { stream ->
+                val magic = ByteArray(2)
+                val n = stream.read(magic)
+                n == 2 && magic[0] == 0x1f.toByte() && magic[1] == 0x8b.toByte()
+            }
+        }.getOrNull()
+        val isGzip = probedGzip ?: displayName.lowercase(Locale.US).let { it.endsWith(".gnucash") || it.endsWith(".gnca") || it.endsWith(".gz") }
         val updated = bookManager.updateBookLink(
             bookId = book.id,
             uriString = uri.toString(),
@@ -1850,7 +1858,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun takePersistableFilePermission(uri: Uri) {
+    private fun takePersistableFilePermission(uri: Uri): Boolean {
         val resolver = getApplication<Application>().contentResolver
         val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         val rwOk = runCatching {
@@ -1861,6 +1869,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
+        return rwOk
     }
 
     fun getDisplayNameForUri(uri: Uri): String {
@@ -2182,29 +2191,24 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 elapsedMs = 0L
             )
             try {
+                autoSyncJob?.cancel()
+                driveSyncMutex.withLock {
                 val app = getApplication<Application>()
-                takePersistableFilePermission(uri)
+                val hasPersistableRw = takePersistableFilePermission(uri)
                 val (fileName, fileSize) = queryFileMetadata(app, uri)
                 AppDebugLog.i(
                     "Import",
-                    "Opening external file: name=${fileName ?: uri.lastPathSegment}, bytes=$fileSize, newBook=$openAsNewBook, mode=$mode"
+                    "Opening external file: name=${fileName ?: uri.lastPathSegment}, bytes=$fileSize, newBook=$openAsNewBook, mode=$mode, rw=$hasPersistableRw"
                 )
 
-                val (sourceSha256, measuredSize) = withContext(Dispatchers.IO) {
-                    runCatching {
-                        app.contentResolver.openInputStream(uri)?.use { stream ->
-                            LedgerBackupManager.computeStreamSha256(stream)
-                        }
-                    }.getOrNull() ?: (null to fileSize)
-                }
-
+                // Single-pass stream parse + SHA-256 fingerprint (no double-read; works on one-shot ACTION_VIEW streams)
                 val parsedBook = withContext(Dispatchers.IO) {
                     app.contentResolver.openInputStream(uri)?.use { stream ->
                         GnuCashImporter.parseStream(
                             inputStream = stream,
                             fileName = fileName,
                             defaultCurrency = _activeBook.value.ledgerCurrency,
-                            totalBytesHint = if (measuredSize > 0L) measuredSize else fileSize,
+                            totalBytesHint = fileSize,
                             cacheDir = app.cacheDir,
                             onProgress = { update ->
                                 _ledgerImportState.value = LedgerImportState.Importing(
@@ -2219,6 +2223,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         )
                     } ?: throw IllegalStateException("Cannot open selected file.")
                 }
+                val sourceSha256 = parsedBook.sourceSha256
+                val measuredSize = if (parsedBook.sourceBytes > 0L) parsedBook.sourceBytes else fileSize
 
                 val txnCurrCounts = parsedBook.transactions
                     .asSequence()
@@ -2244,11 +2250,16 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     ?: _activeBook.value.ledgerCurrency
 
                 val isSqliteSource = parsedBook.formatLabel.equals("GnuCash SQLite", ignoreCase = true)
-                val isWritableGnuCashXml = parsedBook.formatLabel.equals("GnuCash XML", ignoreCase = true)
+                val isWritableGnuCashXml = parsedBook.formatLabel.equals("GnuCash XML", ignoreCase = true) && hasPersistableRw
+
+                val existingLinkedCandidate = if (openAsNewBook && isWritableGnuCashXml) {
+                    bookManager.findBookByLinkedUri(uri.toString())
+                } else null
+                // Never silently overwrite an existing linked book that has unsynced local edits
+                val reusableLinkedBook = existingLinkedCandidate?.takeIf { !it.hasUnsyncedChanges }
 
                 val targetBook = if (openAsNewBook) {
-                    val existingLinked = if (isWritableGnuCashXml) bookManager.findBookByLinkedUri(uri.toString()) else null
-                    existingLinked ?: bookManager.createBook(
+                    reusableLinkedBook ?: bookManager.createBook(
                         name = deriveBookTitleFromFileName(fileName),
                         ledgerCurrency = detectedBookCurrency,
                         linkedFileUri = if (isWritableGnuCashXml) uri.toString() else null,
@@ -2259,9 +2270,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                             ),
                         lastSyncedAt = if (isWritableGnuCashXml) System.currentTimeMillis() else 0L,
                         linkedFileSha256 = if (isWritableGnuCashXml) sourceSha256 else null,
-                        linkedFileSize = if (isWritableGnuCashXml) {
-                            if (measuredSize > 0L) measuredSize else fileSize
-                        } else 0L
+                        linkedFileSize = if (isWritableGnuCashXml) measuredSize else 0L
                     )
                 } else {
                     _activeBook.value
@@ -2272,12 +2281,10 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 val targetRepo = if (openAsNewBook) openRepoForBook(targetBook) else repository
 
                 val effectiveMode = if (openAsNewBook) ImportMode.REPLACE_LEDGER else mode
-                val isMergingSameLinkedUri = !openAsNewBook &&
-                    effectiveMode == ImportMode.MERGE_LEDGER &&
-                    targetBook.linkedFileUri == uri.toString()
+                val isMutatingExistingBook = !openAsNewBook || reusableLinkedBook != null
 
-                // Save a local safety snapshot before replacing or merging an existing book's ledger
-                if (!openAsNewBook && (effectiveMode == ImportMode.REPLACE_LEDGER || isMergingSameLinkedUri)) {
+                // Always save a verified PRE_IMPORT local snapshot before replacing or merging any existing book
+                if (isMutatingExistingBook) {
                     withContext(Dispatchers.IO) {
                         runCatching {
                             LedgerBackupManager.createSnapshot(
@@ -2387,6 +2394,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 refreshGitHistory()
                 _currentScreen.value = AppScreen.ACCOUNTS
                 _ledgerImportState.value = LedgerImportState.Success(summary)
+                }
             } catch (e: Exception) {
                 AppDebugLog.e("Import", "Import failed: ${e.message}", e)
                 _ledgerImportState.value = LedgerImportState.Error(
@@ -2908,8 +2916,23 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                             if (postWriteFingerprint.first != staged.verification.sha256) {
                                 AppDebugLog.w(
                                     "FileMount",
-                                    "Post-write readback hash mismatch (expected=${staged.verification.sha256.take(8)}, got=${postWriteFingerprint.first.take(8)}, size=${postWriteFingerprint.second} vs ${staged.verification.sizeBytes})"
+                                    "Post-write readback hash mismatch on first pass (expected=${staged.verification.sha256.take(8)}, got=${postWriteFingerprint.first.take(8)}). Retrying write once..."
                                 )
+                                writeStagedFileToUri(app, uri, staged.stagedFile)
+                                val retryFingerprint = runCatching {
+                                    app.contentResolver.openInputStream(uri)?.use { checkIn ->
+                                        LedgerBackupManager.computeStreamSha256(checkIn)
+                                    }
+                                }.getOrNull()
+                                if (retryFingerprint == null || retryFingerprint.first != staged.verification.sha256) {
+                                    throw IllegalStateException(
+                                        if (_language.value == AppLanguage.TURKISH) {
+                                            "Yazma doğrulaması başarısız (dosya bütünlüğü eşleşmedi). Veri güvenliği için 'Kopya Olarak Kaydet' ile yeni dosya oluşturun."
+                                        } else {
+                                            "Write verification failed (SHA-256 readback mismatch). Please save as a new copy to protect your ledger."
+                                        }
+                                    )
+                                }
                             }
                         }
                         staged.summary to staged.verification
@@ -3059,31 +3082,33 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 try {
                     val app = getApplication<Application>()
                     val active = _activeBook.value
-                    val bytesWritten = withContext(Dispatchers.IO) {
-                        val out = app.contentResolver.openOutputStream(uri, "wt")
-                            ?: app.contentResolver.openOutputStream(uri)
-                            ?: throw IllegalStateException("Cannot open target file for writing")
-                        out.use { stream ->
-                            InteractiveHtmlReportExporter.exportToOutputStream(
-                                context = app,
-                                repository = repository,
-                                bookName = active.name,
-                                baseCurrency = _baseCurrency.value,
-                                ratesToTry = ratesMap.value,
-                                outputStream = stream
-                            )
+                    val summary = driveSyncMutex.withLock {
+                        withContext(Dispatchers.IO) {
+                            val stagedHtml = java.io.File(app.cacheDir, "html_export_stage_${java.util.UUID.randomUUID().toString().take(8)}.html")
+                            try {
+                                val res = InteractiveHtmlReportExporter.stageHtmlReportToFile(
+                                    context = app,
+                                    repository = repository,
+                                    bookId = active.id,
+                                    bookName = active.name,
+                                    baseCurrency = _baseCurrency.value,
+                                    ratesToTry = ratesMap.value,
+                                    outputFile = stagedHtml
+                                )
+                                writeStagedFileToUri(app, uri, stagedHtml)
+                                val postCheck = runCatching {
+                                    app.contentResolver.openInputStream(uri)?.use { LedgerBackupManager.computeStreamSha256(it) }
+                                }.getOrNull()
+                                if (postCheck != null && postCheck.second <= 0L) {
+                                    throw IllegalStateException("Interactive HTML export verification failed (output file is empty).")
+                                }
+                                res.copy(durationMs = System.currentTimeMillis() - startedAt)
+                            } finally {
+                                runCatching { stagedHtml.delete() }
+                            }
                         }
                     }
-                    _ledgerExportState.value = LedgerExportState.Success(
-                        GnuCashExportSummary(
-                            format = format,
-                            accountsExported = flatAccounts.value.size,
-                            transactionsExported = allTransactions.value.size,
-                            splitsExported = allTransactions.value.sumOf { it.splits.size },
-                            bytesWritten = bytesWritten,
-                            durationMs = System.currentTimeMillis() - startedAt
-                        )
-                    )
+                    _ledgerExportState.value = LedgerExportState.Success(summary)
                 } catch (e: Exception) {
                     AppDebugLog.e("Export", "Interactive HTML Save-As failed", e)
                     _ledgerExportState.value = LedgerExportState.Error(e.message ?: "Export failed")
@@ -3155,6 +3180,23 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                                         "Destination provider did not overwrite the existing file. Please export using a new file name."
                                     }
                                 )
+                            }
+                            if (postWrite.first != staged.verification.sha256) {
+                                writeStagedFileToUri(app, uri, staged.stagedFile)
+                                val retryPost = runCatching {
+                                    app.contentResolver.openInputStream(uri)?.use { checkIn ->
+                                        LedgerBackupManager.computeStreamSha256(checkIn)
+                                    }
+                                }.getOrNull()
+                                if (retryPost == null || retryPost.first != staged.verification.sha256) {
+                                    throw IllegalStateException(
+                                        if (_language.value == AppLanguage.TURKISH) {
+                                            "Dışa aktarma doğrulaması başarısız (SHA-256 uyuşmazlığı). Lütfen yeni bir dosya adıyla tekrar deneyin."
+                                        } else {
+                                            "Export verification failed (SHA-256 readback mismatch). Please export using a new file name."
+                                        }
+                                    )
+                                }
                             }
                         }
                         staged.summary to staged.verification

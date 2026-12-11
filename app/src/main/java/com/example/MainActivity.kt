@@ -176,6 +176,11 @@ class MainActivity : ComponentActivity() {
     private val focusInputTrigger = mutableIntStateOf(0)
     private val incomingExternalFileUri = mutableStateOf<Uri?>(null)
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        incomingExternalFileUri.value?.let { outState.putString("incoming_external_uri", it.toString()) }
+    }
+
     override fun onResume() {
         super.onResume()
         viewModel.onAppForegrounded()
@@ -240,6 +245,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
+        } else {
+            savedInstanceState.getString("incoming_external_uri")?.let { saved ->
+                incomingExternalFileUri.value = runCatching { Uri.parse(saved) }.getOrNull()
+            }
         }
 
         setContent {

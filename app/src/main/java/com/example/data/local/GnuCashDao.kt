@@ -93,6 +93,9 @@ interface GnuCashDao {
     @Query("DELETE FROM splits WHERE transactionId = :transactionId")
     suspend fun deleteSplitsForTransaction(transactionId: String)
 
+    @Query("DELETE FROM splits WHERE transactionId IN (:transactionIds)")
+    suspend fun deleteSplitsForTransactions(transactionIds: List<String>)
+
     @Query("UPDATE splits SET reconciledState = :state WHERE id = :splitId")
     suspend fun updateSplitReconciledState(splitId: String, state: String)
 
@@ -136,6 +139,8 @@ interface GnuCashDao {
             deleteAllTransactions()
             deleteAllAccounts()
             deleteAllPendingProposals()
+            deleteAllScheduledTransactions()
+            deleteAllHistoricalRates()
         }
         if (rates.isNotEmpty()) {
             rates.chunked(200).forEach { insertExchangeRates(it) }
@@ -144,10 +149,15 @@ interface GnuCashDao {
             accounts.chunked(400).forEach { insertAccounts(it) }
         }
         if (transactions.isNotEmpty()) {
+            if (!replaceExisting) {
+                transactions.map { it.id }.chunked(500).forEach { deleteSplitsForTransactions(it) }
+            }
             transactions.chunked(400).forEach { insertTransactions(it) }
         }
-        if (splits.isNotEmpty()) {
-            splits.chunked(400).forEach { insertSplits(it) }
+        val validTxnIds = transactions.mapTo(HashSet(transactions.size)) { it.id }
+        val validSplits = splits.filter { it.transactionId in validTxnIds }
+        if (validSplits.isNotEmpty()) {
+            validSplits.chunked(400).forEach { insertSplits(it) }
         }
     }
 
@@ -256,6 +266,9 @@ interface GnuCashDao {
     // --- Historical Exchange Rates (Date-Indexed FX Snapshots) ---
     @Query("SELECT * FROM historical_rates ORDER BY dateKey ASC")
     fun getHistoricalRatesFlow(): Flow<List<HistoricalRateEntity>>
+
+    @Query("DELETE FROM historical_rates")
+    suspend fun deleteAllHistoricalRates()
 
     @Query("SELECT * FROM historical_rates ORDER BY dateKey ASC")
     suspend fun getAllHistoricalRates(): List<HistoricalRateEntity>

@@ -218,4 +218,104 @@ class BugSprintRegressionTest {
         assertEquals("USD", pUsd.proposals[0].currencyCode)
         assertEquals(8500L, pUsd.proposals[0].amountCents)
     }
+
+    @Test
+    fun importExport_singlePassSha256AndSemicolonCsvWithValueColumn() {
+        val csv = """
+            Date;Transaction ID;Description;Full Account Name;Split Type;Currency;Amount;Value;Memo;Reconciled
+            2025-06-15;tx1;Coffee;Expenses:Food;DEBIT;USD;10,00;350,00;Morning;n
+            2025-06-15;tx1;Coffee;Assets:Cash;CREDIT;TRY;-350,00;-350,00;Morning;n
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+
+        val expectedSha = com.example.data.backup.LedgerBackupManager
+            .computeStreamSha256(java.io.ByteArrayInputStream(csv)).first
+
+        val parsed = GnuCashImporter.parseStream(
+            inputStream = java.io.ByteArrayInputStream(csv),
+            fileName = "shop_ledger.csv",
+            defaultCurrency = "TRY"
+        )
+        assertEquals("CSV", parsed.formatLabel)
+        assertEquals(expectedSha, parsed.sourceSha256)
+        assertEquals(csv.size.toLong(), parsed.sourceBytes)
+        assertEquals(1, parsed.transactions.size)
+        assertEquals(2, parsed.splits.size)
+
+        val usdSplit = parsed.splits.first { it.currencyCode == "USD" }
+        assertEquals(1000L, usdSplit.amountCents)
+        assertEquals(35000L, usdSplit.valueCents)
+    }
+
+    @Test
+    fun importExport_gdateSlotPreservesExactCalendarDay() {
+        val xml = """
+            <?xml version="1.0" encoding="utf-8" ?>
+            <gnc-v2 xmlns:gnc="http://www.gnucash.org/XML/gnc"
+                    xmlns:act="http://www.gnucash.org/XML/act"
+                    xmlns:cmdty="http://www.gnucash.org/XML/cmdty"
+                    xmlns:trn="http://www.gnucash.org/XML/trn"
+                    xmlns:ts="http://www.gnucash.org/XML/ts"
+                    xmlns:split="http://www.gnucash.org/XML/split"
+                    xmlns:slot="http://www.gnucash.org/XML/slot">
+              <gnc:book version="2.0.0">
+                <gnc:account version="2.0.0">
+                  <act:name>Root Account</act:name>
+                  <act:id type="guid">00000000000000000000000000000001</act:id>
+                  <act:type>ROOT</act:type>
+                </gnc:account>
+                <gnc:account version="2.0.0">
+                  <act:name>Cash</act:name>
+                  <act:id type="guid">00000000000000000000000000000002</act:id>
+                  <act:type>ASSET</act:type>
+                  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></act:commodity>
+                  <act:parent type="guid">00000000000000000000000000000001</act:parent>
+                </gnc:account>
+                <gnc:account version="2.0.0">
+                  <act:name>Food</act:name>
+                  <act:id type="guid">00000000000000000000000000000003</act:id>
+                  <act:type>EXPENSE</act:type>
+                  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></act:commodity>
+                  <act:parent type="guid">00000000000000000000000000000001</act:parent>
+                </gnc:account>
+                <gnc:transaction version="2.0.0">
+                  <trn:id type="guid">00000000000000000000000000000010</trn:id>
+                  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></trn:currency>
+                  <trn:date-posted><ts:date>2025-06-14 23:00:00 +0000</ts:date></trn:date-posted>
+                  <trn:description>Midnight Sale</trn:description>
+                  <trn:slots>
+                    <slot>
+                      <slot:key>date-posted</slot:key>
+                      <slot:value type="gdate"><gdate>2025-06-15</gdate></slot:value>
+                    </slot>
+                  </trn:slots>
+                  <trn:splits>
+                    <trn:split>
+                      <split:id type="guid">00000000000000000000000000000011</split:id>
+                      <split:value>10000/100</split:value>
+                      <split:quantity>10000/100</split:quantity>
+                      <split:account type="guid">00000000000000000000000000000003</split:account>
+                    </trn:split>
+                    <trn:split>
+                      <split:id type="guid">00000000000000000000000000000012</split:id>
+                      <split:value>-10000/100</split:value>
+                      <split:quantity>-10000/100</split:quantity>
+                      <split:account type="guid">00000000000000000000000000000002</split:account>
+                    </trn:split>
+                  </trn:splits>
+                </gnc:transaction>
+              </gnc:book>
+            </gnc-v2>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+
+        val parsed = GnuCashImporter.parseStream(
+            inputStream = java.io.ByteArrayInputStream(xml),
+            fileName = "test.gnucash",
+            defaultCurrency = "TRY"
+        )
+        assertEquals(1, parsed.transactions.size)
+        val cal = Calendar.getInstance().apply { timeInMillis = parsed.transactions[0].timestamp }
+        assertEquals(2025, cal.get(Calendar.YEAR))
+        assertEquals(Calendar.JUNE, cal.get(Calendar.MONTH))
+        assertEquals(15, cal.get(Calendar.DAY_OF_MONTH))
+    }
 }

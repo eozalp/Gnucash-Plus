@@ -18,6 +18,8 @@ import java.io.FilterInputStream
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.PushbackInputStream
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.GregorianCalendar
@@ -54,7 +56,9 @@ data class ParsedGnuCashBook(
     val splits: List<SplitEntity>,
     val detectedCurrencies: Set<String>,
     val historicalRates: List<HistoricalRateEntity> = emptyList(),
-    val wasGzip: Boolean = false
+    val wasGzip: Boolean = false,
+    val sourceSha256: String? = null,
+    val sourceBytes: Long = 0L
 )
 
 data class GnuCashImportSummary(
@@ -63,7 +67,8 @@ data class GnuCashImportSummary(
     val transactionsImported: Int,
     val splitsImported: Int,
     val currencies: List<String>,
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    val droppedSplitsCount: Int = 0
 )
 
 /**
@@ -79,6 +84,16 @@ data class GnuCashImportSummary(
  */
 object GnuCashImporter {
 
+    private fun readFullyUpTo(stream: InputStream, buf: ByteArray): Int {
+        var total = 0
+        while (total < buf.size) {
+            val n = stream.read(buf, total, buf.size - total)
+            if (n <= 0) break
+            total += n
+        }
+        return total
+    }
+
     fun parseStream(
         inputStream: InputStream,
         fileName: String? = null,
@@ -89,10 +104,12 @@ object GnuCashImporter {
     ): ParsedGnuCashBook {
         onProgress?.invoke(ImportProgressUpdate(ImportPhase.READING, 0.02f))
 
-        val countingRaw = CountingInputStream(BufferedInputStream(inputStream, 64 * 1024))
+        val md = MessageDigest.getInstance("SHA-256")
+        val digestRaw = DigestInputStream(BufferedInputStream(inputStream, 64 * 1024), md)
+        val countingRaw = CountingInputStream(digestRaw)
         val gzipProbe = PushbackInputStream(countingRaw, 4)
         val magic = ByteArray(2)
-        val magicRead = gzipProbe.read(magic)
+        val magicRead = readFullyUpTo(gzipProbe, magic)
         if (magicRead <= 0) {
             throw IllegalArgumentException("Selected file is empty.")
         }
@@ -107,11 +124,22 @@ object GnuCashImporter {
 
         val headerProbe = PushbackInputStream(decodedStream, 512)
         val previewBuf = ByteArray(512)
-        val previewRead = headerProbe.read(previewBuf)
+        val previewRead = readFullyUpTo(headerProbe, previewBuf)
         if (previewRead <= 0) {
             throw IllegalArgumentException("Selected file is empty.")
         }
         headerProbe.unread(previewBuf, 0, previewRead)
+
+        fun finishWithFingerprint(book: ParsedGnuCashBook): ParsedGnuCashBook {
+            // Drain any remaining trailing bytes (e.g. GZIP trailer or whitespace after </gnc-v2>)
+            // so the single-pass SHA-256 matches the exact raw file bytes.
+            runCatching {
+                val drainBuf = ByteArray(8192)
+                while (countingRaw.read(drainBuf) > 0) { /* drain */ }
+            }
+            val hex = md.digest().joinToString("") { "%02x".format(it) }
+            return book.copy(sourceSha256 = hex, sourceBytes = countingRaw.bytesRead)
+        }
 
         val rawAsciiHeader = String(previewBuf, 0, previewRead.coerceAtMost(32), Charsets.ISO_8859_1)
         if (rawAsciiHeader.startsWith("SQLite format 3")) {
@@ -125,7 +153,9 @@ object GnuCashImporter {
                 FileOutputStream(tmpFile).use { out ->
                     headerProbe.copyTo(out, bufferSize = 64 * 1024)
                 }
-                return parseGnuCashSqlite(tmpFile, defaultCurrency, onProgress).copy(wasGzip = false)
+                return finishWithFingerprint(
+                    parseGnuCashSqlite(tmpFile, defaultCurrency, onProgress).copy(wasGzip = false)
+                )
             } finally {
                 runCatching { tmpFile.delete() }
             }
@@ -134,6 +164,9 @@ object GnuCashImporter {
         val preview = String(previewBuf, 0, previewRead, Charsets.UTF_8)
             .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
         val lowerName = (fileName ?: "").lowercase(Locale.US)
+        val firstLine = preview.lineSequence().firstOrNull()?.trim().orEmpty()
+        val looksLikeCsv = !firstLine.startsWith("{") && !firstLine.startsWith("[") &&
+            (firstLine.contains(",") || firstLine.contains(";"))
 
         fun computeReadProgress(): Float {
             return if (totalBytesHint > 0L) {
@@ -143,7 +176,7 @@ object GnuCashImporter {
             }
         }
 
-        return when {
+        val parsed = when {
             preview.startsWith("<?xml") || preview.contains("<gnc-v2") || preview.contains("<gnc:book") ||
                 lowerName.endsWith(".gnucash") || lowerName.endsWith(".gnca") || lowerName.endsWith(".xml") -> {
                 // Advance past any UTF-8 BOM or stray preamble before the first '<' so SAX never fails in prolog
@@ -163,7 +196,7 @@ object GnuCashImporter {
             preview.startsWith("!Type:") || preview.startsWith("!Account") || lowerName.endsWith(".qif") -> {
                 parseQifStream(headerProbe, defaultCurrency, ::computeReadProgress, onProgress)
             }
-            lowerName.endsWith(".csv") || preview.lineSequence().firstOrNull()?.contains(",") == true -> {
+            lowerName.endsWith(".csv") || looksLikeCsv -> {
                 parseCsvStream(headerProbe, defaultCurrency, ::computeReadProgress, onProgress)
             }
             else -> {
@@ -172,6 +205,7 @@ object GnuCashImporter {
                 )
             }
         }
+        return finishWithFingerprint(parsed)
     }
 
     internal fun parseGnuCashXml(
@@ -467,6 +501,21 @@ object GnuCashImporter {
                             raw.equals("slot:key", ignoreCase = true) || tag == "key" -> {
                                 if (slotKeyStack.isNotEmpty()) {
                                     slotKeyStack[slotKeyStack.lastIndex] = text.lowercase(Locale.US)
+                                }
+                            }
+                            raw.equals("gdate", ignoreCase = true) -> {
+                                // Honor GnuCash Desktop's timezone-independent <slot:key>date-posted</slot:key><gdate>
+                                if (inTransaction && !inSplit && slotDepth == 1 && slotKeyStack.lastOrNull() == "date-posted" && text.length >= 10) {
+                                    val y = text.substring(0, 4).toIntOrNull()
+                                    val m = text.substring(5, 7).toIntOrNull()
+                                    val d = text.substring(8, 10).toIntOrNull()
+                                    if (y != null && m != null && d != null && m in 1..12 && d in 1..31) {
+                                        val cal = Calendar.getInstance().apply {
+                                            clear()
+                                            set(y, m - 1, d, 12, 0, 0)
+                                        }
+                                        txnTimestamp = cal.timeInMillis
+                                    }
                                 }
                             }
                             raw.equals("slot:value", ignoreCase = true) || tag == "value" -> {
@@ -1295,7 +1344,8 @@ object GnuCashImporter {
                 .firstOrNull { it.isNotEmpty() }
                 ?: throw IllegalArgumentException("CSV file has no transaction rows.")
 
-            val headers = splitCsvLine(headerLine).map { it.lowercase(Locale.US).trim() }
+            val delimiter = if (headerLine.count { it == ';' } > headerLine.count { it == ',' }) ';' else ','
+            val headers = splitCsvLine(headerLine, delimiter).map { it.lowercase(Locale.US).trim() }
             val dateIdx = headers.indexOfFirst { it.contains("date") || it.contains("tarih") }.coerceAtLeast(0)
             val txnIdIdx = headers.indexOfFirst { it.contains("transaction id") || it == "id" }
             val numIdx = headers.indexOfFirst { it.contains("number") || it == "num" }
@@ -1303,7 +1353,8 @@ object GnuCashImporter {
             val accIdx = headers.indexOfFirst { it.contains("account") || it.contains("hesap") }
             val splitTypeIdx = headers.indexOfFirst { it.contains("split type") || it == "type" }
             val currencyIdx = headers.indexOfFirst { it.contains("currency") || it.contains("commodity") || it.contains("para") }
-            val amountIdx = headers.indexOfFirst { it.contains("amount") || it.contains("value") || it.contains("tutar") }
+            val valueIdx = headers.indexOfFirst { it == "value" || it.contains("değer") }
+            val amountIdx = headers.indexOfFirst { it.contains("amount") || it.contains("tutar") }.let { if (it >= 0) it else valueIdx }
             val memoIdx = headers.indexOfFirst { it.contains("memo") || it.contains("note") || it.contains("not") }
             val recIdx = headers.indexOfFirst { it.contains("reconcil") }
 
@@ -1313,18 +1364,21 @@ object GnuCashImporter {
                 val line = rawLine.trim()
                 if (line.isNotEmpty()) {
                     rowIndex++
-                    val cols = splitCsvLine(line)
+                    val cols = splitCsvLine(line, delimiter)
                     fun col(idx: Int): String = if (idx in cols.indices) cols[idx].trim() else ""
 
                     val dateStr = col(dateIdx)
                     val accName = col(accIdx).ifBlank { "Imported Account" }
                     val curr = normalizeImportedCurrency(col(currencyIdx), defaultCurrency)
                     val signedCents = parseDecimalToSignedCents(col(amountIdx))
+                    val signedMicros = parseDecimalToSignedMicros(col(amountIdx))
+                    val signedValCents = if (valueIdx >= 0 && col(valueIdx).isNotBlank()) parseDecimalToSignedCents(col(valueIdx)) else signedCents
+                    val signedValMicros = if (valueIdx >= 0 && col(valueIdx).isNotBlank()) parseDecimalToSignedMicros(col(valueIdx)) else signedMicros
                     val rawSplitType = col(splitTypeIdx).uppercase(Locale.US)
                     val splitType = when {
                         rawSplitType.contains("CREDIT") -> SplitType.CREDIT
                         rawSplitType.contains("DEBIT") -> SplitType.DEBIT
-                        signedCents < 0L -> SplitType.CREDIT
+                        signedCents < 0L || signedMicros < 0L -> SplitType.CREDIT
                         else -> SplitType.DEBIT
                     }
 
@@ -1362,7 +1416,10 @@ object GnuCashImporter {
                             type = splitType,
                             currencyCode = curr,
                             memo = col(memoIdx),
-                            reconciledState = col(recIdx).ifBlank { "n" }
+                            reconciledState = col(recIdx).ifBlank { "n" },
+                            valueCents = abs(signedValCents),
+                            amountMicros = abs(signedMicros),
+                            valueMicros = abs(signedValMicros)
                         )
                     )
 
@@ -1473,7 +1530,7 @@ object GnuCashImporter {
         return normalized.toDoubleOrNull()
     }
 
-    private fun splitCsvLine(line: String): List<String> {
+    private fun splitCsvLine(line: String, delimiter: Char = ','): List<String> {
         val result = ArrayList<String>(12)
         val sb = StringBuilder(32)
         var inQuotes = false
@@ -1487,7 +1544,7 @@ object GnuCashImporter {
                 } else {
                     inQuotes = !inQuotes
                 }
-            } else if (ch == ',' && !inQuotes) {
+            } else if (ch == delimiter && !inQuotes) {
                 result.add(sb.toString())
                 sb.setLength(0)
             } else {
