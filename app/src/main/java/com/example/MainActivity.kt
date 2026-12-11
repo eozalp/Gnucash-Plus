@@ -225,10 +225,28 @@ class MainActivity : ComponentActivity() {
                 return
             }
         }
+        val widgetBookId = intent.getStringExtra(GnuCashVoiceWidgetProvider.EXTRA_WIDGET_BOOK_ID)
+        if (!widgetBookId.isNullOrBlank()) {
+            viewModel.switchBook(widgetBookId)
+            intent.removeExtra(GnuCashVoiceWidgetProvider.EXTRA_WIDGET_BOOK_ID)
+        }
         when (intent.getStringExtra(GnuCashVoiceWidgetProvider.EXTRA_WIDGET_ACTION)) {
+            GnuCashVoiceWidgetProvider.ACTION_NEW_TXN -> {
+                viewModel.openTransactionEditor(contextAccountId = null)
+                intent.removeExtra(GnuCashVoiceWidgetProvider.EXTRA_WIDGET_ACTION)
+            }
+            GnuCashVoiceWidgetProvider.ACTION_SMART_INPUT,
             GnuCashVoiceWidgetProvider.ACTION_VOICE_CAPTURE -> {
                 viewModel.navigateTo(AppScreen.VOICE_AI)
                 focusInputTrigger.intValue += 1
+                intent.removeExtra(GnuCashVoiceWidgetProvider.EXTRA_WIDGET_ACTION)
+            }
+            GnuCashVoiceWidgetProvider.ACTION_OPEN_REPORTS -> {
+                viewModel.navigateTo(AppScreen.REPORTS)
+                intent.removeExtra(GnuCashVoiceWidgetProvider.EXTRA_WIDGET_ACTION)
+            }
+            GnuCashVoiceWidgetProvider.ACTION_OPEN_BOOK -> {
+                viewModel.navigateTo(AppScreen.ACCOUNTS)
                 intent.removeExtra(GnuCashVoiceWidgetProvider.EXTRA_WIDGET_ACTION)
             }
             GnuCashVoiceWidgetProvider.ACTION_WAKE_AI -> {

@@ -1614,6 +1614,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         _reloadGuardPrompt.value = null
         _autoSyncError.value = null
         _currentScreen.value = AppScreen.ACCOUNTS
+        GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
         viewModelScope.launch {
             repository.initializeIfNeeded(_language.value, target.ledgerCurrency)
             val postedDue = runCatching { repository.processDueScheduledTransactions() }.getOrDefault(0)
@@ -1648,6 +1649,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         if (_activeBook.value.id == bookId) {
             _activeBook.value = updated.firstOrNull { it.id == bookId } ?: _activeBook.value
         }
+        GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
     }
 
     fun deleteBook(bookId: String) {
@@ -1673,6 +1675,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             if (removed == null) return@launch
             _books.value = remaining
             AppDatabase.closeAndRemove(app, removed.dbName)
+            GnuCashVoiceWidgetProvider.requestUpdate(app)
             if (_activeBook.value.id == removed.id) {
                 autoSyncJob?.cancel()
                 val next = remaining.first()
@@ -1817,6 +1820,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
             val updated = bookManager.markBookDirty(current.id)
             _books.value = updated
             _activeBook.value = updated.firstOrNull { it.id == current.id } ?: current
+            GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
         }
         if (_activeBook.value.autoSyncEnabled) {
             scheduleAutoSync()
@@ -2395,6 +2399,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 refreshParserGroundingCache()
                 refreshBackupsAndIntegrity(createDailyIfDue = false)
                 refreshGitHistory()
+                GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
                 _currentScreen.value = AppScreen.ACCOUNTS
                 _ledgerImportState.value = LedgerImportState.Success(summary)
                 }
@@ -2599,6 +2604,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 refreshParserGroundingCache()
                 refreshBackupsAndIntegrity(createDailyIfDue = false)
                 refreshGitHistory()
+                GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
                 _ledgerImportState.value = LedgerImportState.Idle
                 _fileSyncNotice.value = if (_language.value == AppLanguage.TURKISH) {
                     "3-yönlü birleştirme tamamlandı (+${mergeResult.remoteAddedCount} yeni, ~${mergeResult.remoteUpdatedCount} güncel, ${mergeResult.localKeptCount} yerel)"
@@ -2981,6 +2987,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 }
                 refreshBackupsAndIntegrity(createDailyIfDue = false)
                 refreshGitHistory()
+                GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
                 AppDebugLog.i(
                     "FileMount",
                     "Verified & saved ${summary.bytesWritten} bytes (sha=${verified.sha256.take(8)}) to mounted file in ${summary.durationMs}ms (silent=$silent)"
@@ -3240,6 +3247,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
 
                 refreshBackupsAndIntegrity(createDailyIfDue = false)
                 refreshGitHistory()
+                GnuCashVoiceWidgetProvider.requestUpdate(getApplication())
                 AppDebugLog.i(
                     "Export",
                     "Verified export done in ${summary.durationMs}ms: ${summary.bytesWritten} bytes (sha=${verified.sha256.take(8)}), ${summary.transactionsExported} txns"

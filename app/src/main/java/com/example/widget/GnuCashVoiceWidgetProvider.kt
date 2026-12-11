@@ -6,10 +6,13 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.view.View
 import android.widget.RemoteViews
 import com.example.MainActivity
 import com.example.R
 import com.example.data.local.AppDatabase
+import com.example.data.local.BookManager
+import com.example.model.LedgerBook
 import com.example.model.VoiceMemoStatus
 import com.example.ui.i18n.AppLanguage
 import kotlinx.coroutines.CoroutineScope
@@ -17,8 +20,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
- * Android Home Screen Widget for 1-tap ergonomic voice expense/income capture
- * and quick Local LLM Wake & Process trigger.
+ * Multi-book-aware Android Home Screen Widget for GnuCash Pocket Plus.
+ *
+ * Features:
+ * - Per-widget ledger pinning & 1-tap live book switcher (`⇄`) directly on the home screen
+ *   (users can even place multiple widgets pinned to different books, e.g. Shop vs Personal).
+ * - Live book metadata strip: currency, sync status (`✓ Synced` / `● Unsynced` / `Local`),
+ *   and pending Smart Input proposals count read from that specific book's SQLite database.
+ * - 1-tap book-targeted actions: `+ New Transaction`, `⚡ Smart Entry`, `📊 Reports`, and Open Book.
  */
 class GnuCashVoiceWidgetProvider : AppWidgetProvider() {
 
@@ -30,25 +39,73 @@ class GnuCashVoiceWidgetProvider : AppWidgetProvider() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val dao = AppDatabase.getInstance(context.applicationContext).gnuCashDao()
-                val pendingMemos = dao.getVoiceMemosByStatus(VoiceMemoStatus.PENDING).size
-                val prefs = context.getSharedPreferences("gnucash_prefs", Context.MODE_PRIVATE)
-                val lang = AppLanguage.fromCode(prefs.getString("app_language", AppLanguage.TURKISH.code))
-
-                val views = buildRemoteViews(context, lang, pendingMemos)
-                for (widgetId in appWidgetIds) {
-                    appWidgetManager.updateAppWidget(widgetId, views)
-                }
+                updateWidgets(context.applicationContext, appWidgetManager, appWidgetIds)
             } finally {
                 pendingResult.finish()
             }
         }
     }
 
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action == ACTION_CYCLE_BOOK) {
+            val widgetId = intent.getIntExtra(
+                AppWidgetManager.EXTRA_APPWIDGET_ID,
+                AppWidgetManager.INVALID_APPWIDGET_ID
+            )
+            if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
+
+            val pendingResult = goAsync()
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val appContext = context.applicationContext
+                    val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    val bookManager = BookManager(prefs)
+                    val books = bookManager.getBooks()
+                    if (books.size >= 2) {
+                        val currentId = prefs.getString(widgetBookKey(widgetId), null)
+                            ?: bookManager.getActiveBook().id
+                        val curIdx = books.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
+                        val nextBook = books[(curIdx + 1) % books.size]
+                        prefs.edit().putString(widgetBookKey(widgetId), nextBook.id).apply()
+                    }
+                    val manager = AppWidgetManager.getInstance(appContext)
+                    updateWidgets(appContext, manager, intArrayOf(widgetId))
+                } finally {
+                    pendingResult.finish()
+                }
+            }
+        }
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+        for (id in appWidgetIds) {
+            editor.remove(widgetBookKey(id))
+        }
+        editor.apply()
+    }
+
     companion object {
+        private const val PREFS_NAME = "gnucash_prefs"
+        private const val KEY_WIDGET_BOOK_PREFIX = "widget_book_id_"
+
         const val EXTRA_WIDGET_ACTION = "com.example.widget.EXTRA_WIDGET_ACTION"
+        const val EXTRA_WIDGET_BOOK_ID = "com.example.widget.EXTRA_WIDGET_BOOK_ID"
+
+        const val ACTION_CYCLE_BOOK = "com.example.widget.ACTION_CYCLE_BOOK"
+        const val ACTION_NEW_TXN = "new_transaction"
+        const val ACTION_SMART_INPUT = "smart_input"
+        const val ACTION_OPEN_REPORTS = "open_reports"
+        const val ACTION_OPEN_BOOK = "open_book"
+
+        // Legacy action names kept for backwards compatibility
         const val ACTION_VOICE_CAPTURE = "voice_capture"
         const val ACTION_WAKE_AI = "wake_ai"
+
+        private fun widgetBookKey(widgetId: Int): String = "$KEY_WIDGET_BOOK_PREFIX$widgetId"
 
         fun requestUpdate(context: Context) {
             val appContext = context.applicationContext
@@ -58,80 +115,133 @@ class GnuCashVoiceWidgetProvider : AppWidgetProvider() {
             if (ids.isEmpty()) return
 
             CoroutineScope(Dispatchers.IO).launch {
-                val dao = AppDatabase.getInstance(appContext).gnuCashDao()
-                val pendingMemos = dao.getVoiceMemosByStatus(VoiceMemoStatus.PENDING).size
-                val prefs = appContext.getSharedPreferences("gnucash_prefs", Context.MODE_PRIVATE)
-                val lang = AppLanguage.fromCode(prefs.getString("app_language", AppLanguage.TURKISH.code))
-                val views = buildRemoteViews(appContext, lang, pendingMemos)
-                for (id in ids) {
-                    manager.updateAppWidget(id, views)
+                runCatching {
+                    updateWidgets(appContext, manager, ids)
                 }
+            }
+        }
+
+        private suspend fun updateWidgets(
+            appContext: Context,
+            manager: AppWidgetManager,
+            widgetIds: IntArray
+        ) {
+            val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val lang = AppLanguage.fromCode(prefs.getString("app_language", AppLanguage.TURKISH.code))
+            val bookManager = BookManager(prefs)
+            val books = bookManager.getBooks()
+            val activeBook = bookManager.getActiveBook()
+
+            for (widgetId in widgetIds) {
+                val pinnedId = prefs.getString(widgetBookKey(widgetId), null)
+                val selectedBook = books.firstOrNull { it.id == pinnedId } ?: activeBook
+                val bookIndex = books.indexOfFirst { it.id == selectedBook.id }.coerceAtLeast(0)
+
+                val pendingCount = runCatching {
+                    val dao = AppDatabase.getInstance(appContext, selectedBook.dbName).gnuCashDao()
+                    val proposals = dao.getAllPendingProposals().size
+                    val memos = dao.getVoiceMemosByStatus(VoiceMemoStatus.PENDING).size
+                    proposals + memos
+                }.getOrDefault(0)
+
+                val views = buildRemoteViews(
+                    context = appContext,
+                    widgetId = widgetId,
+                    lang = lang,
+                    book = selectedBook,
+                    bookIndex = bookIndex,
+                    totalBooks = books.size,
+                    pendingCount = pendingCount
+                )
+                manager.updateAppWidget(widgetId, views)
             }
         }
 
         private fun buildRemoteViews(
             context: Context,
+            widgetId: Int,
             lang: AppLanguage,
-            pendingMemos: Int
+            book: LedgerBook,
+            bookIndex: Int,
+            totalBooks: Int,
+            pendingCount: Int
         ): RemoteViews {
-            val isTurkish = lang == AppLanguage.TURKISH
+            val isTr = lang == AppLanguage.TURKISH
             val views = RemoteViews(context.packageName, R.layout.widget_voice_entry)
 
-            val badgeText = if (isTurkish) {
-                if (pendingMemos > 0) "$pendingMemos giriş bekliyor" else "0ms TR/EN Akıllı Giriş"
+            // 1. Header: Book Name & Live Status Line
+            views.setTextViewText(R.id.widget_book_name, book.name)
+
+            val syncText = when {
+                book.isLinkedToFile && book.hasUnsyncedChanges ->
+                    if (isTr) "● Kaydedilmedi" else "● Unsynced"
+                book.isLinkedToFile ->
+                    if (isTr) "✓ Eşitli" else "✓ Synced"
+                else ->
+                    if (isTr) "Yerel" else "Local"
+            }
+            val pendingSuffix = if (pendingCount > 0) {
+                if (isTr) " · $pendingCount bekliyor" else " · $pendingCount pending"
+            } else ""
+            views.setTextViewText(
+                R.id.widget_status_line,
+                "${book.ledgerCurrency} · $syncText$pendingSuffix"
+            )
+
+            // 2. Book Switcher Pill (only shown when 2+ books exist)
+            if (totalBooks >= 2) {
+                views.setViewVisibility(R.id.widget_switch_book_button, View.VISIBLE)
+                views.setTextViewText(R.id.widget_book_index, "${bookIndex + 1}/$totalBooks")
+                val cycleIntent = Intent(context, GnuCashVoiceWidgetProvider::class.java).apply {
+                    action = ACTION_CYCLE_BOOK
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                }
+                val cyclePi = PendingIntent.getBroadcast(
+                    context,
+                    widgetId * 10 + 1,
+                    cycleIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                views.setOnClickPendingIntent(R.id.widget_switch_book_button, cyclePi)
             } else {
-                if (pendingMemos > 0) "$pendingMemos entries pending" else "0ms TR/EN Smart Entry"
-            }
-            val micLabel = if (isTurkish) "Hızlı Giriş" else "Quick Entry"
-            val entryLabel = if (pendingMemos > 0) {
-                "⚡ ($pendingMemos)"
-            } else if (isTurkish) {
-                "Giriş"
-            } else {
-                "Entry"
+                views.setViewVisibility(R.id.widget_switch_book_button, View.GONE)
             }
 
-            views.setTextViewText(R.id.widget_status_badge, badgeText)
-            views.setTextViewText(R.id.widget_mic_label, micLabel)
-            views.setTextViewText(R.id.widget_wake_ai_label, entryLabel)
-
-            // 1. Tap Mic Pill -> open directly into Voice AI & start listening immediately
-            val voiceIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                putExtra(EXTRA_WIDGET_ACTION, ACTION_VOICE_CAPTURE)
-            }
-            val voicePendingIntent = PendingIntent.getActivity(
-                context,
-                1001,
-                voiceIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            // 3. Action Labels
+            views.setTextViewText(
+                R.id.widget_new_txn_label,
+                if (isTr) "Yeni İşlem" else "New Txn"
             )
-            views.setOnClickPendingIntent(R.id.widget_mic_button, voicePendingIntent)
-
-            // 2. Tap Wake AI Pill -> open directly into Voice AI & wake Local LLM
-            val wakeIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                putExtra(EXTRA_WIDGET_ACTION, ACTION_WAKE_AI)
-            }
-            val wakePendingIntent = PendingIntent.getActivity(
-                context,
-                1002,
-                wakeIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            views.setTextViewText(
+                R.id.widget_smart_entry_label,
+                when {
+                    pendingCount > 0 && isTr -> "Hızlı ($pendingCount)"
+                    pendingCount > 0 -> "Smart ($pendingCount)"
+                    isTr -> "Hızlı Giriş"
+                    else -> "Smart Entry"
+                }
             )
-            views.setOnClickPendingIntent(R.id.widget_wake_ai_button, wakePendingIntent)
 
-            // 3. Tap Widget Header/Root -> open Voice AI inbox
-            val openIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            // 4. PendingIntents bound to THIS widget's selected bookId
+            fun activityPi(reqOffset: Int, widgetAction: String): PendingIntent {
+                val intent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra(EXTRA_WIDGET_ACTION, widgetAction)
+                    putExtra(EXTRA_WIDGET_BOOK_ID, book.id)
+                }
+                return PendingIntent.getActivity(
+                    context,
+                    widgetId * 10 + reqOffset,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
             }
-            val openPendingIntent = PendingIntent.getActivity(
-                context,
-                1003,
-                openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            views.setOnClickPendingIntent(R.id.widget_root, openPendingIntent)
+
+            views.setOnClickPendingIntent(R.id.widget_book_header, activityPi(2, ACTION_OPEN_BOOK))
+            views.setOnClickPendingIntent(R.id.widget_root, activityPi(2, ACTION_OPEN_BOOK))
+            views.setOnClickPendingIntent(R.id.widget_new_txn_button, activityPi(3, ACTION_NEW_TXN))
+            views.setOnClickPendingIntent(R.id.widget_smart_entry_button, activityPi(4, ACTION_SMART_INPUT))
+            views.setOnClickPendingIntent(R.id.widget_reports_button, activityPi(5, ACTION_OPEN_REPORTS))
 
             return views
         }
