@@ -775,14 +775,8 @@ private fun ReportLensBar(
         ) {
             tabs.forEach { (tab, label, icon) ->
                 val selected = selectedTab == tab
-                val bg by animateColorAsState(
-                    targetValue = if (selected) ForestGreenPrimary else Color.Transparent,
-                    label = "ReportLensBg"
-                )
-                val fg by animateColorAsState(
-                    targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                    label = "ReportLensFg"
-                )
+                val bg = if (selected) ForestGreenPrimary else Color.Transparent
+                val fg = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                 Column(
                     modifier = Modifier
                         .weight(1f)

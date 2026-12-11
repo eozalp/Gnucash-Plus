@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -229,7 +230,10 @@ fun AccountsScreen(
     LaunchedEffect(selectedTabIndex) {
         val target = selectedTabIndex.coerceIn(0, 2)
         if (pagerState.currentPage != target && !pagerState.isScrollInProgress) {
-            pagerState.animateScrollToPage(target)
+            pagerState.animateScrollToPage(
+                page = target,
+                animationSpec = tween(160, easing = AlvetakMotion.SnappyOut)
+            )
         }
     }
 
@@ -504,7 +508,10 @@ fun AccountsScreen(
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onSelectTab(index)
                                         coroutineScope.launch {
-                                            pagerState.animateScrollToPage(index)
+                                            pagerState.animateScrollToPage(
+                                                page = index,
+                                                animationSpec = tween(160, easing = AlvetakMotion.SnappyOut)
+                                            )
                                         }
                                     }
                                 },
@@ -655,7 +662,7 @@ fun AccountsScreen(
             } else {
                 HorizontalPager(
                     state = pagerState,
-                    beyondViewportPageCount = 0,
+                    beyondViewportPageCount = 1,
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
                     val pageAccounts = when (page) {
