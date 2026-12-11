@@ -1696,7 +1696,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         if (screen == AppScreen.SETTINGS || screen == AppScreen.SCHEDULED ||
             screen == AppScreen.AI_DIAGNOSTICS || screen == AppScreen.MCP_SERVER
         ) {
-            if (cur == AppScreen.ACCOUNTS || cur == AppScreen.TRANSACTIONS ||
+            if (cur == AppScreen.ACCOUNTS || cur == AppScreen.LEDGER ||
                 cur == AppScreen.REPORTS || cur == AppScreen.ACCOUNT_REGISTER
             ) {
                 screenBeforeSecondary = cur
@@ -1741,7 +1741,7 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         val curScreen = _currentScreen.value
         val current = _selectedAccountId.value
         if (curScreen != AppScreen.ACCOUNT_REGISTER) {
-            if (curScreen == AppScreen.ACCOUNTS || curScreen == AppScreen.TRANSACTIONS || curScreen == AppScreen.REPORTS) {
+            if (curScreen == AppScreen.ACCOUNTS || curScreen == AppScreen.LEDGER || curScreen == AppScreen.REPORTS) {
                 screenBeforeRegister = curScreen
             }
             _accountBackStack.value = emptyList()
