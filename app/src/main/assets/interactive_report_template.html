@@ -110,18 +110,29 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
 }
 .file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 
-/* Period strip */
+/* Period strip (mobile-friendly horizontal scroll strip) */
 .period-bar {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
   background: var(--s1); border: 1px solid var(--ol); border-radius: 14px; padding: 8px 10px; margin-bottom: 12px;
 }
+.period-presets {
+  display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none;
+  -webkit-overflow-scrolling: touch; flex: 1; min-width: 0; padding-bottom: 1px;
+}
+.period-presets::-webkit-scrollbar { display: none; }
 .p-btn {
   height: 30px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--ol);
-  background: transparent; color: var(--tx-v); font-size: 12px; font-weight: 600; cursor: pointer; transition: all .15s;
+  background: transparent; color: var(--tx-v); font-size: 12px; font-weight: 600; cursor: pointer;
+  transition: all .15s; white-space: nowrap; flex-shrink: 0;
 }
 .p-btn:hover { background: var(--s2); color: var(--tx); }
 .p-btn.active { background: var(--brand); border-color: transparent; color: #fff; }
-.p-dates { display: flex; align-items: center; gap: 5px; margin-left: auto; flex-wrap: wrap; }
+.p-dates { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.p-dates.mobile-collapsed { display: none; }
+@media (min-width: 720px) {
+  .p-dates.mobile-collapsed { display: flex; }
+  #btnToggleDates { display: none; }
+}
 .p-date-in {
   height: 30px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--ol);
   background: var(--s2); color: var(--tx); font-family: var(--mono); font-size: 11px;
@@ -203,16 +214,20 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
 }
 .chip.on { background: var(--brand-soft); border-color: var(--brand-hi); color: var(--brand-hi); }
 
-/* Breakdown bars */
+/* Breakdown bars — smart mobile wrapping */
 .rank-list { display: flex; flex-direction: column; gap: 6px; }
 .rank-row {
-  padding: 8px 10px; border-radius: 10px; background: var(--s2); cursor: pointer;
+  padding: 9px 11px; border-radius: 11px; background: var(--s2); cursor: pointer;
   transition: background .12s; display: flex; flex-direction: column; gap: 5px;
 }
 .rank-row:hover { background: var(--s3); }
-.rank-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.rank-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rank-amt { font-family: var(--mono); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.rank-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.rank-name {
+  font-size: 13px; font-weight: 600; line-height: 1.3;
+  white-space: normal; word-break: break-word; overflow-wrap: anywhere; flex: 1; min-width: 0;
+}
+.rank-path { font-size: 10.5px; color: var(--tx-v); line-height: 1.25; margin-top: 1px; white-space: normal; word-break: break-word; }
+.rank-amt { font-family: var(--mono); font-size: 12.5px; font-weight: 700; white-space: nowrap; text-align: right; flex-shrink: 0; }
 .rank-bar-bg { height: 6px; border-radius: 3px; background: var(--ol); overflow: hidden; }
 .rank-bar-fill { height: 100%; border-radius: 3px; }
 
@@ -221,21 +236,22 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
 @media (max-width: 780px) { .cmp-layout { grid-template-columns: 1fr; } }
 .cmp-side {
   background: var(--s2); border-radius: 12px; border: 1px solid var(--ol-v);
-  display: flex; flex-direction: column; max-height: 440px; overflow: hidden;
+  display: flex; flex-direction: column; max-height: 360px; overflow: hidden;
 }
 .cmp-side-head { padding: 8px; border-bottom: 1px solid var(--ol-v); display: flex; flex-direction: column; gap: 6px; }
 .cmp-list { overflow-y: auto; flex: 1; }
 .cmp-item {
-  display: flex; align-items: center; gap: 8px; padding: 7px 10px;
-  border-bottom: 1px solid var(--ol-v); cursor: pointer; font-size: 12px;
+  display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px;
+  border-bottom: 1px solid var(--ol-v); cursor: pointer; font-size: 12px; line-height: 1.3;
 }
 .cmp-item:hover { background: var(--ol-v); }
 .cmp-item.off { opacity: 0.45; }
-.cmp-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.cmp-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; margin-top: 4px; }
+.cmp-name { flex: 1; min-width: 0; white-space: normal; word-break: break-word; }
 
-/* Tables */
+/* Tables — zero horizontal scroll on mobile with clean wrapping */
 .tbl-wrap { overflow-x: auto; }
-.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tbl { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: auto; }
 .tbl th {
   text-align: left; padding: 10px 12px; font-size: 10.5px; font-weight: 700;
   text-transform: uppercase; letter-spacing: .4px; color: var(--tx-v); border-bottom: 1px solid var(--ol);
@@ -243,6 +259,62 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
 .tbl td { padding: 10px 12px; border-bottom: 1px solid var(--ol-v); vertical-align: middle; }
 .tbl tr:hover td { background: var(--ol-v); }
 .tbl .num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+.wrap-cell { white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
+.flow-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 3px; }
+.acct-pill {
+  display: inline-block; background: var(--s2); border: 1px solid var(--ol-v);
+  border-radius: 6px; padding: 2px 7px; font-size: 11.5px; font-weight: 500;
+  white-space: normal; word-break: break-word; max-width: 100%;
+}
+.arrow { color: var(--brand-hi); font-weight: 800; margin: 0 2px; }
+.mobile-sub { display: none; font-size: 11px; color: var(--tx-v); font-family: var(--mono); margin-top: 2px; }
+@media (max-width: 640px) {
+  .tbl th, .tbl td { padding: 9px 10px; }
+  .col-hide-sm { display: none !important; }
+  .mobile-sub { display: block; }
+  .txn-date-sm { font-size: 10.5px; color: var(--tx-v); font-family: var(--mono); margin-bottom: 2px; }
+}
+
+/* Fullscreen Chart Inspector */
+.fs-overlay {
+  position: fixed; inset: 0; z-index: 150; background: var(--bg);
+  display: flex; flex-direction: column;
+}
+.fs-overlay.hidden { display: none !important; }
+.fs-bar {
+  flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 12px; background: var(--s0); border-bottom: 1px solid var(--ol); flex-wrap: wrap;
+}
+.fs-title { font-size: 14px; font-weight: 700; min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fs-tools { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.fs-stage {
+  flex: 1; position: relative; overflow: hidden; background: var(--chart-bg);
+  touch-action: none; cursor: grab; user-select: none;
+}
+.fs-stage:active { cursor: grabbing; }
+.fs-stage canvas { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
+.fs-hint {
+  position: absolute; bottom: calc(12px + var(--sb)); left: 50%; transform: translateX(-50%);
+  background: rgba(16,22,18,0.82); color: #EEF2EF; border: 1px solid rgba(255,255,255,0.14);
+  padding: 5px 12px; border-radius: 20px; font-size: 11px; pointer-events: none; white-space: nowrap;
+}
+.zoom-pill {
+  display: inline-flex; align-items: center; gap: 2px; background: var(--s2);
+  border: 1px solid var(--ol); border-radius: 10px; padding: 2px;
+}
+.zoom-pill button {
+  height: 28px; min-width: 28px; padding: 0 7px; border: none; border-radius: 7px;
+  background: transparent; color: var(--tx); font-family: var(--mono); font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.zoom-pill button:hover { background: var(--s3); }
+.card-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.sankey-viewport {
+  position: relative; overflow: hidden; touch-action: none; cursor: grab;
+  background: var(--chart-bg); border: 1px solid var(--ol-v); border-radius: 12px;
+  min-height: 320px;
+}
+.sankey-viewport:active { cursor: grabbing; }
+.sankey-viewport canvas { display: block; transform-origin: 0 0; will-change: transform; }
 .badge {
   display: inline-block; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 6px;
   text-transform: uppercase; letter-spacing: .3px;
@@ -261,15 +333,10 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
 }
 .search-in:focus { border-color: var(--brand-hi); }
 .dup-banner {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
   padding: 9px 14px; background: var(--gold-soft); border-bottom: 1px solid rgba(223,143,53,0.3);
   color: var(--gold); font-size: 12.5px; font-weight: 600;
 }
-.acct-pill {
-  display: inline-block; background: var(--s2); border: 1px solid var(--ol-v);
-  border-radius: 6px; padding: 1px 7px; font-size: 11.5px; font-weight: 500;
-}
-.arrow { color: var(--brand-hi); font-weight: 800; margin: 0 5px; }
 
 /* Bottom Nav */
 .bottom-nav {
@@ -374,13 +441,16 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
     <div id="appBody" class="hidden">
       <!-- Period Bar -->
       <div class="period-bar">
-        <button class="p-btn" data-p="thisMonth" onclick="applyPreset('thisMonth')">Bu Ay</button>
-        <button class="p-btn" data-p="lastMonth" onclick="applyPreset('lastMonth')">Geçen Ay</button>
-        <button class="p-btn" data-p="last3" onclick="applyPreset('last3')">Son 3 Ay</button>
-        <button class="p-btn" data-p="last6" onclick="applyPreset('last6')">Son 6 Ay</button>
-        <button class="p-btn" data-p="thisYear" onclick="applyPreset('thisYear')">Bu Yıl</button>
-        <button class="p-btn" data-p="all" onclick="applyPreset('all')">Tümü</button>
-        <div class="p-dates">
+        <div class="period-presets">
+          <button class="p-btn" data-p="thisMonth" onclick="applyPreset('thisMonth')">Bu Ay</button>
+          <button class="p-btn" data-p="lastMonth" onclick="applyPreset('lastMonth')">Geçen Ay</button>
+          <button class="p-btn" data-p="last3" onclick="applyPreset('last3')">Son 3 Ay</button>
+          <button class="p-btn" data-p="last6" onclick="applyPreset('last6')">Son 6 Ay</button>
+          <button class="p-btn" data-p="thisYear" onclick="applyPreset('thisYear')">Bu Yıl</button>
+          <button class="p-btn" data-p="all" onclick="applyPreset('all')">Tümü</button>
+          <button class="p-btn" id="btnToggleDates" onclick="toggleMobileDates()">📅 Özel</button>
+        </div>
+        <div class="p-dates mobile-collapsed" id="periodDatesWrap">
           <input type="date" id="startDate" class="p-date-in" onchange="onCustomDate()">
           <span style="color:var(--tx-v)">→</span>
           <input type="date" id="endDate" class="p-date-in" onchange="onCustomDate()">
@@ -413,7 +483,10 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
         <div class="card">
           <div class="card-head">
             <div><div class="card-title"><span class="dot" style="background:var(--brand-hi)"></span>Gelir / Gider Şelalesi</div><div class="card-sub" id="subWaterfall">–</div></div>
-            <button class="icon-btn" onclick="downloadCanvasPng('cvWaterfall','selale')">PNG</button>
+            <div class="card-actions">
+              <button class="icon-btn" onclick="openFullscreenChart('cvWaterfall','Gelir / Gider Şelalesi','selale')" title="Tam Ekran İncele">⛶</button>
+              <button class="icon-btn" onclick="downloadCanvasPng('cvWaterfall','selale')">PNG</button>
+            </div>
           </div>
           <div class="card-body">
             <div class="chart-wrap"><canvas id="cvWaterfall"></canvas></div>
@@ -423,11 +496,19 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
 
         <div class="card">
           <div class="card-head">
-            <div><div class="card-title"><span class="dot" style="background:var(--gold)"></span>Para Akışı (Sankey)</div><div class="card-sub">Gelir kaynakları → Nakit Havuzu → Giderler &amp; Net Kâr</div></div>
-            <button class="icon-btn" onclick="downloadCanvasPng('cvSankey','para_akisi')">PNG</button>
+            <div><div class="card-title"><span class="dot" style="background:var(--gold)"></span>Para Akışı (Sankey)</div><div class="card-sub">Yakınlaştırın, sürükleyin veya tam ekranda inceleyin</div></div>
+            <div class="card-actions">
+              <div class="zoom-pill">
+                <button onclick="sankeyStepZoom(0.8)" title="Uzaklaştır">−</button>
+                <button id="sankeyZoomLbl" onclick="sankeyResetZoom()" title="Sıfırla">100%</button>
+                <button onclick="sankeyStepZoom(1.25)" title="Yakınlaştır">+</button>
+              </div>
+              <button class="icon-btn" onclick="openFullscreenChart('cvSankey','Para Akışı (Sankey)','para_akisi')" title="Tam Ekran İncele">⛶</button>
+              <button class="icon-btn" onclick="downloadCanvasPng('cvSankey','para_akisi')">PNG</button>
+            </div>
           </div>
           <div class="card-body">
-            <div class="chart-wrap"><canvas id="cvSankey"></canvas></div>
+            <div class="sankey-viewport" id="sankeyViewport"><canvas id="cvSankey"></canvas></div>
           </div>
         </div>
 
@@ -435,14 +516,20 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
           <div class="card">
             <div class="card-head">
               <div><div class="card-title"><span class="dot" style="background:var(--green)"></span>Aylık Gelir / Gider &amp; Net</div><div class="card-sub" id="subMonthly">–</div></div>
-              <button class="icon-btn" onclick="downloadCanvasPng('cvMonthly','aylik_trend')">PNG</button>
+              <div class="card-actions">
+                <button class="icon-btn" onclick="openFullscreenChart('cvMonthly','Aylık Gelir / Gider & Net','aylik_trend')" title="Tam Ekran İncele">⛶</button>
+                <button class="icon-btn" onclick="downloadCanvasPng('cvMonthly','aylik_trend')">PNG</button>
+              </div>
             </div>
             <div class="card-body"><div class="chart-wrap"><canvas id="cvMonthly"></canvas></div></div>
           </div>
           <div class="card">
             <div class="card-head">
               <div><div class="card-title"><span class="dot" style="background:var(--blue)"></span>Net Değer Gelişimi (Bilanço)</div><div class="card-sub">Dönem boyunca gerçek Varlık − Borç eğrisi</div></div>
-              <button class="icon-btn" onclick="downloadCanvasPng('cvNetWorth','net_deger')">PNG</button>
+              <div class="card-actions">
+                <button class="icon-btn" onclick="openFullscreenChart('cvNetWorth','Net Değer Gelişimi','net_deger')" title="Tam Ekran İncele">⛶</button>
+                <button class="icon-btn" onclick="downloadCanvasPng('cvNetWorth','net_deger')">PNG</button>
+              </div>
             </div>
             <div class="card-body"><div class="chart-wrap"><canvas id="cvNetWorth"></canvas></div></div>
           </div>
@@ -468,7 +555,10 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
           <div class="card">
             <div class="card-head">
               <div><div class="card-title"><span class="dot" style="background:var(--teal)"></span>Varlık &amp; Borç (Gerçek Bakiye)</div><div class="card-sub" id="subBalanceSheet">Bitiş tarihi itibarıyla</div></div>
-              <button class="icon-btn" onclick="downloadCanvasPng('cvAssets','varlik_dagilimi')">PNG</button>
+              <div class="card-actions">
+                <button class="icon-btn" onclick="openFullscreenChart('cvAssets','Varlık & Borç Dağılımı','varlik_dagilimi')" title="Tam Ekran İncele">⛶</button>
+                <button class="icon-btn" onclick="downloadCanvasPng('cvAssets','varlik_dagilimi')">PNG</button>
+              </div>
             </div>
             <div class="card-body">
               <div class="chart-wrap"><canvas id="cvAssets"></canvas></div>
@@ -483,6 +573,7 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
               <button class="p-btn active" data-cm="cumulative" onclick="setCmpMode('cumulative',this)">Kümülatif</button>
               <button class="p-btn" data-cm="monthly" onclick="setCmpMode('monthly',this)">Aylık</button>
               <button class="p-btn" data-cm="indexed" onclick="setCmpMode('indexed',this)">Endeks (%)</button>
+              <button class="icon-btn" onclick="openFullscreenChart('cvCompare','Hesap Karşılaştırması','karsilastirma')" title="Tam Ekran İncele">⛶</button>
               <button class="icon-btn" onclick="downloadCanvasPng('cvCompare','karsilastirma')">PNG</button>
             </div>
           </div>
@@ -511,7 +602,7 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
           </div>
           <div class="tbl-wrap">
             <table class="tbl">
-              <thead><tr><th>Hesap</th><th>Tür</th><th class="num">Kendi Dövizinde</th><th class="num" id="thBaseBal">Baz Bakiye</th></tr></thead>
+              <thead><tr><th>Hesap</th><th class="col-hide-sm">Tür</th><th class="num col-hide-sm">Kendi Dövizinde</th><th class="num" id="thBaseBal">Baz Bakiye</th></tr></thead>
               <tbody id="acctTableBody"></tbody>
             </table>
           </div>
@@ -541,7 +632,7 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
           </div>
           <div class="tbl-wrap">
             <table class="tbl">
-              <thead><tr><th style="width:94px">Tarih</th><th>Açıklama &amp; Akış</th><th style="width:82px">Tür</th><th class="num" style="width:120px">Tutar</th></tr></thead>
+              <thead><tr><th class="col-hide-sm" style="width:94px">Tarih</th><th>Açıklama &amp; Akış</th><th class="col-hide-sm" style="width:82px">Tür</th><th class="num" style="width:110px">Tutar</th></tr></thead>
               <tbody id="txnBody"></tbody>
             </table>
           </div>
@@ -570,6 +661,26 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
 </div>
 
 <div class="chart-tip" id="chartTip"></div>
+
+<!-- Fullscreen Chart Inspector (pinch-to-zoom, pan, live tooltips) -->
+<div class="fs-overlay hidden" id="fsOverlay">
+  <div class="fs-bar">
+    <div class="fs-title" id="fsTitle">Grafik İnceleme</div>
+    <div class="fs-tools">
+      <div class="zoom-pill">
+        <button onclick="fsStepZoom(0.8)" title="Uzaklaştır">−</button>
+        <button id="fsZoomLbl" onclick="fsResetView()" title="Sığdır">100%</button>
+        <button onclick="fsStepZoom(1.25)" title="Yakınlaştır">+</button>
+      </div>
+      <button class="icon-btn" onclick="fsDownloadPng()">PNG</button>
+      <button class="icon-btn primary" onclick="closeFullscreenChart()">Kapat ✕</button>
+    </div>
+  </div>
+  <div class="fs-stage" id="fsStage">
+    <canvas id="fsCanvas"></canvas>
+    <div class="fs-hint">İki parmakla yakınlaştır · Sürükle · Değer için dokun</div>
+  </div>
+</div>
 
 <div class="modal-bg hidden" id="txnModal" onclick="if(event.target===this)closeTxnModal()">
   <div class="modal-box">
@@ -841,6 +952,10 @@ function onCustomDate() {
   const e = document.getElementById('endDate').value;
   if (s && e && s <= e) setRange(s, e, null);
 }
+function toggleMobileDates() {
+  const wrap = document.getElementById('periodDatesWrap');
+  if (wrap) wrap.classList.toggle('mobile-collapsed');
+}
 function applyPreset(p) {
   if (!STATE.allDates.length) return;
   const minD = STATE.allDates[0], maxD = STATE.allDates[STATE.allDates.length - 1];
@@ -1094,12 +1209,14 @@ function bindCanvasTooltip(cv, id) {
   const tip = document.getElementById('chartTip');
   const handle = (clientX, clientY) => {
     const r = cv.getBoundingClientRect();
-    const x = clientX - r.left, y = clientY - r.top;
+    const scaleX = (parseFloat(cv.style.width) || r.width) / (r.width || 1);
+    const scaleY = (parseFloat(cv.style.height) || r.height) / (r.height || 1);
+    const x = (clientX - r.left) * scaleX, y = (clientY - r.top) * scaleY;
     const hit = (STATE.hitBoxes[id] || []).find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
     if (hit) {
       tip.innerHTML = hit.html;
       tip.style.display = 'block';
-      tip.style.left = Math.min(window.innerWidth - 250, clientX + 12) + 'px';
+      tip.style.left = Math.min(window.innerWidth - 250, Math.max(8, clientX + 12)) + 'px';
       tip.style.top = Math.max(10, clientY - 48) + 'px';
     } else {
       tip.style.display = 'none';
@@ -1226,7 +1343,12 @@ function renderSankey() {
   if (exps.length > 7) topExp.push({ name: 'Diğer Giderler', val: exps.slice(7).reduce((s, x) => s + x.val, 0) });
   if (M.net > 1) topExp.unshift({ name: 'Net Kâr (Tasarruf)', val: M.net, isNet: true });
 
-  const { ctx, W, H, C } = prepCanvas('cvSankey', 540, 320);
+  const sankeyH = Math.max(330, Math.max(topInc.length, topExp.length) * 44 + 60);
+  const { ctx, W, H, C } = prepCanvas('cvSankey', 580, sankeyH);
+  const svp = document.getElementById('sankeyViewport');
+  if (svp) svp.style.height = Math.min(440, sankeyH) + 'px';
+  bindSankeyZoom();
+  if (!SANKEY_CAM._inited) { SANKEY_CAM._inited = true; sankeyResetZoom(); } else { applySankeyTransform(); }
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
   const totalFlow = Math.max(M.totalInc, M.totalExp, 1);
   if (!topInc.length && !topExp.length) {
@@ -1392,10 +1514,11 @@ function renderBreakdown() {
   const col = isE ? 'var(--red)' : 'var(--green)';
   el.innerHTML = rows.slice(0, 14).map(r => {
     const pct = (r.val / total) * 100;
+    const parentSub = r.acc.fullPath !== r.acc.name ? `<div class="rank-path">${esc(r.acc.fullPath)}</div>` : '';
     return `<div class="rank-row" onclick="jumpToAccountLedger('${r.acc.id}')">
       <div class="rank-top">
-        <span class="rank-name" title="${esc(r.acc.fullPath)}">${esc(r.acc.name)}</span>
-        <span class="rank-amt" style="color:${col}">${fmtMoney(r.val)} <small style="color:var(--tx-v)">${pct.toFixed(1)}%</small></span>
+        <div style="flex:1;min-width:0"><div class="rank-name">${esc(r.acc.name)}</div>${parentSub}</div>
+        <span class="rank-amt" style="color:${col}">${fmtMoney(r.val)}<br><small style="color:var(--tx-v)">${pct.toFixed(1)}%</small></span>
       </div>
       <div class="rank-bar-bg"><div class="rank-bar-fill" style="width:${Math.max(2, pct)}%;background:${col}"></div></div>
     </div>`;
@@ -1465,8 +1588,8 @@ function renderCompareSidebar() {
     const on = STATE.cmpSelected.has(a.id);
     return `<div class="cmp-item ${on?'':'off'}" onclick="toggleCmpAcc('${a.id}')">
       <span class="cmp-dot" style="background:${STATE.cmpColors[a.id]}"></span>
-      <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(a.fullPath)}">${esc(a.name)}</span>
-      <span style="font-size:10px;color:var(--tx-v)">${TYPE_TR[a.type]||a.type}</span>
+      <span class="cmp-name" title="${esc(a.fullPath)}">${esc(a.name)}</span>
+      <span style="font-size:10px;color:var(--tx-v);flex-shrink:0">${TYPE_TR[a.type]||a.type}</span>
     </div>`;
   }).join('');
 }
@@ -1568,11 +1691,19 @@ function renderAccountTable() {
   document.getElementById('acctTableBody').innerHTML = rows.map(r => {
     const bCls = isInc(r.a.type) ? 'b-inc' : isExp(r.a.type) ? 'b-exp' : isAst(r.a.type) ? 'b-ast' : 'b-lia';
     const vCls = isInc(r.a.type) ? 'c-pos' : isExp(r.a.type) ? 'c-neg' : isAst(r.a.type) ? 'c-teal' : 'c-gold';
+    const nativeDiff = r.a.currency !== STATE.baseCurrency;
     return `<tr style="cursor:pointer" onclick="jumpToAccountLedger('${r.a.id}')">
-      <td><strong>${esc(r.a.name)}</strong><div style="font-size:11px;color:var(--tx-v)">${esc(r.a.fullPath)}</div></td>
-      <td><span class="badge ${bCls}">${TYPE_TR[r.a.type] || r.a.type}</span></td>
-      <td class="num">${fmtMoney(r.nat, r.a.currency)}</td>
-      <td class="num ${vCls}"><strong>${fmtMoney(r.base)}</strong></td>
+      <td class="wrap-cell">
+        <strong>${esc(r.a.name)}</strong>
+        <div style="font-size:11px;color:var(--tx-v)">${esc(r.a.fullPath)}</div>
+        <div class="mobile-sub"><span class="badge ${bCls}">${TYPE_TR[r.a.type] || r.a.type}</span></div>
+      </td>
+      <td class="col-hide-sm"><span class="badge ${bCls}">${TYPE_TR[r.a.type] || r.a.type}</span></td>
+      <td class="num col-hide-sm">${fmtMoney(r.nat, r.a.currency)}</td>
+      <td class="num ${vCls}">
+        <strong>${fmtMoney(r.base)}</strong>
+        ${nativeDiff ? `<div class="mobile-sub">${fmtMoney(r.nat, r.a.currency)}</div>` : ''}
+      </td>
     </tr>`;
   }).join('');
 }
@@ -1627,12 +1758,16 @@ function renderLedgerTable() {
     const bCls = r.kind === 'INCOME' ? 'b-inc' : r.kind === 'EXPENSE' ? 'b-exp' : 'b-ast';
     const bTxt = r.kind === 'INCOME' ? 'Gelir' : r.kind === 'EXPENSE' ? 'Gider' : 'Transfer';
     const aCls = r.kind === 'INCOME' ? 'c-pos' : r.kind === 'EXPENSE' ? 'c-neg' : 'c-blu';
-    const flow = `<span class="acct-pill">${esc(r.froms[0] || '—')}</span><span class="arrow">→</span><span class="acct-pill">${esc(r.tos[0] || '—')}</span>` +
-      (r.t.splits.length > 2 ? ` <span class="badge b-eqt">+${r.t.splits.length - 2}</span>` : '');
+    const flow = `<div class="flow-wrap"><span class="acct-pill">${esc(r.froms[0] || '—')}</span><span class="arrow">→</span><span class="acct-pill">${esc(r.tos[0] || '—')}</span>` +
+      (r.t.splits.length > 2 ? `<span class="badge b-eqt">+${r.t.splits.length - 2}</span>` : '') + `</div>`;
     return `<tr style="cursor:pointer" onclick="openTxnModal(${r.idx})">
-      <td style="font-family:var(--mono);font-size:11.5px;color:var(--tx-v);white-space:nowrap">${trDate(r.t.date)}</td>
-      <td><div style="font-weight:600;margin-bottom:3px">${esc(r.t.desc || '(Açıklamasız)')}</div><div>${flow}</div></td>
-      <td><span class="badge ${bCls}">${bTxt}</span></td>
+      <td class="col-hide-sm" style="font-family:var(--mono);font-size:11.5px;color:var(--tx-v);white-space:nowrap">${trDate(r.t.date)}</td>
+      <td class="wrap-cell">
+        <div class="mobile-sub txn-date-sm">${trDate(r.t.date)} · <span class="badge ${bCls}">${bTxt}</span></div>
+        <div style="font-weight:600;line-height:1.3">${esc(r.t.desc || '(Açıklamasız)')}</div>
+        ${flow}
+      </td>
+      <td class="col-hide-sm"><span class="badge ${bCls}">${bTxt}</span></td>
       <td class="num ${aCls}"><strong>${fmtMoney(r.amtBase)}</strong></td>
     </tr>`;
   }).join('');
@@ -1662,6 +1797,257 @@ function openTxnModal(idx) {
   document.getElementById('txnModal').classList.remove('hidden');
 }
 function closeTxnModal() { document.getElementById('txnModal').classList.add('hidden'); }
+
+// ── Inline Sankey Pinch-to-Zoom & Drag-Pan ──
+const SANKEY_CAM = { scale: 1, x: 0, y: 0, bound: false };
+function applySankeyTransform() {
+  const cv = document.getElementById('cvSankey');
+  if (!cv) return;
+  cv.style.transform = `translate(${SANKEY_CAM.x}px, ${SANKEY_CAM.y}px) scale(${SANKEY_CAM.scale})`;
+  const lbl = document.getElementById('sankeyZoomLbl');
+  if (lbl) lbl.textContent = Math.round(SANKEY_CAM.scale * 100) + '%';
+}
+function sankeyStepZoom(factor) {
+  const vp = document.getElementById('sankeyViewport');
+  const cx = vp ? vp.clientWidth / 2 : 200, cy = vp ? vp.clientHeight / 2 : 160;
+  const ns = Math.max(0.6, Math.min(4.0, SANKEY_CAM.scale * factor));
+  const ratio = ns / SANKEY_CAM.scale;
+  SANKEY_CAM.x = cx - (cx - SANKEY_CAM.x) * ratio;
+  SANKEY_CAM.y = cy - (cy - SANKEY_CAM.y) * ratio;
+  SANKEY_CAM.scale = ns;
+  applySankeyTransform();
+}
+function sankeyResetZoom() {
+  const vp = document.getElementById('sankeyViewport');
+  const cv = document.getElementById('cvSankey');
+  if (vp && cv) {
+    const cw = parseFloat(cv.style.width) || vp.clientWidth;
+    const fit = Math.min(1, vp.clientWidth / cw);
+    SANKEY_CAM.scale = fit;
+    SANKEY_CAM.x = Math.max(0, (vp.clientWidth - cw * fit) / 2);
+    SANKEY_CAM.y = 0;
+  } else {
+    SANKEY_CAM.scale = 1; SANKEY_CAM.x = 0; SANKEY_CAM.y = 0;
+  }
+  applySankeyTransform();
+}
+function bindSankeyZoom() {
+  const vp = document.getElementById('sankeyViewport');
+  if (!vp || SANKEY_CAM.bound) return;
+  SANKEY_CAM.bound = true;
+  let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0, pinch = null;
+
+  vp.addEventListener('wheel', e => {
+    e.preventDefault();
+    const r = vp.getBoundingClientRect();
+    const mx = e.clientX - r.left, my = e.clientY - r.top;
+    const f = e.deltaY < 0 ? 1.12 : 0.89;
+    const ns = Math.max(0.6, Math.min(4.0, SANKEY_CAM.scale * f));
+    const ratio = ns / SANKEY_CAM.scale;
+    SANKEY_CAM.x = mx - (mx - SANKEY_CAM.x) * ratio;
+    SANKEY_CAM.y = my - (my - SANKEY_CAM.y) * ratio;
+    SANKEY_CAM.scale = ns;
+    applySankeyTransform();
+  }, { passive: false });
+
+  vp.addEventListener('mousedown', e => { dragging = true; sx = e.clientX; sy = e.clientY; ox = SANKEY_CAM.x; oy = SANKEY_CAM.y; });
+  window.addEventListener('mousemove', e => { if (!dragging) return; SANKEY_CAM.x = ox + (e.clientX - sx); SANKEY_CAM.y = oy + (e.clientY - sy); applySankeyTransform(); });
+  window.addEventListener('mouseup', () => { dragging = false; });
+
+  vp.addEventListener('touchstart', e => {
+    if (e.touches.length === 1) {
+      dragging = true; pinch = null;
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+      ox = SANKEY_CAM.x; oy = SANKEY_CAM.y;
+    } else if (e.touches.length === 2) {
+      dragging = false;
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const r = vp.getBoundingClientRect();
+      pinch = {
+        dist: Math.hypot(dx, dy) || 1,
+        scale: SANKEY_CAM.scale, x: SANKEY_CAM.x, y: SANKEY_CAM.y,
+        cx: (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left,
+        cy: (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top
+      };
+    }
+  }, { passive: true });
+  vp.addEventListener('touchmove', e => {
+    if (e.touches.length === 1 && dragging) {
+      e.preventDefault();
+      SANKEY_CAM.x = ox + (e.touches[0].clientX - sx);
+      SANKEY_CAM.y = oy + (e.touches[0].clientY - sy);
+      applySankeyTransform();
+    } else if (e.touches.length === 2 && pinch) {
+      e.preventDefault();
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy) || 1;
+      const ns = Math.max(0.6, Math.min(4.0, pinch.scale * (dist / pinch.dist)));
+      const ratio = ns / pinch.scale;
+      SANKEY_CAM.x = pinch.cx - (pinch.cx - pinch.x) * ratio;
+      SANKEY_CAM.y = pinch.cy - (pinch.cy - pinch.y) * ratio;
+      SANKEY_CAM.scale = ns;
+      applySankeyTransform();
+    }
+  }, { passive: false });
+  vp.addEventListener('touchend', () => { dragging = false; pinch = null; });
+}
+
+// ── Fullscreen Interactive Chart Inspector (all charts) ──
+const FS = { srcId: null, slug: 'chart', scale: 1, x: 0, y: 0, w: 0, h: 0, bound: false };
+function applyFsTransform() {
+  const cv = document.getElementById('fsCanvas');
+  if (!cv) return;
+  cv.style.transform = `translate(${FS.x}px, ${FS.y}px) scale(${FS.scale})`;
+  const lbl = document.getElementById('fsZoomLbl');
+  if (lbl) lbl.textContent = Math.round(FS.scale * 100) + '%';
+}
+function fsResetView() {
+  const stage = document.getElementById('fsStage');
+  if (!stage || !FS.w || !FS.h) return;
+  const sw = stage.clientWidth, sh = stage.clientHeight;
+  const fit = Math.min((sw - 16) / FS.w, (sh - 24) / FS.h, 2.2);
+  FS.scale = Math.max(0.4, fit);
+  FS.x = (sw - FS.w * FS.scale) / 2;
+  FS.y = (sh - FS.h * FS.scale) / 2;
+  applyFsTransform();
+}
+function fsStepZoom(factor) {
+  const stage = document.getElementById('fsStage');
+  const cx = stage ? stage.clientWidth / 2 : 200, cy = stage ? stage.clientHeight / 2 : 200;
+  const ns = Math.max(0.4, Math.min(5.0, FS.scale * factor));
+  const ratio = ns / FS.scale;
+  FS.x = cx - (cx - FS.x) * ratio;
+  FS.y = cy - (cy - FS.y) * ratio;
+  FS.scale = ns;
+  applyFsTransform();
+}
+function openFullscreenChart(srcCanvasId, title, slug) {
+  const src = document.getElementById(srcCanvasId);
+  const ov = document.getElementById('fsOverlay');
+  const dst = document.getElementById('fsCanvas');
+  if (!src || !ov || !dst) return;
+  FS.srcId = srcCanvasId;
+  FS.slug = slug || 'grafik';
+  FS.w = parseFloat(src.style.width) || src.width;
+  FS.h = parseFloat(src.style.height) || src.height;
+  dst.width = src.width;
+  dst.height = src.height;
+  dst.style.width = FS.w + 'px';
+  dst.style.height = FS.h + 'px';
+  dst.getContext('2d').drawImage(src, 0, 0);
+  document.getElementById('fsTitle').textContent = title;
+  ov.classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+  bindFsEvents();
+  requestAnimationFrame(() => fsResetView());
+}
+function closeFullscreenChart() {
+  document.getElementById('fsOverlay')?.classList.add('hidden');
+  document.getElementById('chartTip').style.display = 'none';
+  document.body.style.overflow = '';
+}
+function fsDownloadPng() {
+  if (FS.srcId) downloadCanvasPng(FS.srcId, FS.slug);
+}
+function bindFsEvents() {
+  const stage = document.getElementById('fsStage');
+  if (!stage || FS.bound) return;
+  FS.bound = true;
+  let dragging = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0, pinch = null, lastTap = 0;
+
+  function inspectPoint(clientX, clientY) {
+    const tip = document.getElementById('chartTip');
+    if (!FS.srcId) return;
+    const r = stage.getBoundingClientRect();
+    const x = (clientX - r.left - FS.x) / FS.scale;
+    const y = (clientY - r.top - FS.y) / FS.scale;
+    const hit = (STATE.hitBoxes[FS.srcId] || []).find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+    if (hit) {
+      tip.innerHTML = hit.html;
+      tip.style.display = 'block';
+      tip.style.left = Math.min(window.innerWidth - 250, Math.max(8, clientX + 12)) + 'px';
+      tip.style.top = Math.max(60, clientY - 56) + 'px';
+    } else {
+      tip.style.display = 'none';
+    }
+  }
+
+  stage.addEventListener('wheel', e => {
+    e.preventDefault();
+    const r = stage.getBoundingClientRect();
+    const mx = e.clientX - r.left, my = e.clientY - r.top;
+    const f = e.deltaY < 0 ? 1.14 : 0.88;
+    const ns = Math.max(0.4, Math.min(5.0, FS.scale * f));
+    const ratio = ns / FS.scale;
+    FS.x = mx - (mx - FS.x) * ratio;
+    FS.y = my - (my - FS.y) * ratio;
+    FS.scale = ns;
+    applyFsTransform();
+  }, { passive: false });
+
+  stage.addEventListener('mousedown', e => { dragging = true; moved = false; sx = e.clientX; sy = e.clientY; ox = FS.x; oy = FS.y; });
+  window.addEventListener('mousemove', e => {
+    if (!dragging) return;
+    if (Math.hypot(e.clientX - sx, e.clientY - sy) > 4) moved = true;
+    FS.x = ox + (e.clientX - sx); FS.y = oy + (e.clientY - sy);
+    applyFsTransform();
+  });
+  window.addEventListener('mouseup', e => {
+    if (dragging && !moved) inspectPoint(e.clientX, e.clientY);
+    dragging = false;
+  });
+
+  stage.addEventListener('touchstart', e => {
+    if (e.touches.length === 1) {
+      dragging = true; moved = false; pinch = null;
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+      ox = FS.x; oy = FS.y;
+    } else if (e.touches.length === 2) {
+      dragging = false;
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const r = stage.getBoundingClientRect();
+      pinch = {
+        dist: Math.hypot(dx, dy) || 1,
+        scale: FS.scale, x: FS.x, y: FS.y,
+        cx: (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left,
+        cy: (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top
+      };
+    }
+  }, { passive: true });
+  stage.addEventListener('touchmove', e => {
+    if (e.touches.length === 1 && dragging) {
+      e.preventDefault();
+      if (Math.hypot(e.touches[0].clientX - sx, e.touches[0].clientY - sy) > 6) moved = true;
+      FS.x = ox + (e.touches[0].clientX - sx);
+      FS.y = oy + (e.touches[0].clientY - sy);
+      applyFsTransform();
+    } else if (e.touches.length === 2 && pinch) {
+      e.preventDefault();
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy) || 1;
+      const ns = Math.max(0.4, Math.min(5.0, pinch.scale * (dist / pinch.dist)));
+      const ratio = ns / pinch.scale;
+      FS.x = pinch.cx - (pinch.cx - pinch.x) * ratio;
+      FS.y = pinch.cy - (pinch.cy - pinch.y) * ratio;
+      FS.scale = ns;
+      applyFsTransform();
+    }
+  }, { passive: false });
+  stage.addEventListener('touchend', e => {
+    if (dragging && !moved && e.changedTouches.length === 1) {
+      const now = Date.now();
+      const t = e.changedTouches[0];
+      if (now - lastTap < 280) { fsResetView(); lastTap = 0; }
+      else { inspectPoint(t.clientX, t.clientY); lastTap = now; }
+    }
+    dragging = false; pinch = null;
+  });
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') closeFullscreenChart(); });
+}
 
 // ── Exports: Chart PNG, Summary Card PNG, Raw .gnucash ──
 function downloadCanvasPng(canvasId, slug) {
@@ -1748,7 +2134,10 @@ let _rt = null;
 window.addEventListener('resize', () => {
   if (!STATE.lastMetrics) return;
   clearTimeout(_rt);
-  _rt = setTimeout(() => { renderOverviewCharts(); renderAssetsChart(); renderCompareChart(); }, 160);
+  _rt = setTimeout(() => {
+    renderOverviewCharts(); renderAssetsChart(); renderCompareChart();
+    if (!document.getElementById('fsOverlay')?.classList.contains('hidden')) fsResetView();
+  }, 160);
 });
 </script>
 </body>
