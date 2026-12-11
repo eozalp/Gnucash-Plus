@@ -2281,6 +2281,9 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                 val targetRepo = if (openAsNewBook) openRepoForBook(targetBook) else repository
 
                 val effectiveMode = if (openAsNewBook) ImportMode.REPLACE_LEDGER else mode
+                val isMergingSameLinkedUri = !openAsNewBook &&
+                    effectiveMode == ImportMode.MERGE_LEDGER &&
+                    targetBook.linkedFileUri == uri.toString()
                 val isMutatingExistingBook = !openAsNewBook || reusableLinkedBook != null
 
                 // Always save a verified PRE_IMPORT local snapshot before replacing or merging any existing book

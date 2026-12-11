@@ -336,8 +336,8 @@ class GnuCashRepository(
             }
         }
 
-        val validTxnIds = txnsWithSplits.mapTo(HashSet(txnsWithSplits.size)) { it.id }
-        val validSplits = book.splits.filter { it.transactionId in validTxnIds }
+        val validImportedTxnIds = txnsWithSplits.mapTo(HashSet(txnsWithSplits.size)) { it.id }
+        val validSplits = book.splits.filter { it.transactionId in validImportedTxnIds }
         val droppedSplitsCount = (book.splits.size - validSplits.size).coerceAtLeast(0)
 
         if (db != null) {
@@ -1517,17 +1517,15 @@ class GnuCashRepository(
         onProgress?.invoke(ExportProgressUpdate(ExportPhase.LOADING, 0.05f))
 
         // Read a single consistent SQLite snapshot so concurrent writes never produce a torn export
-        val snapshotBlock: suspend () -> Triple<List<AccountEntity>, List<TransactionEntity>, Pair<List<SplitEntity>, List<ExportPriceEntry>>> = {
-            val accs = dao.getAllAccounts()
-            val txns = dao.getAllTransactions()
-            val spls = dao.getAllSplits()
-            val prices = resolveExportPrices()
-            Triple(accs, txns, spls to prices)
-        }
+        suspend fun loadSnapshot() = Triple(
+            dao.getAllAccounts(),
+            dao.getAllTransactions(),
+            dao.getAllSplits() to resolveExportPrices()
+        )
         val (accountsList, allTransactions, splitsAndPrices) = if (db != null) {
-            db.withTransaction { snapshotBlock() }
+            db.withTransaction { loadSnapshot() }
         } else {
-            snapshotBlock()
+            loadSnapshot()
         }
         val accountsById = accountsList.associateBy { it.id }
         val transactions = filterTransactionsForExport(allTransactions, sinceTimestampMs)
@@ -1629,17 +1627,15 @@ class GnuCashRepository(
         sinceTimestampMs: Long? = null
     ): ExportPreviewResult = withContext(Dispatchers.IO) {
         // Read a single consistent SQLite snapshot so concurrent writes never produce a torn export
-        val snapshotBlock: suspend () -> Triple<List<AccountEntity>, List<TransactionEntity>, Pair<List<SplitEntity>, List<ExportPriceEntry>>> = {
-            val accs = dao.getAllAccounts()
-            val txns = dao.getAllTransactions()
-            val spls = dao.getAllSplits()
-            val prices = resolveExportPrices()
-            Triple(accs, txns, spls to prices)
-        }
+        suspend fun loadSnapshot() = Triple(
+            dao.getAllAccounts(),
+            dao.getAllTransactions(),
+            dao.getAllSplits() to resolveExportPrices()
+        )
         val (accountsList, allTransactions, splitsAndPrices) = if (db != null) {
-            db.withTransaction { snapshotBlock() }
+            db.withTransaction { loadSnapshot() }
         } else {
-            snapshotBlock()
+            loadSnapshot()
         }
         val accountsById = accountsList.associateBy { it.id }
         val transactions = filterTransactionsForExport(allTransactions, sinceTimestampMs)
