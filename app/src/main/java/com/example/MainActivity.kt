@@ -495,13 +495,25 @@ class MainActivity : ComponentActivity() {
                                                     )
                                                 }
                                             ) { mainTabPadding ->
-                                                Box(
+                                                AnimatedContent(
+                                                    targetState = lastMainTabScreen,
                                                     modifier = Modifier
                                                         .fillMaxSize()
                                                         .padding(mainTabPadding)
-                                                        .consumeWindowInsets(mainTabPadding)
-                                                ) {
-                                                    val tabScreen = lastMainTabScreen
+                                                        .consumeWindowInsets(mainTabPadding),
+                                                    transitionSpec = {
+                                                        fun tabOrder(screen: AppScreen): Int = when (screen) {
+                                                            AppScreen.ACCOUNTS -> 0
+                                                            AppScreen.LEDGER -> 1
+                                                            AppScreen.REPORTS -> 2
+                                                            else -> 0
+                                                        }
+                                                        AlvetakMotion.tabSlideTransition(
+                                                            forward = tabOrder(targetState) >= tabOrder(initialState)
+                                                        )
+                                                    },
+                                                    label = "MainTabTransition"
+                                                ) { tabScreen ->
                                                     when (tabScreen) {
                                                         AppScreen.ACCOUNTS -> {
                                                             AccountsTabRoute(

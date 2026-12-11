@@ -23,12 +23,16 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -83,7 +87,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.unit.lerp
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -204,18 +212,64 @@ fun AccountsScreen(
         flatAccounts.groupingBy { it.parentId }.eachCount()
     }
 
-    val displayedAccounts = remember(
-        accountsTree,
+    val pagerState = rememberPagerState(
+        initialPage = selectedTabIndex.coerceIn(0, 2),
+        pageCount = { 3 }
+    )
+    val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.collect { settled ->
+            if (settled != selectedTabIndex) {
+                onSelectTab(settled)
+            }
+        }
+    }
+
+    LaunchedEffect(selectedTabIndex) {
+        val target = selectedTabIndex.coerceIn(0, 2)
+        if (pagerState.currentPage != target && !pagerState.isScrollInProgress) {
+            pagerState.animateScrollToPage(target)
+        }
+    }
+
+    fun applyVisibilityFilter(list: List<Account>): List<Account> =
+        if (hideZeroOrHidden) {
+            list.filter { acc ->
+                !acc.isHidden && (acc.totalBalanceCents != 0L || acc.totalBalanceBaseCents != 0L || (childCountMap[acc.id] ?: 0) > 0)
+            }
+        } else {
+            list.filter { !it.isHidden }
+        }
+
+    val recentAccounts = remember(flatAccounts, accountLastUsedMap, hideZeroOrHidden, childCountMap) {
+        val used = flatAccounts
+            .filter { !it.isPlaceholder && accountLastUsedMap.containsKey(it.id) }
+            .sortedByDescending { accountLastUsedMap[it.id] ?: 0L }
+        val base = if (used.isNotEmpty()) used else flatAccounts.filter { !it.isPlaceholder }.take(15)
+        applyVisibilityFilter(base)
+    }
+
+    val allTabAccounts = remember(accountsTree, hideZeroOrHidden, childCountMap) {
+        applyVisibilityFilter(accountsTree.sortedBy { it.name.lowercase() })
+    }
+
+    val favoriteAccounts = remember(flatAccounts, hideZeroOrHidden, childCountMap) {
+        applyVisibilityFilter(flatAccounts.filter { it.isFavorite }.sortedBy { it.name.lowercase() })
+    }
+
+    val searchAccounts = remember(
         flatAccounts,
-        accountLastUsedMap,
-        selectedTabIndex,
         searchQuery,
         isSearchActive,
         hideZeroOrHidden,
-        parentNameMap
+        fullPathMap,
+        childCountMap
     ) {
-        val baseList = when {
-            isSearchActive && searchQuery.isNotBlank() -> {
+        if (!isSearchActive) {
+            emptyList()
+        } else {
+            val base = if (searchQuery.isNotBlank()) {
                 val queryTokens = AccountSearchUtils.tokenizeQuery(searchQuery)
                 flatAccounts.filter { acc ->
                     AccountSearchUtils.matchesAccountTokens(
@@ -225,30 +279,10 @@ fun AccountsScreen(
                         typeLabel = strings.accountTypeName(acc.type)
                     )
                 }.sortedBy { it.name.lowercase() }
-            }
-            selectedTabIndex == 0 -> {
-                val used = flatAccounts
-                    .filter { !it.isPlaceholder && accountLastUsedMap.containsKey(it.id) }
-                    .sortedByDescending { accountLastUsedMap[it.id] ?: 0L }
-                if (used.isNotEmpty()) used
-                else flatAccounts.filter { !it.isPlaceholder }.take(15)
-            }
-            selectedTabIndex == 2 -> {
-                flatAccounts
-                    .filter { it.isFavorite }
-                    .sortedBy { it.name.lowercase() }
-            }
-            else -> {
+            } else {
                 accountsTree.sortedBy { it.name.lowercase() }
             }
-        }
-
-        if (hideZeroOrHidden) {
-            baseList.filter { acc ->
-                !acc.isHidden && (acc.totalBalanceCents != 0L || acc.totalBalanceBaseCents != 0L || (childCountMap[acc.id] ?: 0) > 0)
-            }
-        } else {
-            baseList.filter { !it.isHidden }
+            applyVisibilityFilter(base)
         }
     }
 
@@ -431,13 +465,29 @@ fun AccountsScreen(
                         listOf("RECENT", "ALL", "FAVORITES")
                     }
                     TabRow(
-                        selectedTabIndex = selectedTabIndex,
+                        selectedTabIndex = pagerState.currentPage,
                         containerColor = GnuCashGreen,
                         contentColor = Color.White,
                         indicator = { tabPositions ->
-                            if (selectedTabIndex in tabPositions.indices) {
+                            val currentIdx = pagerState.currentPage
+                            val offset = pagerState.currentPageOffsetFraction
+                            if (currentIdx in tabPositions.indices) {
+                                val currentTab = tabPositions[currentIdx]
+                                val targetIdx = when {
+                                    offset > 0f && currentIdx + 1 < tabPositions.size -> currentIdx + 1
+                                    offset < 0f && currentIdx - 1 >= 0 -> currentIdx - 1
+                                    else -> currentIdx
+                                }
+                                val targetTab = tabPositions[targetIdx]
+                                val fraction = kotlin.math.abs(offset).coerceIn(0f, 1f)
+                                val indicatorLeft = lerp(currentTab.left, targetTab.left, fraction)
+                                val indicatorWidth = lerp(currentTab.width, targetTab.width, fraction)
                                 TabRowDefaults.SecondaryIndicator(
-                                    modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTabIndex]),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .wrapContentSize(Alignment.BottomStart)
+                                        .offset(x = indicatorLeft)
+                                        .width(indicatorWidth),
                                     height = 3.dp,
                                     color = GnuCashOrange
                                 )
@@ -446,13 +496,16 @@ fun AccountsScreen(
                         divider = {}
                     ) {
                         tabTitles.forEachIndexed { index, title ->
-                            val selected = selectedTabIndex == index
+                            val selected = pagerState.currentPage == index
                             Tab(
                                 selected = selected,
                                 onClick = {
-                                    if (!selected) {
+                                    if (pagerState.currentPage != index) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onSelectTab(index)
+                                        coroutineScope.launch {
+                                            pagerState.animateScrollToPage(index)
+                                        }
                                     }
                                 },
                                 modifier = Modifier.testTag("accounts_tab_$index"),
@@ -569,41 +622,22 @@ fun AccountsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            val activeTab = if (isSearchActive) -1 else selectedTabIndex
-            if (displayedAccounts.isEmpty() && activeTab == -1) {
-                EmptyAccountsState(activeTab = activeTab, isTr = isTr, noMatchingLabel = strings.noMatchingAccounts)
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 92.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (displayedAccounts.isEmpty()) {
-                        item(key = "empty_tab_state", contentType = "empty_state") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 48.dp)
-                            ) {
-                                EmptyAccountsState(
-                                    activeTab = activeTab,
-                                    isTr = isTr,
-                                    noMatchingLabel = strings.noMatchingAccounts
-                                )
-                            }
-                        }
-                    } else {
+            if (isSearchActive) {
+                if (searchAccounts.isEmpty()) {
+                    EmptyAccountsState(activeTab = -1, isTr = isTr, noMatchingLabel = strings.noMatchingAccounts)
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 92.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         items(
-                            items = displayedAccounts,
+                            items = searchAccounts,
                             key = { it.id },
                             contentType = { "account_card" }
                         ) { account ->
                             val subCount = childCountMap[account.id] ?: account.subAccounts.size
-                            val showPathSubtitle = activeTab == -1 || activeTab == 0 || activeTab == 2
-                            val pathParent = if (showPathSubtitle) {
-                                fullPathMap[account.id]?.substringBeforeLast(":", "")?.takeIf { it.isNotBlank() }
-                            } else null
-
+                            val pathParent = fullPathMap[account.id]?.substringBeforeLast(":", "")?.takeIf { it.isNotBlank() }
                             GnuCashAccountCard(
                                 account = account,
                                 subAccountCount = subCount,
@@ -615,6 +649,63 @@ fun AccountsScreen(
                                 onEdit = { accountToEdit = account },
                                 onDelete = { accountToDelete = account }
                             )
+                        }
+                    }
+                }
+            } else {
+                HorizontalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 1,
+                    modifier = Modifier.fillMaxSize()
+                ) { page ->
+                    val pageAccounts = when (page) {
+                        0 -> recentAccounts
+                        2 -> favoriteAccounts
+                        else -> allTabAccounts
+                    }
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 92.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (pageAccounts.isEmpty()) {
+                            item(key = "empty_tab_state_$page", contentType = "empty_state") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 48.dp)
+                                ) {
+                                    EmptyAccountsState(
+                                        activeTab = page,
+                                        isTr = isTr,
+                                        noMatchingLabel = strings.noMatchingAccounts
+                                    )
+                                }
+                            }
+                        } else {
+                            items(
+                                items = pageAccounts,
+                                key = { it.id },
+                                contentType = { "account_card" }
+                            ) { account ->
+                                val subCount = childCountMap[account.id] ?: account.subAccounts.size
+                                val showPathSubtitle = page == 0 || page == 2
+                                val pathParent = if (showPathSubtitle) {
+                                    fullPathMap[account.id]?.substringBeforeLast(":", "")?.takeIf { it.isNotBlank() }
+                                } else null
+
+                                GnuCashAccountCard(
+                                    account = account,
+                                    subAccountCount = subCount,
+                                    parentPathSubtitle = pathParent,
+                                    baseCurrency = baseCurrency,
+                                    onClick = { onOpenAccountRegister(account.id) },
+                                    onToggleFavorite = { onToggleFavorite(account.id, !account.isFavorite) },
+                                    onQuickAddTransaction = { onQuickAddTransaction(account.id) },
+                                    onEdit = { accountToEdit = account },
+                                    onDelete = { accountToDelete = account }
+                                )
+                            }
                         }
                     }
                 }
