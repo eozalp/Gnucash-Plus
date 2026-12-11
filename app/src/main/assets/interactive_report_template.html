@@ -65,18 +65,24 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
   position: sticky; top: 0; z-index: 30;
   min-height: var(--top-h); background: var(--s0); border-bottom: 1px solid var(--ol);
   display: flex; align-items: center; justify-content: space-between;
-  padding: 6px 12px; gap: 8px; flex-wrap: wrap;
+  padding: 8px 12px; gap: 8px; flex-wrap: wrap;
 }
-.brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 180px; flex: 1 1 200px; }
 .brand-mark {
-  width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0;
+  width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0;
   background: linear-gradient(135deg, #236B46, #113724);
   display: flex; align-items: center; justify-content: center;
   border: 1px solid rgba(92,209,145,0.28);
 }
 .brand-title { font-size: 15px; font-weight: 700; letter-spacing: -0.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brand-sub { font-size: 11px; color: var(--tx-v); font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.top-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.top-actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.top-actions::-webkit-scrollbar { display: none; }
+@media (max-width: 640px) {
+  .top-bar { flex-direction: column; align-items: stretch; gap: 7px; padding: 8px 10px; }
+  .brand { flex: none; min-width: 0; }
+  .top-actions { width: 100%; justify-content: flex-start; }
+}
 .ctrl-select {
   height: 34px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--ol);
   background: var(--s2); color: var(--tx); font-family: var(--mono); font-size: 12px; font-weight: 600; cursor: pointer;
@@ -166,8 +172,8 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
   display: flex; flex-direction: column; gap: 3px;
 }
 .kpi-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
-.kpi-lbl { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: var(--tx-v); }
-.kpi-delta { font-size: 10px; font-weight: 700; font-family: var(--mono); padding: 1px 6px; border-radius: 6px; }
+.kpi-lbl { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; color: var(--tx-v); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpi-delta { font-size: 10px; font-weight: 700; font-family: var(--mono); padding: 1px 6px; border-radius: 6px; white-space: nowrap; flex-shrink: 0; }
 .d-up { background: rgba(92,209,145,0.16); color: var(--green); }
 .d-dn { background: rgba(242,122,114,0.16); color: var(--red); }
 .d-flat { background: var(--s2); color: var(--tx-v); }
@@ -233,12 +239,20 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
 
 /* Comparison layout */
 .cmp-layout { display: grid; grid-template-columns: 230px 1fr; gap: 12px; }
-@media (max-width: 780px) { .cmp-layout { grid-template-columns: 1fr; } }
+@media (max-width: 780px) {
+  .cmp-layout { grid-template-columns: 1fr; }
+  .cmp-side { max-height: 220px; }
+}
 .cmp-side {
   background: var(--s2); border-radius: 12px; border: 1px solid var(--ol-v);
   display: flex; flex-direction: column; max-height: 360px; overflow: hidden;
 }
-.cmp-side-head { padding: 8px; border-bottom: 1px solid var(--ol-v); display: flex; flex-direction: column; gap: 6px; }
+.cmp-side-head { padding: 8px; border-bottom: 1px solid var(--ol-v); display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
+.cmp-search-in {
+  width: 100%; height: 34px; border-radius: 9px; border: 1px solid var(--ol);
+  background: var(--s0); color: var(--tx); padding: 0 10px; font-size: 12.5px; outline: none;
+}
+.cmp-search-in:focus { border-color: var(--brand-hi); }
 .cmp-list { overflow-y: auto; flex: 1; }
 .cmp-item {
   display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px;
@@ -581,10 +595,10 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
             <div class="cmp-layout">
               <div class="cmp-side">
                 <div class="cmp-side-head">
-                  <input class="search-in" style="min-width:0;height:30px;font-size:12px" id="cmpSearch" placeholder="Hesap ara…" oninput="renderCompareSidebar()">
-                  <div style="display:flex;gap:4px">
-                    <button class="p-btn" style="flex:1;height:26px;font-size:11px" onclick="cmpSelectTop()">İlk 5</button>
-                    <button class="p-btn" style="flex:1;height:26px;font-size:11px" onclick="cmpClear()">Temizle</button>
+                  <input class="cmp-search-in" id="cmpSearch" placeholder="Hesap ara…" oninput="renderCompareSidebar()">
+                  <div style="display:flex;gap:6px">
+                    <button class="p-btn" style="flex:1;height:28px;font-size:11.5px" onclick="cmpSelectTop()">İlk 5</button>
+                    <button class="p-btn" style="flex:1;height:28px;font-size:11.5px" onclick="cmpClear()">Temizle</button>
                   </div>
                 </div>
                 <div class="cmp-list" id="cmpList"></div>
@@ -1138,7 +1152,7 @@ function refreshAll() {
 
   const moCount = Math.max(1, M.sortedMonths.length);
   document.getElementById('kBurn').textContent = fmtCompact(M.totalExp / moCount) + '/ay';
-  document.getElementById('kLiqRatio').textContent = M.totalLiab > 0 ? 'Likidite ' + (M.totalAsset / M.totalLiab).toFixed(1) + 'x' : 'Borçsuz';
+  document.getElementById('kLiqRatio').textContent = M.totalLiab > 0 ? 'Lik. ' + (M.totalAsset / M.totalLiab).toFixed(1) + 'x' : 'Borçsuz';
 
   setDeltaBadge('dInc', M.totalInc, P.totalInc, false);
   setDeltaBadge('dExp', M.totalExp, P.totalExp, true);
@@ -1325,7 +1339,7 @@ function toggleWfAcc(id) {
   renderWaterfall();
 }
 
-// ── 2. Sankey Money Flow Diagram (replaces 3D physics graph) ──
+// ── 2. Sankey Money Flow Diagram (collision-free layout + auto-height) ──
 function renderSankey() {
   const M = STATE.lastMetrics; if (!M) return;
   const incs = Object.values(STATE.accounts)
@@ -1343,77 +1357,108 @@ function renderSankey() {
   if (exps.length > 7) topExp.push({ name: 'Diğer Giderler', val: exps.slice(7).reduce((s, x) => s + x.val, 0) });
   if (M.net > 1) topExp.unshift({ name: 'Net Kâr (Tasarruf)', val: M.net, isNet: true });
 
-  const sankeyH = Math.max(330, Math.max(topInc.length, topExp.length) * 44 + 60);
-  const { ctx, W, H, C } = prepCanvas('cvSankey', 580, sankeyH);
+  const padTop = 34, padBot = 36, nodeW = 14, gap = 12, minBarH = 22;
+  const sumL = topInc.reduce((s, x) => s + x.val, 0) || 1;
+  const sumR = topExp.reduce((s, x) => s + x.val, 0) || 1;
+
+  // Compute collision-free heights: every node is >= minBarH so its 2-line label NEVER collides
+  function layoutColumn(items, sum, targetTotalH) {
+    if (!items.length) return { nodes: [], totalH: 0 };
+    const avail = Math.max(items.length * minBarH, targetTotalH - gap * Math.max(0, items.length - 1));
+    const rawH = items.map(it => Math.max(minBarH, (it.val / sum) * avail));
+    const totalBarH = rawH.reduce((s, h) => s + h, 0);
+    const totalH = totalBarH + gap * Math.max(0, items.length - 1);
+    let y = padTop;
+    const nodes = items.map((it, i) => {
+      const h = rawH[i];
+      const out = { ...it, y, h };
+      y += h + gap;
+      return out;
+    });
+    return { nodes, totalH };
+  }
+
+  const baseTargetH = Math.max(260, Math.max(topInc.length, topExp.length) * 42);
+  const leftCol = layoutColumn(topInc, sumL, baseTargetH);
+  const rightCol = layoutColumn(topExp, sumR, baseTargetH);
+  const contentH = Math.max(leftCol.totalH, rightCol.totalH, 240);
+  const sankeyH = Math.ceil(padTop + contentH + padBot);
+
+  const { ctx, W, H, C } = prepCanvas('cvSankey', 600, sankeyH);
   const svp = document.getElementById('sankeyViewport');
-  if (svp) svp.style.height = Math.min(440, sankeyH) + 'px';
+  if (svp) svp.style.height = Math.min(460, sankeyH) + 'px';
   bindSankeyZoom();
   if (!SANKEY_CAM._inited) { SANKEY_CAM._inited = true; sankeyResetZoom(); } else { applySankeyTransform(); }
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+
   const totalFlow = Math.max(M.totalInc, M.totalExp, 1);
   if (!topInc.length && !topExp.length) {
     ctx.fillStyle = C.muted; ctx.textAlign = 'center'; ctx.font = '500 13px sans-serif';
     ctx.fillText('Akış verisi yok', W/2, H/2); return;
   }
 
-  const padY = 24, availH = H - padY * 2, nodeW = 14, gap = 8;
-  const xL = 135, xM = W / 2 - nodeW / 2, xR = W - 155;
-  const sumL = topInc.reduce((s, x) => s + x.val, 0) || 1;
-  const sumR = topExp.reduce((s, x) => s + x.val, 0) || 1;
+  const xL = 152, xM = W / 2 - nodeW / 2, xR = W - 168;
+  // Center columns vertically if one side is shorter than the other
+  const leftOffset = (contentH - leftCol.totalH) / 2;
+  const rightOffset = (contentH - rightCol.totalH) / 2;
 
   // Center Hub
-  const hubH = availH * 0.86, hubY = padY + (availH - hubH) / 2;
-  ctx.fillStyle = C.gold; rRect(ctx, xM, hubY, nodeW, hubH, 4); ctx.fill();
+  const hubH = Math.max(120, contentH * 0.84);
+  const hubY = padTop + (contentH - hubH) / 2;
+  ctx.fillStyle = C.gold; rRect(ctx, xM, hubY, nodeW, hubH, 5); ctx.fill();
   ctx.fillStyle = C.text; ctx.font = '700 11px sans-serif'; ctx.textAlign = 'center';
-  ctx.fillText('HAVUZ', xM + nodeW / 2, hubY - 7);
-  ctx.fillStyle = C.gold; ctx.font = '600 10px monospace';
-  ctx.fillText(fmtCompact(totalFlow), xM + nodeW / 2, hubY + hubH + 14);
+  ctx.fillText('HAVUZ', xM + nodeW / 2, hubY - 10);
+  ctx.fillStyle = C.gold; ctx.font = '700 11px monospace';
+  ctx.fillText(fmtCompact(totalFlow), xM + nodeW / 2, hubY + hubH + 18);
 
   // Left -> Center
-  let ly = padY, mhL = hubY;
-  const effLH = Math.max(40, availH - gap * Math.max(0, topInc.length - 1));
-  topInc.forEach((item, i) => {
-    const h = Math.max(8, (item.val / sumL) * effLH);
-    const mh = (item.val / sumL) * hubH;
+  let mhL = hubY;
+  leftCol.nodes.forEach(item => {
+    const ny = item.y + leftOffset;
+    const h = item.h;
+    const mh = Math.max(2, (item.val / sumL) * hubH);
     const col = C.inc;
-    ctx.fillStyle = col; rRect(ctx, xL, ly, nodeW, h, 3); ctx.fill();
-    // Ribbon
+    ctx.fillStyle = col; rRect(ctx, xL, ny, nodeW, h, 4); ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(xL + nodeW, ly);
-    ctx.bezierCurveTo((xL + xM) / 2, ly, (xL + xM) / 2, mhL, xM, mhL);
+    ctx.moveTo(xL + nodeW, ny);
+    ctx.bezierCurveTo((xL + xM) / 2, ny, (xL + xM) / 2, mhL, xM, mhL);
     ctx.lineTo(xM, mhL + mh);
-    ctx.bezierCurveTo((xL + xM) / 2, mhL + mh, (xL + xM) / 2, ly + h, xL + nodeW, ly + h);
+    ctx.bezierCurveTo((xL + xM) / 2, mhL + mh, (xL + xM) / 2, ny + h, xL + nodeW, ny + h);
     ctx.closePath();
     ctx.fillStyle = col + '33'; ctx.fill();
+
+    const midY = ny + h / 2;
     ctx.fillStyle = C.text; ctx.font = '600 11px sans-serif'; ctx.textAlign = 'right';
-    ctx.fillText(item.name.slice(0, 16), xL - 6, ly + h / 2 + 1);
-    ctx.fillStyle = C.muted; ctx.font = '9.5px monospace';
-    ctx.fillText(fmtCompact(item.val), xL - 6, ly + h / 2 + 12);
-    STATE.hitBoxes['cvSankey'].push({ x: 8, y: ly, w: xL + nodeW, h, html: `<strong>${esc(item.name)}</strong><br>${fmtMoney(item.val)} (${((item.val/sumL)*100).toFixed(1)}%)` });
-    ly += h + gap; mhL += mh;
+    ctx.fillText(item.name.length > 18 ? item.name.slice(0, 17) + '…' : item.name, xL - 8, midY - 1);
+    ctx.fillStyle = C.muted; ctx.font = '10px monospace';
+    ctx.fillText(fmtCompact(item.val), xL - 8, midY + 11);
+    STATE.hitBoxes['cvSankey'].push({ x: 4, y: ny - 2, w: xL + nodeW, h: h + 4, html: `<strong>${esc(item.name)}</strong><br>${fmtMoney(item.val)} (${((item.val/sumL)*100).toFixed(1)}%)` });
+    mhL += mh;
   });
 
   // Center -> Right
-  let ry = padY, mhR = hubY;
-  const effRH = Math.max(40, availH - gap * Math.max(0, topExp.length - 1));
-  topExp.forEach(item => {
-    const h = Math.max(8, (item.val / sumR) * effRH);
-    const mh = (item.val / sumR) * hubH;
+  let mhR = hubY;
+  rightCol.nodes.forEach(item => {
+    const ny = item.y + rightOffset;
+    const h = item.h;
+    const mh = Math.max(2, (item.val / sumR) * hubH);
     const col = item.isNet ? C.blu : C.exp;
-    ctx.fillStyle = col; rRect(ctx, xR, ry, nodeW, h, 3); ctx.fill();
+    ctx.fillStyle = col; rRect(ctx, xR, ny, nodeW, h, 4); ctx.fill();
     ctx.beginPath();
     ctx.moveTo(xM + nodeW, mhR);
-    ctx.bezierCurveTo((xM + xR) / 2, mhR, (xM + xR) / 2, ry, xR, ry);
-    ctx.lineTo(xR, ry + h);
-    ctx.bezierCurveTo((xM + xR) / 2, ry + h, (xM + xR) / 2, mhR + mh, xM + nodeW, mhR + mh);
+    ctx.bezierCurveTo((xM + xR) / 2, mhR, (xM + xR) / 2, ny, xR, ny);
+    ctx.lineTo(xR, ny + h);
+    ctx.bezierCurveTo((xM + xR) / 2, ny + h, (xM + xR) / 2, mhR + mh, xM + nodeW, mhR + mh);
     ctx.closePath();
     ctx.fillStyle = col + '33'; ctx.fill();
+
+    const midY = ny + h / 2;
     ctx.fillStyle = C.text; ctx.font = '600 11px sans-serif'; ctx.textAlign = 'left';
-    ctx.fillText(item.name.slice(0, 18), xR + nodeW + 6, ry + h / 2 + 1);
-    ctx.fillStyle = C.muted; ctx.font = '9.5px monospace';
-    ctx.fillText(fmtCompact(item.val), xR + nodeW + 6, ry + h / 2 + 12);
-    STATE.hitBoxes['cvSankey'].push({ x: xR, y: ry, w: W - xR, h, html: `<strong>${esc(item.name)}</strong><br>${fmtMoney(item.val)} (${((item.val/sumR)*100).toFixed(1)}%)` });
-    ry += h + gap; mhR += mh;
+    ctx.fillText(item.name.length > 19 ? item.name.slice(0, 18) + '…' : item.name, xR + nodeW + 8, midY - 1);
+    ctx.fillStyle = C.muted; ctx.font = '10px monospace';
+    ctx.fillText(fmtCompact(item.val), xR + nodeW + 8, midY + 11);
+    STATE.hitBoxes['cvSankey'].push({ x: xR - 2, y: ny - 2, w: W - xR, h: h + 4, html: `<strong>${esc(item.name)}</strong><br>${fmtMoney(item.val)} (${((item.val/sumR)*100).toFixed(1)}%)` });
+    mhR += mh;
   });
 }
 
