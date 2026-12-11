@@ -12,7 +12,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.local.AppDatabase
 import com.example.data.local.BookManager
-import com.example.model.LedgerBook
+import com.example.data.local.LedgerBook
 import com.example.model.VoiceMemoStatus
 import com.example.ui.i18n.AppLanguage
 import kotlinx.coroutines.CoroutineScope
