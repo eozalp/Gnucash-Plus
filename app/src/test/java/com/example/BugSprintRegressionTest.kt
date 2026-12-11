@@ -50,10 +50,10 @@ class BugSprintRegressionTest {
 
         val summary = ReportAnalytics.computeCashFlowSummary(
             transactions = listOf(txn),
-            accountMap = mapOf(btcAsset.id to btcAsset, expAcc.id to expAcc),
+            accounts = listOf(btcAsset, expAcc),
             range = (now - 86_400_000L) to (now + 86_400_000L),
-            baseCurrency = "TRY",
-            ratesMap = rates
+            ratesMap = rates,
+            baseCurrency = "TRY"
         )
         // 0.0049 * 3,500,000 = 17,150 TRY = 1,715,000 kuruş
         assertEquals(1_715_000L, summary.expenseCents)
@@ -61,8 +61,8 @@ class BugSprintRegressionTest {
 
     @Test
     fun reportAnalytics_sameDayHistoricalRateAppliesToSameDayTransaction() {
-        val rateLookup = HistoricalRateLookup.fromEntities(
-            entities = listOf(
+        val rateLookup = HistoricalRateLookup(
+            historicalRates = listOf(
                 HistoricalRateEntity(
                     dateKey = "2025-06-15",
                     currencyCode = "USD",
@@ -111,12 +111,11 @@ class BugSprintRegressionTest {
         )
         val top = ReportAnalytics.computeTopTransactions(
             transactions = listOf(purchase, refund),
-            accountMap = mapOf(cash.id to cash, food.id to food),
-            range = (now - 86_400_000L) to (now + 86_400_000L),
+            accounts = listOf(cash, food),
             targetType = AccountType.EXPENSE,
-            categoryFilterAccountId = null,
-            baseCurrency = "TRY",
-            ratesMap = mapOf("TRY" to 1.0)
+            range = (now - 86_400_000L) to (now + 86_400_000L),
+            ratesMap = mapOf("TRY" to 1.0),
+            baseCurrency = "TRY"
         )
         assertEquals(1, top.size)
         assertEquals("t_buy", top.first().transactionId)
@@ -124,23 +123,24 @@ class BugSprintRegressionTest {
 
     @Test
     fun smartInput_turkishDecimalsAndLeadingZeroSubUnits() {
-        assertEquals(0.5, InlineMathEvaluator.evaluate("0,500")!!, 0.0001)
-        assertEquals(0.5, InlineMathEvaluator.evaluate("0.500")!!, 0.0001)
-        assertEquals(1.0, InlineMathEvaluator.evaluate("0,500 + 0,500")!!, 0.0001)
+        assertEquals(0.5, InlineMathEvaluator.evaluateExpression("0,500")!!, 0.0001)
+        assertEquals(0.5, InlineMathEvaluator.evaluateExpression("0.500")!!, 0.0001)
+        assertEquals(1.0, InlineMathEvaluator.evaluateExpression("0,500 + 0,500")!!, 0.0001)
 
         val accounts = listOf(
             Account(id = "cash", name = "Nakit", type = AccountType.ASSET, currency = "TRY"),
             Account(id = "food", name = "Yemek", type = AccountType.EXPENSE, currency = "TRY")
         )
         val parsed = SmartLedgerParser.parse(
-            rawText = "kahve 12,50, yemek 20",
+            memoId = "m1",
+            text = "kahve 12,50, yemek 20",
             accounts = accounts,
             defaultCurrency = "TRY",
             language = AppLanguage.TURKISH
         )
-        assertEquals(2, parsed.size)
-        assertEquals(1250L, parsed[0].amountCents)
-        assertEquals(2000L, parsed[1].amountCents)
+        assertEquals(2, parsed.proposals.size)
+        assertEquals(1250L, parsed.proposals[0].amountCents)
+        assertEquals(2000L, parsed.proposals[1].amountCents)
     }
 
     @Test
