@@ -98,109 +98,99 @@ object AlvetakMotion {
         stiffness = Spring.StiffnessMedium
     )
 
-    /** Native Android / GnuCash-Pocket horizontal push-in (full-width glide from right with subtle parallax behind). */
+    /**
+     * Native Android / GnuCash-Pocket horizontal push-in.
+     * Pure translationX with ZERO full-screen fadeIn/fadeOut alpha layers so Skia never allocates
+     * offscreen saveLayer FBO textures during the transition — pure 60/120fps GPU compositing.
+     */
     fun drillInTransition(): ContentTransform =
         ContentTransform(
             targetContentEnter = slideInHorizontally(
-                animationSpec = tween(260, easing = EmphasizedDecelerate),
+                animationSpec = tween(250, easing = EmphasizedDecelerate),
                 initialOffsetX = { fullWidth -> fullWidth }
-            ) + fadeIn(
-                animationSpec = tween(110, easing = EmphasizedDecelerate)
             ),
             initialContentExit = slideOutHorizontally(
-                animationSpec = tween(260, easing = EmphasizedDecelerate),
-                targetOffsetX = { fullWidth -> -(fullWidth * 0.28f).toInt() }
-            ) + fadeOut(
-                animationSpec = tween(220, easing = FastOutLinearInEasing),
-                targetAlpha = 0.85f
+                animationSpec = tween(250, easing = EmphasizedDecelerate),
+                targetOffsetX = { fullWidth -> -(fullWidth * 0.25f).toInt() }
             ),
             targetContentZIndex = 1f,
             sizeTransform = null
         )
 
-    /** Native Android / GnuCash-Pocket horizontal back-pop (current slides cleanly off to right while parent returns from left). */
+    /**
+     * Native Android / GnuCash-Pocket horizontal back-pop.
+     * Pure translationX (zero offscreen saveLayer FBO) — outgoing glides smoothly off to right.
+     */
     fun drillOutTransition(): ContentTransform =
         ContentTransform(
             targetContentEnter = slideInHorizontally(
-                animationSpec = tween(240, easing = EmphasizedDecelerate),
-                initialOffsetX = { fullWidth -> -(fullWidth * 0.28f).toInt() }
-            ) + fadeIn(
-                animationSpec = tween(180, easing = EmphasizedDecelerate),
-                initialAlpha = 0.85f
+                animationSpec = tween(230, easing = EmphasizedDecelerate),
+                initialOffsetX = { fullWidth -> -(fullWidth * 0.25f).toInt() }
             ),
             initialContentExit = slideOutHorizontally(
-                animationSpec = tween(240, easing = EmphasizedDecelerate),
+                animationSpec = tween(230, easing = EmphasizedDecelerate),
                 targetOffsetX = { fullWidth -> fullWidth }
             ),
             targetContentZIndex = -1f,
             sizeTransform = null
         )
 
-    /** Smooth vertical rise for full-screen Transaction Editor / Smart Input. */
+    /** Pure vertical translationY rise for Transaction Editor / Smart Input (no full-screen alpha layer). */
     fun modalSlideUpTransition(): ContentTransform =
         ContentTransform(
             targetContentEnter = slideInVertically(
                 animationSpec = tween(240, easing = EmphasizedDecelerate),
-                initialOffsetY = { fullHeight -> (fullHeight * 0.28f).toInt() }
-            ) + fadeIn(
-                animationSpec = tween(140, easing = EmphasizedDecelerate)
+                initialOffsetY = { fullHeight -> fullHeight }
             ),
-            initialContentExit = fadeOut(
-                animationSpec = tween(200, easing = FastOutLinearInEasing),
-                targetAlpha = 0.92f
+            initialContentExit = slideOutVertically(
+                animationSpec = tween(240, easing = EmphasizedDecelerate),
+                targetOffsetY = { fullHeight -> -(fullHeight * 0.04f).toInt() }
             ),
             targetContentZIndex = 1f,
             sizeTransform = null
         )
 
-    /** Smooth vertical dismiss for Transaction Editor / Smart Input. */
+    /** Pure vertical translationY dismiss for Transaction Editor / Smart Input (no full-screen alpha layer). */
     fun modalSlideDownTransition(): ContentTransform =
         ContentTransform(
-            targetContentEnter = fadeIn(
-                animationSpec = tween(180, easing = EmphasizedDecelerate),
-                initialAlpha = 0.92f
+            targetContentEnter = slideInVertically(
+                animationSpec = tween(220, easing = EmphasizedDecelerate),
+                initialOffsetY = { fullHeight -> -(fullHeight * 0.04f).toInt() }
             ),
             initialContentExit = slideOutVertically(
-                animationSpec = tween(210, easing = EmphasizedAccelerate),
-                targetOffsetY = { fullHeight -> (fullHeight * 0.28f).toInt() }
-            ) + fadeOut(
-                animationSpec = tween(160, easing = FastOutLinearInEasing)
+                animationSpec = tween(220, easing = EmphasizedDecelerate),
+                targetOffsetY = { fullHeight -> fullHeight }
             ),
             targetContentZIndex = -1f,
             sizeTransform = null
         )
 
-    /** Material fade-through transition for top-level drawer destination switches. */
+    /** Clean horizontal glide for top-level drawer destination switches (zero full-screen alpha layer). */
     fun drawerDestinationTransition(): ContentTransform =
         ContentTransform(
-            targetContentEnter = fadeIn(
-                animationSpec = tween(200, delayMillis = 40, easing = EmphasizedDecelerate)
-            ) + scaleIn(
-                initialScale = 0.96f,
-                animationSpec = tween(200, delayMillis = 40, easing = EmphasizedDecelerate)
+            targetContentEnter = slideInHorizontally(
+                animationSpec = tween(200, easing = EmphasizedDecelerate),
+                initialOffsetX = { fullWidth -> (fullWidth * 0.12f).toInt() }
             ),
-            initialContentExit = fadeOut(
-                animationSpec = tween(110, easing = FastOutLinearInEasing)
+            initialContentExit = slideOutHorizontally(
+                animationSpec = tween(200, easing = EmphasizedDecelerate),
+                targetOffsetX = { fullWidth -> -(fullWidth * 0.08f).toInt() }
             ),
             targetContentZIndex = 1f,
             sizeTransform = null
         )
 
-    /** Directional Material shared-axis X slide for main tab switches. */
+    /** Pure directional horizontal slide for main tab switches (zero offscreen saveLayer FBO). */
     fun tabSlideTransition(forward: Boolean): ContentTransform {
         val dir = if (forward) 1 else -1
         return ContentTransform(
             targetContentEnter = slideInHorizontally(
                 animationSpec = tween(210, easing = EmphasizedDecelerate),
-                initialOffsetX = { fullWidth -> (fullWidth * 0.18f * dir).toInt() }
-            ) + fadeIn(
-                animationSpec = tween(150, easing = EmphasizedDecelerate)
+                initialOffsetX = { fullWidth -> fullWidth * dir }
             ),
             initialContentExit = slideOutHorizontally(
-                animationSpec = tween(190, easing = EmphasizedDecelerate),
-                targetOffsetX = { fullWidth -> -(fullWidth * 0.12f * dir).toInt() }
-            ) + fadeOut(
-                animationSpec = tween(120, easing = FastOutLinearInEasing)
+                animationSpec = tween(210, easing = EmphasizedDecelerate),
+                targetOffsetX = { fullWidth -> -fullWidth * dir }
             ),
             sizeTransform = null
         )

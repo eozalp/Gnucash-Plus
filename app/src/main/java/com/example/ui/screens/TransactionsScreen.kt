@@ -163,7 +163,7 @@ fun TransactionsScreen(
     }
 
     val syncSmallGroupedDays = remember(displayedTransactions, activeFilterAccount, accountMap, baseCurrency, ratesMap, strings.language) {
-        if (displayedTransactions.size <= 150) {
+        if (displayedTransactions.size <= 40) {
             groupLedgerTransactionsByDay(
                 transactions = displayedTransactions,
                 contextAccount = activeFilterAccount,

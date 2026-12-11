@@ -655,7 +655,7 @@ fun AccountsScreen(
             } else {
                 HorizontalPager(
                     state = pagerState,
-                    beyondViewportPageCount = 1,
+                    beyondViewportPageCount = 0,
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
                     val pageAccounts = when (page) {

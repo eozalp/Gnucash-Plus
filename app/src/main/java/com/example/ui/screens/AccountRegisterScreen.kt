@@ -198,8 +198,9 @@ fun AccountRegisterScreen(
 
     // Stage 1: Account filter + single sort + running balance map (independent of search query so
     // typing in the search bar never re-scans allTransactions or recomputes running balances).
+    // Keep sync fast-path small (<= 40 txns) so Frame 0 of the slide-in transition never drops frames.
     val syncSmallBase = remember(allTransactions, account, baseCurrency, ratesMap) {
-        if (allTransactions.size <= 200) {
+        if (allTransactions.size <= 40) {
             computeRegisterBaseData(
                 allTransactions = allTransactions,
                 account = account,
@@ -238,7 +239,7 @@ fun AccountRegisterScreen(
 
     // Stage 2: Lightweight search filter + day grouping keyed on registerSearchQuery
     val syncSmallDays = remember(accountTransactions, registerSearchQuery, fullPathMap, account, baseCurrency, ratesMap, strings.language) {
-        if (accountTransactions.size <= 200) {
+        if (accountTransactions.size <= 40) {
             filterAndGroupRegisterDays(
                 accountTransactions = accountTransactions,
                 account = account,
