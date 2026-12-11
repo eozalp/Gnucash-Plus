@@ -207,7 +207,7 @@ object SmartLedgerParser {
 
     // Regexes
     private val DATE_TOKEN_REGEX = Regex("""\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b""")
-    private val MONEY_NUMBER_REGEX = Regex("""(?<![\p{L}\p{N}])\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?(?![\d.,])|(?<![\p{L}\p{N}])\d+(?:[.,]\d{1,2})?(?![\d.,])""")
+    private val MONEY_NUMBER_REGEX = Regex("""(?<![\p{L}\p{N}])\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,6})?(?!(?:[.,]\d|\d))|(?<![\p{L}\p{N}])\d+(?:[.,]\d{1,6})?(?!(?:[.,]\d|\d))""")
     private val NON_MONEY_UNIT_AFTER_REGEX = Regex(
         """^\s*(?:adet|tane|kisi|kişi|parca|parça|gun|gün|ay|yil|yıl|taksit|saat|dakika|yas|yaş|kat|no|numara|pcs|items|days|months)(?![\p{L}\p{N}])""",
         RegexOption.IGNORE_CASE
