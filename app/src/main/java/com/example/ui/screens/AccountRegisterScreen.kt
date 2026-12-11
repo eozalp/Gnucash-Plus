@@ -726,7 +726,7 @@ fun AccountRegisterScreen(
                         }
                     }
 
-                    if (!registerData.isReady) {
+                    if (!baseRegisterData.isReady) {
                         // Brief empty placeholder while background register compute finishes (<1 frame on huge ledgers)
                         item(key = "register_loading", contentType = "loading") {
                             Spacer(modifier = Modifier.height(16.dp))
