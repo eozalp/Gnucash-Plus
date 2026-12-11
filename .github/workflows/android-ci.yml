@@ -61,14 +61,21 @@ jobs:
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
-      - name: Assemble debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+      - name: Assemble debug & R8 preview APKs
+        run: ./gradlew :app:assembleDebug :app:assemblePreview --stacktrace
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
         with:
           name: alvetak-ledger-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+
+      - name: Upload R8 preview APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: alvetak-ledger-preview-r8-apk
+          path: app/build/outputs/apk/preview/*.apk
           retention-days: 14
 
       - name: Upload unit test report
