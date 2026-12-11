@@ -205,6 +205,7 @@ fun AccountRegisterScreen(
     var accountToDelete by remember { mutableStateOf<Account?>(null) }
     var txnToDelete by remember { mutableStateOf<TransactionWithSplits?>(null) }
     var txnToMove by remember { mutableStateOf<TransactionWithSplits?>(null) }
+    var txnToInspect by remember { mutableStateOf<TransactionWithSplits?>(null) }
 
     // Stage 1: Account filter + single sort + running balance map (independent of search query so
     // typing in the search bar never re-scans allTransactions or recomputes running balances).
@@ -794,7 +795,7 @@ fun AccountRegisterScreen(
                                     compactView = compactView,
                                     formatAbsoluteDate = formatAbsoluteDate,
                                     language = strings.language,
-                                    onClick = { onOpenTransactionEditor(account.id, txn) },
+                                    onClick = { txnToInspect = txn },
                                     onEdit = { onOpenTransactionEditor(account.id, txn) },
                                     onMove = { txnToMove = txn },
                                     onDuplicate = { onDuplicateTransaction(txn) },
@@ -806,6 +807,28 @@ fun AccountRegisterScreen(
                 }
             }
         }
+    }
+
+    txnToInspect?.let { inspected ->
+        val liveTxn = remember(allTransactions, inspected.id) {
+            allTransactions.firstOrNull { it.id == inspected.id } ?: inspected
+        }
+        com.example.ui.dialogs.TransactionDetailSheet(
+            transaction = liveTxn,
+            contextAccount = account,
+            accountMap = accountMap,
+            fullPathMap = fullPathMap,
+            baseCurrency = baseCurrency,
+            ratesMap = ratesMap,
+            runningBalanceViewCents = runningBalanceViewMap[liveTxn.id],
+            onDismiss = { txnToInspect = null },
+            onEdit = { onOpenTransactionEditor(account.id, liveTxn) },
+            onDelete = { txnToDelete = liveTxn },
+            onDuplicate = { onDuplicateTransaction(liveTxn) },
+            onMove = { txnToMove = liveTxn },
+            onToggleReconciliation = onToggleReconciliation,
+            onOpenAccount = { targetAccId -> onOpenSubAccount(targetAccId) }
+        )
     }
 
     if (showAccountDialog) {

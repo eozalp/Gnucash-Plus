@@ -122,6 +122,7 @@ fun TransactionsScreen(
     onDeleteTransaction: (String) -> Unit,
     onToggleReconciliation: (Split) -> Unit = {},
     onOpenTransactionEditor: ((contextAccountId: String?, editingTransaction: TransactionWithSplits?) -> Unit)? = null,
+    onOpenAccountRegister: ((String) -> Unit)? = null,
     accountLookups: AccountLookups? = null,
     modifier: Modifier = Modifier
 ) {
@@ -133,6 +134,7 @@ fun TransactionsScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var showAccountFilterPicker by remember { mutableStateOf(false) }
     var txnToDelete by remember { mutableStateOf<TransactionWithSplits?>(null) }
+    var txnToInspect by remember { mutableStateOf<TransactionWithSplits?>(null) }
     val expandedTxns = remember { mutableStateMapOf<String, Boolean>() }
     var visibleCount by remember(searchQuery, filterAccountId) { mutableIntStateOf(100) }
 
@@ -368,12 +370,8 @@ fun TransactionsScreen(
                             language = strings.language,
                             isExpanded = isExpanded,
                             onClick = {
-                                if (onOpenTransactionEditor != null) {
-                                    onOpenTransactionEditor(filterAccountId, txn)
-                                } else {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    expandedTxns[txn.id] = !isExpanded
-                                }
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                txnToInspect = txn
                             },
                             onEdit = {
                                 if (onOpenTransactionEditor != null) {
@@ -469,6 +467,40 @@ fun TransactionsScreen(
                 onFilterAccountChange(null)
                 showAccountFilterPicker = false
             }
+        )
+    }
+
+    txnToInspect?.let { inspected ->
+        val liveTxn = remember(transactions, inspected.id) {
+            transactions.firstOrNull { it.id == inspected.id } ?: inspected
+        }
+        com.example.ui.dialogs.TransactionDetailSheet(
+            transaction = liveTxn,
+            contextAccount = activeFilterAccount,
+            accountMap = accountMap,
+            fullPathMap = fullPathMap,
+            baseCurrency = baseCurrency,
+            ratesMap = ratesMap,
+            runningBalanceViewCents = null,
+            onDismiss = { txnToInspect = null },
+            onEdit = {
+                if (onOpenTransactionEditor != null) {
+                    onOpenTransactionEditor(filterAccountId, liveTxn)
+                }
+            },
+            onDelete = { txnToDelete = liveTxn },
+            onDuplicate = {
+                val duplicated = liveTxn.copy(
+                    id = UUID.randomUUID().toString(),
+                    timestamp = System.currentTimeMillis(),
+                    splits = liveTxn.splits.map { s ->
+                        s.copy(id = UUID.randomUUID().toString(), reconciledState = "n")
+                    }
+                )
+                onSaveTransactionSplits(duplicated)
+            },
+            onToggleReconciliation = onToggleReconciliation,
+            onOpenAccount = onOpenAccountRegister
         )
     }
 

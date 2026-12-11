@@ -1330,6 +1330,7 @@ private fun LedgerTabRoute(
                 editingTransaction = editTxn
             )
         },
+        onOpenAccountRegister = { accId -> viewModel.openAccountRegister(accId) },
         accountLookups = accountLookups
     )
 }
