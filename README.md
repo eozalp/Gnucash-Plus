@@ -10,10 +10,11 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/eozalp/Gnucash-Plus/releases/latest"><img src="https://img.shields.io/github/v/release/eozalp/Gnucash-Plus?style=flat-square&color=1B5E3A&label=Release" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/Platform-Android%207.0%2B%20(API%2024%2B)-2E7D32?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+" />
   <img src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.2" />
   <img src="https://img.shields.io/badge/UI-Jetpack%20Compose%20M3-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
-  <img src="https://img.shields.io/badge/Format-GnuCash%20XML%20%7C%20GZIP%20%7C%20QIF%20%7C%20CSV-FF9800?style=flat-square" alt="GnuCash Compatible" />
+  <img src="https://img.shields.io/badge/Format-GnuCash%20XML%20%7C%20GZIP%20%7C%20QIF%20%7C%20CSV%20%7C%20HTML-FF9800?style=flat-square" alt="GnuCash Compatible" />
   <img src="https://img.shields.io/badge/Architecture-Offline--First%20%7C%20Zero%20Telemetry-143622?style=flat-square" alt="Offline-First" />
 </p>
 
@@ -22,6 +23,7 @@
 ## Table of Contents
 
 - [Why GnuCash Pocket Plus?](#why-gnucash-pocket-plus)
+- [Download](#download)
 - [Core Features](#core-features)
 - [Smart Entry Shorthand Syntax](#smart-entry-shorthand-syntax)
 - [GnuCash Desktop & Cloud Sync Workflow](#gnucash-desktop--cloud-sync-workflow)
@@ -49,6 +51,12 @@
 
 ---
 
+## Download
+
+Grab the latest R8-optimized APK (~2.6 MB) directly from **[GitHub Releases](https://github.com/eozalp/Gnucash-Plus/releases/latest)**.
+
+---
+
 ## Core Features
 
 ### Double-Entry Bookkeeping & Multi-Book Support
@@ -66,7 +74,8 @@
   - Comma-Separated Values (`.csv`)
 - **Supported Export Formats:**
   - Standard GnuCash GZIP XML (`.gnucash`) & GnuCash Pocket (`.gnca`)
-  - Plain GnuCash XML (`.xml`)
+  - Plain GnuCash XML (`.xml`) with strict XML 1.0 control-char sanitization and local `<gdate>` accuracy
+  - **1-Tap Shareable Interactive HTML Report (`.html`):** Self-contained, 100% offline visual financial dashboard embedding your full GnuCash XML ledger — recipients can filter date ranges, inspect Sankey money flow (with pinch-zoom), scroll wide charts with a pinned Y-axis, compare accounts, search transactions, view charts fullscreen, or download the raw `.gnucash` file right from the browser.
   - Full or incremental exports (tracking both posting date and entry/modification timestamp so backdated and edited entries are never missed)
   - `.qif` and `.csv`
 - **Metadata Preservation:** Preserves GnuCash commodities, account hierarchies, account color slots, historical price/exchange rates, transaction timestamps, and canonical 32-char lowercase hex GUIDs.
@@ -78,10 +87,11 @@
 - **Cloud Provider Safeguards:** Staged file writes with truncation/sync fallbacks, full post-write SHA-256 readback verification, stale cloud cache detection (rejecting silent overwrites from outdated Drive caches), and picker lifecycle guards so SAF export/import dialogs never race with foreground sync.
 
 ### Multi-Currency & Financial Reports
-- **Multi-Currency Rollups:** Track accounts in TRY, USD, EUR, GBP, and custom currencies/commodities with live or manual exchange rates and cross-currency conversion previews.
-- **Interactive Analytics:** Net Worth (Assets − Liabilities), Net Cash Flow, Expense Breakdown charts, Monthly Income vs. Expenses comparison, and Balance Sheet snapshots across *This Month*, *Last Month*, *This Year*, and *All Time*.
+- **6-Decimal Multi-Currency & Commodity Precision:** Track accounts in TRY, USD, EUR, GBP, gold (`XAU`/`ALT`), crypto (`BTC`), and custom commodities using 6-decimal micro-unit precision (`effectiveAmountMicros`) and same-day historical FX lookups.
+- **Interactive Analytics & Privacy Mode:** Net Worth (Assets − Liabilities), Net Cash Flow, Income/Expense Breakdown charts, Monthly Cash Flow, Account Movers, and Balance Sheet snapshots across *This Month*, *Last Month*, *This Year*, *All Time*, and custom date ranges — with full **Privacy Mode** balance masking.
 
 ### Ergonomics, Security & Localization
+- **Fluid Mobile Navigation:** Swipeable `Recent` / `All` / `Favorites` account tabs (`HorizontalPager`), native horizontal slide screen transitions, and Turkish-diacritic-insensitive search across accounts and registers.
 - **Home Screen Widget & App Shortcuts:** Launch directly into New Transaction or Smart Entry from your launcher.
 - **Security:** Optional 4-digit PIN protection (salted PBKDF2 hash excluded from Android Auto Backup) and Android Biometric unlock.
 - **Safety Backups:** Automatic pre-import, pre-restore, and pre-reset snapshots via `LedgerBackupManager`.
@@ -147,7 +157,8 @@ app/src/main/java/com/example/
 │   │   ├── LedgerGitStore.kt        # Append-only SHA-256 hash-chained per-book journal
 │   │   └── LedgerThreeWayMerger.kt  # Canonical GUID & tombstone-aware 3-way merge engine
 │   ├── importexport/
-│   │   └── GnuCashImporter.kt       # Streaming SAX XML/GZIP, SQLite, QIF, and CSV importer
+│   │   ├── GnuCashImporter.kt       # Streaming SAX XML/GZIP, SQLite, QIF, and CSV importer
+│   │   └── InteractiveHtmlReportExporter.kt # 1-tap offline single-file HTML report generator
 │   ├── local/
 │   │   ├── AppDatabase.kt           # Room database & migrations
 │   │   ├── BookManager.kt           # Multi-book metadata, linked URIs & sync fingerprints
@@ -202,15 +213,19 @@ app/src/main/java/com/example/
 ### Clone & Build
 
 ```bash
-git clone https://github.com/<your-username>/gnucash-pocket-plus.git
-cd gnucash-pocket-plus
+git clone https://github.com/eozalp/Gnucash-Plus.git
+cd Gnucash-Plus
 
 # Assemble the debug APK
 ./gradlew :app:assembleDebug
+
+# Assemble the R8-optimized preview APK (~2.6 MB, debug-signed)
+./gradlew :app:assemblePreview
 ```
 
-The compiled debug APK will be generated at:
-`app/build/outputs/apk/debug/app-debug.apk`
+The compiled APKs will be generated at:
+- `app/build/outputs/apk/debug/app-debug.apk`
+- `app/build/outputs/apk/preview/app-preview.apk`
 
 ### Release Build
 

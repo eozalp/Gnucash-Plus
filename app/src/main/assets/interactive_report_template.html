@@ -186,10 +186,11 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
 
 /* Surfaces & Cards */
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.grid-2 > * { min-width: 0; }
 @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
 .card {
   background: var(--s1); border: 1px solid var(--ol); border-radius: 18px;
-  overflow: hidden; margin-bottom: 12px;
+  overflow: hidden; margin-bottom: 12px; min-width: 0;
 }
 .card-head {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -198,12 +199,22 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
 .card-title { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
 .dot { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
 .card-sub { font-size: 11px; color: var(--tx-v); font-family: var(--mono); }
-.card-body { padding: 6px 14px 14px; }
+.card-body { padding: 6px 14px 14px; min-width: 0; }
+.chart-shell {
+  position: relative; border: 1px solid var(--ol-v); border-radius: 12px;
+  overflow: hidden; background: var(--chart-bg); min-width: 0;
+}
+.chart-shell > .chart-wrap { border: none; border-radius: 0; }
 .chart-wrap {
-  position: relative; overflow-x: auto; -webkit-overflow-scrolling: touch;
+  position: relative; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y; max-width: 100%;
   background: var(--chart-bg); border: 1px solid var(--ol-v); border-radius: 12px;
 }
 .chart-wrap canvas { display: block; }
+.y-axis-pin {
+  position: absolute; left: 0; top: 0; pointer-events: none; z-index: 3; display: none;
+  border-right: 1px solid var(--ol-v); box-shadow: 6px 0 12px -6px rgba(0,0,0,0.32);
+}
 .chart-tip {
   position: fixed; z-index: 90; pointer-events: none; display: none;
   background: rgba(16,22,18,0.95); color: #EEF2EF; border: 1px solid rgba(92,209,145,0.35);
@@ -239,6 +250,7 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font-family:
 
 /* Comparison layout */
 .cmp-layout { display: grid; grid-template-columns: 230px 1fr; gap: 12px; }
+.cmp-layout > * { min-width: 0; }
 @media (max-width: 780px) {
   .cmp-layout { grid-template-columns: 1fr; }
   .cmp-side { max-height: 220px; }
@@ -1261,6 +1273,44 @@ function rRect(ctx, x, y, w, h, r) {
 }
 
 // ── 1. Waterfall Chart ──
+function syncStickyYAxis(id, axisW) {
+  const cv = document.getElementById(id);
+  if (!cv) return;
+  const wrap = cv.parentElement;
+  if (!wrap) return;
+  let shell = wrap.parentElement;
+  if (!shell || !shell.classList.contains('chart-shell')) {
+    shell = document.createElement('div');
+    shell.className = 'chart-shell';
+    wrap.parentNode.insertBefore(shell, wrap);
+    shell.appendChild(wrap);
+  }
+  let pin = shell.querySelector(':scope > .y-axis-pin');
+  if (!pin) {
+    pin = document.createElement('canvas');
+    pin.className = 'y-axis-pin';
+    pin.setAttribute('aria-hidden', 'true');
+    shell.appendChild(pin);
+  }
+  const cssW = parseFloat(cv.style.width) || cv.width;
+  const cssH = parseFloat(cv.style.height) || cv.height;
+  const needsScroll = cssW > (wrap.clientWidth || 0) + 2;
+  if (!needsScroll || axisW <= 0) {
+    pin.style.display = 'none';
+    return;
+  }
+  const dpr = cv.width / Math.max(1, cssW);
+  const pinW = Math.min(axisW, cssW);
+  pin.width = Math.round(pinW * dpr);
+  pin.height = cv.height;
+  pin.style.width = pinW + 'px';
+  pin.style.height = cssH + 'px';
+  const pctx = pin.getContext('2d');
+  pctx.setTransform(1, 0, 0, 1, 0, 0);
+  pctx.clearRect(0, 0, pin.width, pin.height);
+  pctx.drawImage(cv, 0, 0, pin.width, pin.height, 0, 0, pin.width, pin.height);
+  pin.style.display = 'block';
+}
 function renderOverviewCharts() {
   renderWaterfall();
   renderSankey();
@@ -1346,6 +1396,7 @@ function renderWaterfall() {
     ctx.fillText(b.name.length > 16 ? b.name.slice(0, 15) + '…' : b.name, 0, 0);
     ctx.restore();
   });
+  syncStickyYAxis('cvWaterfall', pad.l);
 }
 function toggleWfAcc(id) {
   if (STATE.wfExcluded.has(id)) STATE.wfExcluded.delete(id); else STATE.wfExcluded.add(id);
@@ -1507,6 +1558,7 @@ function renderMonthlyTrend() {
       html: `<strong>${m}</strong><br>Gelir: ${fmtMoney(d.inc)}<br>Gider: ${fmtMoney(d.exp)}<br>Net: ${fmtMoney(d.net)}`
     });
   });
+  syncStickyYAxis('cvMonthly', pad.l);
 }
 
 // ── 4. True Balance-Sheet Net Worth Curve ──
@@ -1549,6 +1601,7 @@ function renderNetWorthCurve() {
       html: `<strong>${m} Sonu</strong><br>Net Değer: ${fmtMoney(s.nw)}<br>Varlık: ${fmtMoney(s.ast)}<br>Borç: ${fmtMoney(s.lia)}`
     });
   });
+  syncStickyYAxis('cvNetWorth', pad.l);
 }
 
 // ── TAB 2: Category Breakdown (clickable -> filters Ledger) ──
@@ -1740,6 +1793,7 @@ function renderCompareChart() {
     const [yr, mo] = m.split('-');
     ctx.fillText(`${mo}/${yr.slice(2)}`, x, pad.t + ch + 18);
   });
+  syncStickyYAxis('cvCompare', pad.l);
 }
 
 // ── Account Table ──
