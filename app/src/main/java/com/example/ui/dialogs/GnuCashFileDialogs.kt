@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -192,6 +193,7 @@ fun ExportGnuCashDialog(
     newTransactionsSinceLastExport: Int,
     onSaveToLinkedDrive: () -> Unit,
     onLaunchSaveAs: (format: ExportFormat, incrementalOnly: Boolean) -> Unit,
+    onShareInteractiveHtml: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -281,6 +283,30 @@ fun ExportGnuCashDialog(
                     modifier = Modifier.testTag("export_scope_incremental")
                 )
             }
+        }
+
+        Button(
+            onClick = {
+                onDismiss()
+                onShareInteractiveHtml()
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = GnuCashOrange, contentColor = Color.White),
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .testTag("export_share_interactive_html_button")
+        ) {
+            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (isTr) "İnteraktif Raporu Paylaş (.html)" else "Share Interactive Ledger (.html)",
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
 
         OutlinedButton(

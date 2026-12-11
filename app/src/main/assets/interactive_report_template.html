@@ -1,0 +1,1755 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GnuCash Pocket Plus — İnteraktif Rapor</title>
+<style>
+:root {
+  --bg: #111613;
+  --s0: #161C18;
+  --s1: #1D2420;
+  --s2: #252E29;
+  --s3: #2F3A34;
+  --ol: rgba(255,255,255,0.10);
+  --ol-v: rgba(255,255,255,0.05);
+  --tx: #EEF2EF;
+  --tx-v: #9AA89F;
+  --brand: #236B46;
+  --brand-hi: #5CD191;
+  --brand-soft: rgba(92,209,145,0.14);
+  --gold: #DF8F35;
+  --gold-soft: rgba(223,143,53,0.16);
+  --green: #5CD191;
+  --red: #F27A72;
+  --blue: #6CB4EE;
+  --teal: #4DC7B8;
+  --violet: #B0A4EC;
+  --chart-bg: #151B18;
+  --chart-grid: rgba(255,255,255,0.07);
+  --chart-label: #90A096;
+  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Consolas, monospace;
+  --nav-h: 66px;
+  --top-h: 58px;
+  --sb: env(safe-area-inset-bottom, 0px);
+}
+[data-theme="light"] {
+  --bg: #F4F3EC;
+  --s0: #FFFFFF;
+  --s1: #FCFBF8;
+  --s2: #ECECE4;
+  --s3: #E0E3DB;
+  --ol: rgba(20,45,30,0.11);
+  --ol-v: rgba(20,45,30,0.06);
+  --tx: #14221A;
+  --tx-v: #5A6B60;
+  --brand: #236B46;
+  --brand-hi: #1D7A4B;
+  --brand-soft: rgba(35,107,70,0.12);
+  --gold: #C4761F;
+  --gold-soft: rgba(223,143,53,0.14);
+  --green: #1D7A4B;
+  --red: #C43A33;
+  --blue: #1C6BB0;
+  --teal: #0E7870;
+  --violet: #5E4BB3;
+  --chart-bg: #FFFFFF;
+  --chart-grid: rgba(20,45,30,0.07);
+  --chart-label: #627368;
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; background: var(--bg); color: var(--tx); font-family: var(--font); font-size: 14px; line-height: 1.45; }
+.app { display: flex; flex-direction: column; min-height: 100dvh; }
+.top-bar {
+  position: sticky; top: 0; z-index: 30;
+  min-height: var(--top-h); background: var(--s0); border-bottom: 1px solid var(--ol);
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 12px; gap: 8px; flex-wrap: wrap;
+}
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+.brand-mark {
+  width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0;
+  background: linear-gradient(135deg, #236B46, #113724);
+  display: flex; align-items: center; justify-content: center;
+  border: 1px solid rgba(92,209,145,0.28);
+}
+.brand-title { font-size: 15px; font-weight: 700; letter-spacing: -0.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brand-sub { font-size: 11px; color: var(--tx-v); font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.top-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ctrl-select {
+  height: 34px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--ol);
+  background: var(--s2); color: var(--tx); font-family: var(--mono); font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.icon-btn {
+  height: 34px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--ol);
+  background: var(--s2); color: var(--tx); font-family: var(--font); font-size: 12px; font-weight: 600;
+  display: inline-flex; align-items: center; gap: 5px; cursor: pointer; transition: background .15s;
+}
+.icon-btn:hover { background: var(--s3); }
+.icon-btn.primary { background: var(--brand); border-color: transparent; color: #fff; }
+.icon-btn.primary:hover { filter: brightness(1.08); }
+.icon-btn svg { width: 15px; height: 15px; fill: currentColor; }
+
+.main { flex: 1; max-width: 1320px; width: 100%; margin: 0 auto; padding: 12px 12px calc(var(--nav-h) + var(--sb) + 20px); }
+
+/* Empty state (when opened standalone without embedded ledger) */
+.empty-state {
+  min-height: 70dvh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; padding: 28px; gap: 12px;
+}
+.empty-card {
+  max-width: 420px; width: 100%; background: var(--s1); border: 1px solid var(--ol);
+  border-radius: 22px; padding: 28px 24px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+}
+.empty-card h2 { font-size: 20px; }
+.empty-card p { font-size: 13px; color: var(--tx-v); }
+.file-btn {
+  display: inline-flex; align-items: center; gap: 8px; padding: 12px 22px; border-radius: 14px;
+  background: var(--brand); color: #fff; font-weight: 700; cursor: pointer; border: none; position: relative;
+}
+.file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+
+/* Period strip */
+.period-bar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  background: var(--s1); border: 1px solid var(--ol); border-radius: 14px; padding: 8px 10px; margin-bottom: 12px;
+}
+.p-btn {
+  height: 30px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--ol);
+  background: transparent; color: var(--tx-v); font-size: 12px; font-weight: 600; cursor: pointer; transition: all .15s;
+}
+.p-btn:hover { background: var(--s2); color: var(--tx); }
+.p-btn.active { background: var(--brand); border-color: transparent; color: #fff; }
+.p-dates { display: flex; align-items: center; gap: 5px; margin-left: auto; flex-wrap: wrap; }
+.p-date-in {
+  height: 30px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--ol);
+  background: var(--s2); color: var(--tx); font-family: var(--mono); font-size: 11px;
+  color-scheme: dark;
+}
+[data-theme="light"] .p-date-in { color-scheme: light; }
+
+/* Health + KPIs */
+.hero-row { display: grid; grid-template-columns: 220px 1fr; gap: 10px; margin-bottom: 12px; }
+@media (max-width: 780px) { .hero-row { grid-template-columns: 1fr; } }
+.health-card {
+  background: linear-gradient(135deg, #19442D, #112A1D); border: 1px solid rgba(92,209,145,0.28);
+  border-radius: 16px; padding: 14px 16px; color: #F2F7F4; display: flex; align-items: center; gap: 12px;
+}
+.health-grade {
+  width: 50px; height: 50px; border-radius: 14px; display: flex; align-items: center; justify-content: center;
+  font-size: 24px; font-weight: 800; flex-shrink: 0;
+}
+.gA { background: rgba(92,209,145,0.22); color: #7EE8AF; }
+.gB { background: rgba(108,180,238,0.22); color: #8AC8F7; }
+.gC { background: rgba(223,143,53,0.22); color: #F5C375; }
+.gD { background: rgba(242,122,114,0.22); color: #F89B94; }
+.health-meta small { font-size: 10px; text-transform: uppercase; letter-spacing: .6px; opacity: .78; display: block; }
+.health-score { font-size: 22px; font-weight: 800; font-family: var(--mono); }
+.health-sub { font-size: 11px; opacity: .8; }
+
+.kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+@media (max-width: 640px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+.kpi {
+  background: var(--s1); border: 1px solid var(--ol); border-radius: 14px; padding: 11px 13px;
+  display: flex; flex-direction: column; gap: 3px;
+}
+.kpi-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.kpi-lbl { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: var(--tx-v); }
+.kpi-delta { font-size: 10px; font-weight: 700; font-family: var(--mono); padding: 1px 6px; border-radius: 6px; }
+.d-up { background: rgba(92,209,145,0.16); color: var(--green); }
+.d-dn { background: rgba(242,122,114,0.16); color: var(--red); }
+.d-flat { background: var(--s2); color: var(--tx-v); }
+.kpi-val { font-size: 17px; font-weight: 800; font-family: var(--mono); letter-spacing: -0.4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.c-pos { color: var(--green); }
+.c-neg { color: var(--red); }
+.c-blu { color: var(--blue); }
+.c-gold { color: var(--gold); }
+.c-teal { color: var(--teal); }
+
+/* Surfaces & Cards */
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
+.card {
+  background: var(--s1); border: 1px solid var(--ol); border-radius: 18px;
+  overflow: hidden; margin-bottom: 12px;
+}
+.card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 13px 16px 8px; flex-wrap: wrap;
+}
+.card-title { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.dot { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
+.card-sub { font-size: 11px; color: var(--tx-v); font-family: var(--mono); }
+.card-body { padding: 6px 14px 14px; }
+.chart-wrap {
+  position: relative; overflow-x: auto; -webkit-overflow-scrolling: touch;
+  background: var(--chart-bg); border: 1px solid var(--ol-v); border-radius: 12px;
+}
+.chart-wrap canvas { display: block; }
+.chart-tip {
+  position: fixed; z-index: 90; pointer-events: none; display: none;
+  background: rgba(16,22,18,0.95); color: #EEF2EF; border: 1px solid rgba(92,209,145,0.35);
+  border-radius: 10px; padding: 8px 11px; font-size: 12px; font-family: var(--mono);
+  box-shadow: 0 6px 24px rgba(0,0,0,0.45); max-width: 240px; line-height: 1.5;
+}
+
+/* Filter chips */
+.chip-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.chip {
+  height: 27px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--ol);
+  background: transparent; color: var(--tx-v); font-size: 11.5px; font-weight: 600; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.chip.on { background: var(--brand-soft); border-color: var(--brand-hi); color: var(--brand-hi); }
+
+/* Breakdown bars */
+.rank-list { display: flex; flex-direction: column; gap: 6px; }
+.rank-row {
+  padding: 8px 10px; border-radius: 10px; background: var(--s2); cursor: pointer;
+  transition: background .12s; display: flex; flex-direction: column; gap: 5px;
+}
+.rank-row:hover { background: var(--s3); }
+.rank-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rank-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-amt { font-family: var(--mono); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.rank-bar-bg { height: 6px; border-radius: 3px; background: var(--ol); overflow: hidden; }
+.rank-bar-fill { height: 100%; border-radius: 3px; }
+
+/* Comparison layout */
+.cmp-layout { display: grid; grid-template-columns: 230px 1fr; gap: 12px; }
+@media (max-width: 780px) { .cmp-layout { grid-template-columns: 1fr; } }
+.cmp-side {
+  background: var(--s2); border-radius: 12px; border: 1px solid var(--ol-v);
+  display: flex; flex-direction: column; max-height: 440px; overflow: hidden;
+}
+.cmp-side-head { padding: 8px; border-bottom: 1px solid var(--ol-v); display: flex; flex-direction: column; gap: 6px; }
+.cmp-list { overflow-y: auto; flex: 1; }
+.cmp-item {
+  display: flex; align-items: center; gap: 8px; padding: 7px 10px;
+  border-bottom: 1px solid var(--ol-v); cursor: pointer; font-size: 12px;
+}
+.cmp-item:hover { background: var(--ol-v); }
+.cmp-item.off { opacity: 0.45; }
+.cmp-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+
+/* Tables */
+.tbl-wrap { overflow-x: auto; }
+.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tbl th {
+  text-align: left; padding: 10px 12px; font-size: 10.5px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .4px; color: var(--tx-v); border-bottom: 1px solid var(--ol);
+}
+.tbl td { padding: 10px 12px; border-bottom: 1px solid var(--ol-v); vertical-align: middle; }
+.tbl tr:hover td { background: var(--ol-v); }
+.tbl .num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+.badge {
+  display: inline-block; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 6px;
+  text-transform: uppercase; letter-spacing: .3px;
+}
+.b-inc { background: rgba(92,209,145,0.16); color: var(--green); }
+.b-exp { background: rgba(242,122,114,0.16); color: var(--red); }
+.b-ast { background: rgba(77,199,184,0.16); color: var(--teal); }
+.b-lia { background: rgba(223,143,53,0.18); color: var(--gold); }
+.b-eqt { background: rgba(176,164,236,0.16); color: var(--violet); }
+
+/* Search / Ledger controls */
+.search-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--ol-v); }
+.search-in {
+  flex: 1; min-width: 180px; height: 36px; border-radius: 10px; border: 1px solid var(--ol);
+  background: var(--s2); color: var(--tx); padding: 0 12px; font-size: 13px; outline: none;
+}
+.search-in:focus { border-color: var(--brand-hi); }
+.dup-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 9px 14px; background: var(--gold-soft); border-bottom: 1px solid rgba(223,143,53,0.3);
+  color: var(--gold); font-size: 12.5px; font-weight: 600;
+}
+.acct-pill {
+  display: inline-block; background: var(--s2); border: 1px solid var(--ol-v);
+  border-radius: 6px; padding: 1px 7px; font-size: 11.5px; font-weight: 500;
+}
+.arrow { color: var(--brand-hi); font-weight: 800; margin: 0 5px; }
+
+/* Bottom Nav */
+.bottom-nav {
+  position: fixed; bottom: 0; left: 0; right: 0; z-index: 30;
+  height: calc(var(--nav-h) + var(--sb)); padding-bottom: var(--sb);
+  background: var(--s0); border-top: 1px solid var(--ol);
+  display: flex; justify-content: center; gap: 8px;
+}
+.nav-btn {
+  flex: 1; max-width: 200px; border: none; background: transparent; color: var(--tx-v);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  font-family: var(--font); font-size: 11.5px; font-weight: 600; cursor: pointer; position: relative;
+}
+.nav-btn svg { width: 21px; height: 21px; fill: currentColor; }
+.nav-btn.active { color: var(--brand-hi); }
+.nav-btn.active::before {
+  content: ''; position: absolute; top: 0; width: 38px; height: 3px;
+  border-radius: 0 0 4px 4px; background: var(--gold);
+}
+
+/* Modal */
+.modal-bg {
+  position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,0.6); backdrop-filter: blur(3px);
+  display: flex; align-items: flex-end; justify-content: center;
+}
+.modal-bg.hidden { display: none !important; }
+.modal-box {
+  background: var(--s1); border: 1px solid var(--ol); border-radius: 22px 22px 0 0;
+  width: 100%; max-width: 520px; max-height: 82dvh; display: flex; flex-direction: column;
+  padding-bottom: var(--sb);
+}
+@media (min-width: 720px) {
+  .modal-bg { align-items: center; }
+  .modal-box { border-radius: 20px; }
+}
+.modal-head { padding: 16px 20px 12px; border-bottom: 1px solid var(--ol); display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.modal-body { padding: 10px 20px 18px; overflow-y: auto; }
+.split-line { display: flex; align-items: center; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid var(--ol-v); gap: 8px; }
+.split-line:last-child { border: none; }
+
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
+.hidden { display: none !important; }
+
+@media print {
+  .top-actions, .bottom-nav, .period-bar, .search-row, .icon-btn { display: none !important; }
+  body { background: #fff; color: #111; }
+  .card { break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top-bar">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+          <rect x="4" y="4" width="12" height="16" rx="2.5" fill="#FCFBF8"/>
+          <rect x="4" y="4" width="3" height="16" rx="1.5" fill="#174B30"/>
+          <rect x="9" y="8" width="5" height="1.8" rx="0.9" fill="#174B30"/>
+          <rect x="9" y="11.5" width="5.5" height="1.8" rx="0.9" fill="#2FA166"/>
+          <circle cx="17.5" cy="7.5" r="4.5" fill="#DF8F35"/>
+          <path d="M17.5 5.4V9.6M15.4 7.5H19.6" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div style="min-width:0">
+        <div class="brand-title" id="bookTitle">GnuCash Pocket Plus</div>
+        <div class="brand-sub" id="bookSub">İnteraktif Finans Raporu</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <select class="ctrl-select hidden" id="currencySel" onchange="onCurrencyChange()" title="Gösterim Para Birimi"></select>
+      <button class="icon-btn hidden" id="btnSummaryPng" onclick="downloadSummaryPng()" title="Özet Kartı PNG İndir">
+        <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-4.86 8.86l-3 3.87L9 13.14 6 17h12l-3.86-5.14z"/></svg>
+        Özet PNG
+      </button>
+      <button class="icon-btn hidden" id="btnDownloadGnc" onclick="downloadRawGnuCash()" title="Ham GnuCash (.gnucash) Dosyasını İndir">
+        <svg viewBox="0 0 24 24"><path d="M12 16l-5-5h3V4h4v7h3l-5 5zm-7 4h14v-2H5v2z"/></svg>
+        .gnucash
+      </button>
+      <label class="icon-btn" id="btnLoadFile" title="GnuCash Dosyası Aç">
+        <svg viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm4 18H6V4h7v5h5v11z"/></svg>
+        Aç
+        <input type="file" id="fileInputTop" accept=".gnucash,.gnca,.xml,.gz" onchange="loadFromInput(this)" style="display:none">
+      </label>
+      <button class="icon-btn" onclick="toggleTheme()" title="Tema Değiştir">☀/☾</button>
+    </div>
+  </header>
+
+  <main class="main">
+    <section id="emptyState" class="empty-state">
+      <div class="empty-card">
+        <h2>GnuCash Defterini Aç</h2>
+        <p><code>.gnucash</code>, <code>.gnca</code>, <code>.xml</code> veya <code>.gz</code> dosyanızı seçerek tüm defteri çevrimdışı analiz edin.</p>
+        <label class="file-btn">
+          Dosya Seç
+          <input type="file" id="fileInputEmpty" accept=".gnucash,.gnca,.xml,.gz" onchange="loadFromInput(this)">
+        </label>
+      </div>
+    </section>
+
+    <div id="appBody" class="hidden">
+      <!-- Period Bar -->
+      <div class="period-bar">
+        <button class="p-btn" data-p="thisMonth" onclick="applyPreset('thisMonth')">Bu Ay</button>
+        <button class="p-btn" data-p="lastMonth" onclick="applyPreset('lastMonth')">Geçen Ay</button>
+        <button class="p-btn" data-p="last3" onclick="applyPreset('last3')">Son 3 Ay</button>
+        <button class="p-btn" data-p="last6" onclick="applyPreset('last6')">Son 6 Ay</button>
+        <button class="p-btn" data-p="thisYear" onclick="applyPreset('thisYear')">Bu Yıl</button>
+        <button class="p-btn" data-p="all" onclick="applyPreset('all')">Tümü</button>
+        <div class="p-dates">
+          <input type="date" id="startDate" class="p-date-in" onchange="onCustomDate()">
+          <span style="color:var(--tx-v)">→</span>
+          <input type="date" id="endDate" class="p-date-in" onchange="onCustomDate()">
+        </div>
+      </div>
+
+      <!-- TAB 1: OVERVIEW -->
+      <section class="tab-panel active" id="tab-overview">
+        <div class="hero-row">
+          <div class="health-card">
+            <div class="health-grade gA" id="healthGrade">–</div>
+            <div class="health-meta">
+              <small>Finansal Sağlık</small>
+              <div class="health-score"><span id="healthScore">–</span><span style="font-size:12px;opacity:.65">/100</span></div>
+              <div class="health-sub" id="healthSub">–</div>
+            </div>
+          </div>
+          <div class="kpi-grid">
+            <div class="kpi"><div class="kpi-top"><span class="kpi-lbl">Gelir</span><span class="kpi-delta d-flat" id="dInc">–</span></div><div class="kpi-val c-pos" id="kInc">–</div></div>
+            <div class="kpi"><div class="kpi-top"><span class="kpi-lbl">Gider</span><span class="kpi-delta d-flat" id="dExp">–</span></div><div class="kpi-val c-neg" id="kExp">–</div></div>
+            <div class="kpi"><div class="kpi-top"><span class="kpi-lbl">Net Kâr</span><span class="kpi-delta d-flat" id="dNet">–</span></div><div class="kpi-val c-blu" id="kNet">–</div></div>
+            <div class="kpi"><div class="kpi-top"><span class="kpi-lbl">Kâr Marjı</span><span class="kpi-delta d-flat" id="dMargin">–</span></div><div class="kpi-val c-gold" id="kMargin">–</div></div>
+            <div class="kpi"><div class="kpi-top"><span class="kpi-lbl">Kasa &amp; Varlık</span><span class="kpi-delta d-flat" id="kAssetTag">Anlık</span></div><div class="kpi-val c-teal" id="kAsset">–</div></div>
+            <div class="kpi"><div class="kpi-top"><span class="kpi-lbl">Borçlar</span><span class="kpi-delta d-flat" id="kLiabTag">Anlık</span></div><div class="kpi-val c-neg" id="kLiab">–</div></div>
+            <div class="kpi"><div class="kpi-top"><span class="kpi-lbl">Net Değer</span><span class="kpi-delta d-flat" id="kNwTag">Bilanço</span></div><div class="kpi-val c-blu" id="kNW">–</div></div>
+            <div class="kpi"><div class="kpi-top"><span class="kpi-lbl">Aylık Yakma</span><span class="kpi-delta d-flat" id="kLiqRatio">–</span></div><div class="kpi-val" id="kBurn">–</div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><div class="card-title"><span class="dot" style="background:var(--brand-hi)"></span>Gelir / Gider Şelalesi</div><div class="card-sub" id="subWaterfall">–</div></div>
+            <button class="icon-btn" onclick="downloadCanvasPng('cvWaterfall','selale')">PNG</button>
+          </div>
+          <div class="card-body">
+            <div class="chart-wrap"><canvas id="cvWaterfall"></canvas></div>
+            <div class="chip-row" id="wfChips"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><div class="card-title"><span class="dot" style="background:var(--gold)"></span>Para Akışı (Sankey)</div><div class="card-sub">Gelir kaynakları → Nakit Havuzu → Giderler &amp; Net Kâr</div></div>
+            <button class="icon-btn" onclick="downloadCanvasPng('cvSankey','para_akisi')">PNG</button>
+          </div>
+          <div class="card-body">
+            <div class="chart-wrap"><canvas id="cvSankey"></canvas></div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title"><span class="dot" style="background:var(--green)"></span>Aylık Gelir / Gider &amp; Net</div><div class="card-sub" id="subMonthly">–</div></div>
+              <button class="icon-btn" onclick="downloadCanvasPng('cvMonthly','aylik_trend')">PNG</button>
+            </div>
+            <div class="card-body"><div class="chart-wrap"><canvas id="cvMonthly"></canvas></div></div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title"><span class="dot" style="background:var(--blue)"></span>Net Değer Gelişimi (Bilanço)</div><div class="card-sub">Dönem boyunca gerçek Varlık − Borç eğrisi</div></div>
+              <button class="icon-btn" onclick="downloadCanvasPng('cvNetWorth','net_deger')">PNG</button>
+            </div>
+            <div class="card-body"><div class="chart-wrap"><canvas id="cvNetWorth"></canvas></div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: ACCOUNTS & COMPARE -->
+      <section class="tab-panel" id="tab-accounts">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title"><span class="dot" style="background:var(--red)"></span>Gider Dağılımı</div><div class="card-sub">İşlemleri görmek için kategoriye tıklayın</div></div>
+              <div style="display:flex;gap:4px">
+                <button class="p-btn active" id="btnModeExp" onclick="setBreakMode('EXPENSE')">Gider</button>
+                <button class="p-btn" id="btnModeInc" onclick="setBreakMode('INCOME')">Gelir</button>
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="rank-list" id="breakdownList"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title"><span class="dot" style="background:var(--teal)"></span>Varlık &amp; Borç (Gerçek Bakiye)</div><div class="card-sub" id="subBalanceSheet">Bitiş tarihi itibarıyla</div></div>
+              <button class="icon-btn" onclick="downloadCanvasPng('cvAssets','varlik_dagilimi')">PNG</button>
+            </div>
+            <div class="card-body">
+              <div class="chart-wrap"><canvas id="cvAssets"></canvas></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><div class="card-title"><span class="dot" style="background:var(--blue)"></span>Hesap Karşılaştırması</div><div class="card-sub">Aylık / Kümülatif / Endekslenmiş</div></div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap">
+              <button class="p-btn active" data-cm="cumulative" onclick="setCmpMode('cumulative',this)">Kümülatif</button>
+              <button class="p-btn" data-cm="monthly" onclick="setCmpMode('monthly',this)">Aylık</button>
+              <button class="p-btn" data-cm="indexed" onclick="setCmpMode('indexed',this)">Endeks (%)</button>
+              <button class="icon-btn" onclick="downloadCanvasPng('cvCompare','karsilastirma')">PNG</button>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="cmp-layout">
+              <div class="cmp-side">
+                <div class="cmp-side-head">
+                  <input class="search-in" style="min-width:0;height:30px;font-size:12px" id="cmpSearch" placeholder="Hesap ara…" oninput="renderCompareSidebar()">
+                  <div style="display:flex;gap:4px">
+                    <button class="p-btn" style="flex:1;height:26px;font-size:11px" onclick="cmpSelectTop()">İlk 5</button>
+                    <button class="p-btn" style="flex:1;height:26px;font-size:11px" onclick="cmpClear()">Temizle</button>
+                  </div>
+                </div>
+                <div class="cmp-list" id="cmpList"></div>
+              </div>
+              <div>
+                <div class="chart-wrap"><canvas id="cvCompare"></canvas></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><div class="card-title"><span class="dot" style="background:var(--violet)"></span>Hesap Tablosu</div><div class="card-sub">Varlık/Borç = güncel bakiye · Gelir/Gider = dönem akışı</div></div>
+          </div>
+          <div class="tbl-wrap">
+            <table class="tbl">
+              <thead><tr><th>Hesap</th><th>Tür</th><th class="num">Kendi Dövizinde</th><th class="num" id="thBaseBal">Baz Bakiye</th></tr></thead>
+              <tbody id="acctTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: TRANSACTIONS -->
+      <section class="tab-panel" id="tab-ledger">
+        <div class="card">
+          <div class="card-head">
+            <div><div class="card-title"><span class="dot" style="background:var(--gold)"></span>İşlemler</div><div class="card-sub" id="txnSummarySub">–</div></div>
+            <button class="p-btn hidden" id="btnClearAccFilter" onclick="clearLedgerAccountFilter()">Filtreyi Temizle ✕</button>
+          </div>
+          <div class="dup-banner hidden" id="dupBanner">
+            <span id="dupBannerTxt"></span>
+            <button class="p-btn" onclick="toggleDupFilter()" id="btnDupToggle">Göster</button>
+          </div>
+          <div class="search-row">
+            <input class="search-in" id="txnSearch" placeholder="Açıklama, hesap, not veya tutar ara…" oninput="renderLedgerTable()">
+            <select class="ctrl-select" id="txnTypeFilter" onchange="renderLedgerTable()">
+              <option value="ALL">Tüm Türler</option>
+              <option value="INCOME">Gelir</option>
+              <option value="EXPENSE">Gider</option>
+              <option value="TRANSFER">Transfer / Bilanço</option>
+            </select>
+            <span class="card-sub" id="txnCountLbl">0 işlem</span>
+          </div>
+          <div class="tbl-wrap">
+            <table class="tbl">
+              <thead><tr><th style="width:94px">Tarih</th><th>Açıklama &amp; Akış</th><th style="width:82px">Tür</th><th class="num" style="width:120px">Tutar</th></tr></thead>
+              <tbody id="txnBody"></tbody>
+            </table>
+          </div>
+          <div style="text-align:center;padding:12px" id="txnMoreWrap" class="hidden">
+            <button class="icon-btn" onclick="loadMoreTxns()">Daha Fazla Göster</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-tab="overview" onclick="switchTab('overview')">
+      <svg viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
+      <span>Özet</span>
+    </button>
+    <button class="nav-btn" data-tab="accounts" onclick="switchTab('accounts')">
+      <svg viewBox="0 0 24 24"><path d="M11.8 10.9c-2.27-.59-3-1.2-3-2.15 0-1.09 1.01-1.85 2.7-1.85 1.78 0 2.44.85 2.5 2.1h2.21c-.07-1.72-1.12-3.3-3.21-3.81V3h-3v2.16c-1.94.42-3.5 1.68-3.5 3.61 0 2.31 1.91 3.46 4.7 4.13 2.5.6 3 1.48 3 2.41 0 .69-.49 1.79-2.7 1.79-2.06 0-2.87-.92-2.98-2.1h-2.2c.12 2.19 1.76 3.42 3.68 3.83V21h3v-2.15c1.95-.37 3.5-1.5 3.5-3.55 0-2.84-2.43-3.81-4.7-4.4z"/></svg>
+      <span>Hesaplar</span>
+    </button>
+    <button class="nav-btn" data-tab="ledger" onclick="switchTab('ledger')">
+      <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/></svg>
+      <span>İşlemler</span>
+    </button>
+  </nav>
+</div>
+
+<div class="chart-tip" id="chartTip"></div>
+
+<div class="modal-bg hidden" id="txnModal" onclick="if(event.target===this)closeTxnModal()">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div>
+        <div class="card-sub" id="mDate">–</div>
+        <div style="font-size:16px;font-weight:700;margin-top:2px" id="mTitle">–</div>
+        <div style="font-size:12px;color:var(--tx-v);margin-top:2px" id="mNote"></div>
+      </div>
+      <button class="icon-btn" onclick="closeTxnModal()">✕</button>
+    </div>
+    <div class="modal-body" id="mSplits"></div>
+  </div>
+</div>
+
+<!--__EMBEDDED_LEDGER_PLACEHOLDER__-->
+
+<script>
+'use strict';
+
+// ── Account type classification (GnuCash standard) ──
+const ASSET_TYPES = new Set(['ASSET','BANK','CASH','STOCK','MUTUAL','RECEIVABLE','CHECKING','SAVINGS','MONEYMRKT']);
+const LIAB_TYPES  = new Set(['LIABILITY','CREDIT','PAYABLE','CREDITLINE']);
+const EQUITY_TYPES = new Set(['EQUITY','TRADING','CURRENCY','ROOT']);
+const isInc = t => t === 'INCOME';
+const isExp = t => t === 'EXPENSE';
+const isAst = t => ASSET_TYPES.has(t);
+const isLia = t => LIAB_TYPES.has(t);
+const isEq  = t => EQUITY_TYPES.has(t);
+
+const TYPE_TR = {
+  INCOME:'Gelir', EXPENSE:'Gider', ASSET:'Varlık', BANK:'Banka', CASH:'Nakit',
+  STOCK:'Hisse', MUTUAL:'Fon', RECEIVABLE:'Alacak', CHECKING:'Vadesiz', SAVINGS:'Tasarruf',
+  LIABILITY:'Borç', CREDIT:'Kredi Kartı', PAYABLE:'Ödenecek', CREDITLINE:'Kredi Limiti',
+  EQUITY:'Özkaynak', TRADING:'Alım-Satım', ROOT:'Kök'
+};
+const CURR_SYM = { TRY:'₺', USD:'$', EUR:'€', GBP:'£', CHF:'CHF ', JPY:'¥', ALT:'ALT ', XAU:'XAU ', BTC:'₿' };
+const PALETTE = ['#5CD191','#DF8F35','#6CB4EE','#F27A72','#4DC7B8','#B0A4EC','#E5AB4A','#38BDF8','#F472B6','#A3E635'];
+
+const STATE = {
+  bookName: 'GnuCash Pocket Plus',
+  baseCurrency: 'TRY',
+  ratesToTry: { TRY: 1 },
+  histRates: {}, // code -> [{date, rateToTry}]
+  accounts: {},  // id -> {id, name, type, parentId, currency, fullPath}
+  children: {},  // id -> [childIds]
+  txns: [],      // [{id, date, desc, note, currency, splits:[{accId, val, qty, memo}]}]
+  allDates: [],
+  start: '',
+  end: '',
+  rawXml: null,
+  rawFileName: 'ledger.gnucash',
+  wfExcluded: new Set(),
+  breakMode: 'EXPENSE',
+  cmpMode: 'cumulative',
+  cmpSelected: new Set(),
+  cmpColors: {},
+  ledgerAccFilter: null,
+  dupIndices: new Set(),
+  onlyDups: false,
+  txnLimit: 80,
+  hitBoxes: {},  // canvasId -> [{x,y,w,h,html}]
+  lastMetrics: null,
+};
+
+function symOf(c) { return CURR_SYM[(c||'TRY').toUpperCase()] || ((c||'TRY') + ' '); }
+function fmtNum(v, dec=0) {
+  return new Intl.NumberFormat('tr-TR', { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(v);
+}
+function fmtMoney(v, curr = STATE.baseCurrency) {
+  const s = symOf(curr);
+  const abs = Math.abs(v);
+  const sign = v < 0 ? '-' : '';
+  return sign + s + fmtNum(Math.round(abs));
+}
+function fmtCompact(v, curr = STATE.baseCurrency) {
+  const s = symOf(curr);
+  const abs = Math.abs(v);
+  const sign = v < 0 ? '-' : '';
+  if (abs >= 1e6) return sign + s + fmtNum(abs/1e6, 2) + 'M';
+  if (abs >= 1e4) return sign + s + fmtNum(abs/1e3, 1) + 'B';
+  return sign + s + fmtNum(Math.round(abs));
+}
+function esc(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function trDate(iso) { return iso ? iso.split('-').reverse().join('.') : ''; }
+
+// ── Historical & Fallback FX conversion ──
+function rateToTryAt(code, dateIso) {
+  const c = (code || 'TRY').toUpperCase();
+  if (c === 'TRY') return 1;
+  const series = STATE.histRates[c];
+  if (series && series.length && dateIso) {
+    let lo = 0, hi = series.length - 1, best = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (series[mid].date <= dateIso) { best = mid; lo = mid + 1; } else { hi = mid - 1; }
+    }
+    if (best >= 0) return series[best].rateToTry;
+    return series[0].rateToTry;
+  }
+  return STATE.ratesToTry[c] || 1;
+}
+function convertToBase(amount, fromCurr, dateIso, targetCurr = STATE.baseCurrency) {
+  const f = (fromCurr || 'TRY').toUpperCase();
+  const t = (targetCurr || 'TRY').toUpperCase();
+  if (f === t || !amount) return amount;
+  const fr = rateToTryAt(f, dateIso);
+  const tr = rateToTryAt(t, dateIso);
+  return tr > 0 ? (amount * fr) / tr : amount;
+}
+function parseFrac(txt) {
+  if (!txt) return 0;
+  const p = txt.trim().split('/');
+  const n = Number(p[0]), d = Number(p[1]) || 100;
+  return isFinite(n) && isFinite(d) && d !== 0 ? n / d : 0;
+}
+
+// ── Parse GnuCash XML ──
+function parseGnuCashXml(xmlText, fileName, meta) {
+  STATE.rawXml = xmlText;
+  if (fileName) STATE.rawFileName = fileName;
+  if (meta) {
+    if (meta.bookName) STATE.bookName = meta.bookName;
+    if (meta.baseCurrency) STATE.baseCurrency = meta.baseCurrency.toUpperCase();
+    if (meta.ratesToTry) Object.assign(STATE.ratesToTry, meta.ratesToTry);
+  }
+  const doc = new DOMParser().parseFromString(xmlText, 'text/xml');
+  STATE.accounts = {};
+  STATE.children = {};
+  STATE.histRates = {};
+  const usedCurrencies = new Set([STATE.baseCurrency]);
+
+  for (const n of doc.getElementsByTagName('gnc:account')) {
+    const id = n.getElementsByTagName('act:id')[0]?.textContent?.trim();
+    const name = n.getElementsByTagName('act:name')[0]?.textContent?.trim();
+    const type = n.getElementsByTagName('act:type')[0]?.textContent?.trim();
+    const parentId = n.getElementsByTagName('act:parent')[0]?.textContent?.trim() || null;
+    const cmdty = n.getElementsByTagName('act:commodity')[0];
+    const currency = cmdty?.getElementsByTagName('cmdty:id')[0]?.textContent?.trim()?.toUpperCase() || STATE.baseCurrency;
+    if (!id || !name || !type) continue;
+    STATE.accounts[id] = { id, name, type, parentId, currency, fullPath: name };
+    if (parentId) { (STATE.children[parentId] ||= []).push(id); }
+    if (currency) usedCurrencies.add(currency);
+  }
+  // Build full paths
+  Object.values(STATE.accounts).forEach(acc => {
+    const parts = [];
+    let curr = acc, guard = 0;
+    while (curr && guard++ < 14) {
+      if (curr.type !== 'ROOT') parts.push(curr.name);
+      curr = curr.parentId ? STATE.accounts[curr.parentId] : null;
+    }
+    acc.fullPath = parts.reverse().join(':') || acc.name;
+  });
+
+  // Parse gnc:pricedb
+  for (const p of doc.getElementsByTagName('price')) {
+    const cmdId = p.getElementsByTagName('price:commodity')[0]?.getElementsByTagName('cmdty:id')[0]?.textContent?.trim()?.toUpperCase();
+    const curId = p.getElementsByTagName('price:currency')[0]?.getElementsByTagName('cmdty:id')[0]?.textContent?.trim()?.toUpperCase();
+    const dt = p.getElementsByTagName('price:time')[0]?.getElementsByTagName('ts:date')[0]?.textContent?.trim()?.slice(0, 10);
+    const val = parseFrac(p.getElementsByTagName('price:value')[0]?.textContent);
+    if (!cmdId || !curId || !dt || val <= 0) continue;
+    if (curId === 'TRY') {
+      (STATE.histRates[cmdId] ||= []).push({ date: dt, rateToTry: val });
+      STATE.ratesToTry[cmdId] = val;
+    } else if (cmdId === 'TRY' && val > 0) {
+      (STATE.histRates[curId] ||= []).push({ date: dt, rateToTry: 1 / val });
+      STATE.ratesToTry[curId] = 1 / val;
+    }
+  }
+  Object.values(STATE.histRates).forEach(arr => arr.sort((a, b) => a.date.localeCompare(b.date)));
+
+  // Parse transactions
+  STATE.txns = [];
+  for (const n of doc.getElementsByTagName('gnc:transaction')) {
+    const id = n.getElementsByTagName('trn:id')[0]?.textContent?.trim() || String(STATE.txns.length);
+    const dp = n.getElementsByTagName('trn:date-posted')[0];
+    const ts = (dp ? dp.getElementsByTagName('ts:date')[0] : n.getElementsByTagName('ts:date')[0])?.textContent?.trim();
+    if (!ts) continue;
+    const date = ts.split(' ')[0];
+    const desc = n.getElementsByTagName('trn:description')[0]?.textContent?.trim() || '';
+    const trnCurr = n.getElementsByTagName('trn:currency')[0]?.getElementsByTagName('cmdty:id')[0]?.textContent?.trim()?.toUpperCase() || STATE.baseCurrency;
+    usedCurrencies.add(trnCurr);
+    let note = '';
+    for (const slot of n.getElementsByTagName('slot')) {
+      const k = slot.getElementsByTagName('slot:key')[0]?.textContent?.trim();
+      if (k === 'notes') { note = slot.getElementsByTagName('slot:value')[0]?.textContent?.trim() || ''; break; }
+    }
+    const splits = [];
+    for (const s of n.getElementsByTagName('trn:split')) {
+      const accId = s.getElementsByTagName('split:account')[0]?.textContent?.trim();
+      const val = parseFrac(s.getElementsByTagName('split:value')[0]?.textContent);
+      const qtyTxt = s.getElementsByTagName('split:quantity')[0]?.textContent;
+      const qty = qtyTxt ? parseFrac(qtyTxt) : val;
+      const memo = s.getElementsByTagName('split:memo')[0]?.textContent?.trim() || '';
+      if (!accId || !STATE.accounts[accId]) continue;
+      splits.push({ accId, val, qty, memo });
+    }
+    if (splits.length) STATE.txns.push({ id, date, desc, note, currency: trnCurr, splits });
+  }
+  STATE.txns.sort((a, b) => a.date.localeCompare(b.date));
+  STATE.allDates = STATE.txns.map(t => t.date);
+
+  // Currency selector
+  const cSel = document.getElementById('currencySel');
+  cSel.innerHTML = '';
+  [...usedCurrencies].sort().forEach(c => {
+    const o = document.createElement('option');
+    o.value = c; o.textContent = c + ' (' + symOf(c).trim() + ')';
+    if (c === STATE.baseCurrency) o.selected = true;
+    cSel.appendChild(o);
+  });
+  cSel.classList.toggle('hidden', usedCurrencies.size <= 1);
+
+  document.getElementById('bookTitle').textContent = STATE.bookName;
+  document.getElementById('bookSub').textContent = STATE.txns.length + ' işlem · ' + Object.keys(STATE.accounts).length + ' hesap';
+  document.getElementById('emptyState').classList.add('hidden');
+  document.getElementById('appBody').classList.remove('hidden');
+  document.getElementById('btnSummaryPng').classList.remove('hidden');
+  document.getElementById('btnDownloadGnc').classList.remove('hidden');
+
+  if (STATE.allDates.length) {
+    const sIn = document.getElementById('startDate'), eIn = document.getElementById('endDate');
+    sIn.min = eIn.min = STATE.allDates[0];
+    sIn.max = eIn.max = STATE.allDates[STATE.allDates.length - 1];
+    // Default to last active month or full range
+    const lastIso = STATE.allDates[STATE.allDates.length - 1];
+    const [ly, lm] = lastIso.split('-').map(Number);
+    const pad = n => String(n).padStart(2, '0');
+    const lastDay = new Date(ly, lm, 0).getDate();
+    setRange(`${ly}-${pad(lm)}-01`, `${ly}-${pad(lm)}-${pad(lastDay)}`, 'thisMonth');
+  } else {
+    refreshAll();
+  }
+}
+
+async function loadFromInput(input) {
+  const file = input.files?.[0];
+  if (!file) return;
+  let xmlText;
+  try {
+    if (file.name.endsWith('.gz') || file.name.endsWith('.gnucash') || file.name.endsWith('.gnca')) {
+      const ds = new DecompressionStream('gzip');
+      const chunks = [];
+      for await (const ch of file.stream().pipeThrough(ds)) chunks.push(ch);
+      xmlText = await new Blob(chunks).text();
+    } else {
+      xmlText = await file.text();
+    }
+  } catch (_) {
+    xmlText = await file.text();
+  }
+  STATE.bookName = file.name.replace(/\.(gnucash|gnca|xml|gz)$/ig, '');
+  STATE.cmpSelected.clear();
+  STATE.wfExcluded.clear();
+  parseGnuCashXml(xmlText, file.name);
+}
+
+// ── Period controls ──
+function setRange(s, e, preset) {
+  STATE.start = s; STATE.end = e;
+  document.getElementById('startDate').value = s;
+  document.getElementById('endDate').value = e;
+  document.querySelectorAll('.period-bar .p-btn').forEach(b => b.classList.toggle('active', b.dataset.p === preset));
+  refreshAll();
+}
+function onCustomDate() {
+  const s = document.getElementById('startDate').value;
+  const e = document.getElementById('endDate').value;
+  if (s && e && s <= e) setRange(s, e, null);
+}
+function applyPreset(p) {
+  if (!STATE.allDates.length) return;
+  const minD = STATE.allDates[0], maxD = STATE.allDates[STATE.allDates.length - 1];
+  const ref = new Date(maxD + 'T12:00:00');
+  const y = ref.getFullYear(), m = ref.getMonth();
+  const pad = n => String(n).padStart(2, '0');
+  const iso = (yr, mo, dy) => `${yr}-${pad(mo)}-${pad(dy)}`;
+  const dim = (yr, mo) => new Date(yr, mo, 0).getDate();
+  let s = minD, e = maxD;
+  if (p === 'thisMonth') { s = iso(y, m + 1, 1); e = iso(y, m + 1, dim(y, m + 1)); }
+  else if (p === 'lastMonth') { const lm = m === 0 ? 12 : m, ly = m === 0 ? y - 1 : y; s = iso(ly, lm, 1); e = iso(ly, lm, dim(ly, lm)); }
+  else if (p === 'last3') { const d = new Date(y, m - 2, 1); s = iso(d.getFullYear(), d.getMonth() + 1, 1); e = iso(y, m + 1, dim(y, m + 1)); }
+  else if (p === 'last6') { const d = new Date(y, m - 5, 1); s = iso(d.getFullYear(), d.getMonth() + 1, 1); e = iso(y, m + 1, dim(y, m + 1)); }
+  else if (p === 'thisYear') { s = iso(y, 1, 1); e = iso(y, 12, 31); }
+  if (s < minD) s = minD;
+  if (e > maxD) e = maxD;
+  setRange(s, e, p);
+}
+function onCurrencyChange() {
+  STATE.baseCurrency = document.getElementById('currencySel').value;
+  refreshAll();
+}
+function toggleTheme() {
+  if (document.documentElement.getAttribute('data-theme') === 'light') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', 'light');
+  refreshAll();
+}
+function switchTab(id) {
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === id));
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + id));
+  requestAnimationFrame(() => {
+    if (id === 'overview') renderOverviewCharts();
+    if (id === 'accounts') { renderAssetsChart(); renderCompareChart(); }
+    if (id === 'ledger') renderLedgerTable();
+  });
+}
+
+// ── Core Accurate Double-Entry Calculations ──
+function computePeriodMetrics(start, end) {
+  const periodFlowBase = {};   // accId -> signed base amount in [start..end]
+  const periodFlowNative = {}; // accId -> signed native amount in [start..end]
+  const snapNative = {};       // accId -> cumulative native qty <= end
+  const snapBase = {};         // accId -> cumulative base valued at end
+  const monthly = {};          // YYYY-MM -> {inc, exp, net}
+  const monthSnapEnd = {};     // YYYY-MM -> {ast, lia, nw}
+
+  // Track running native balances for month-end net worth curve
+  const runNative = {};
+  const monthsInRange = new Set();
+  for (const t of STATE.txns) {
+    if (t.date >= start && t.date <= end) monthsInRange.add(t.date.slice(0, 7));
+  }
+  const sortedMonths = [...monthsInRange].sort();
+  let mPtr = 0;
+
+  function captureMonthNetWorth(mo) {
+    const moEnd = mo + '-31';
+    let ast = 0, lia = 0;
+    for (const [id, qty] of Object.entries(runNative)) {
+      const a = STATE.accounts[id];
+      if (!a || Math.abs(qty) < 1e-6) continue;
+      const bVal = convertToBase(qty, a.currency, moEnd);
+      if (isAst(a.type)) ast += bVal;
+      else if (isLia(a.type)) lia += -bVal; // credit normal balance -> positive liability
+    }
+    monthSnapEnd[mo] = { ast, lia, nw: ast - lia };
+  }
+
+  for (const t of STATE.txns) {
+    if (t.date > end) break;
+    while (mPtr < sortedMonths.length && t.date.slice(0, 7) > sortedMonths[mPtr]) {
+      captureMonthNetWorth(sortedMonths[mPtr]);
+      mPtr++;
+    }
+    const inPeriod = t.date >= start;
+    const mo = t.date.slice(0, 7);
+    if (inPeriod && !monthly[mo]) monthly[mo] = { inc: 0, exp: 0, net: 0 };
+
+    for (const s of t.splits) {
+      const a = STATE.accounts[s.accId];
+      if (!a) continue;
+      runNative[s.accId] = (runNative[s.accId] || 0) + s.qty;
+      if (inPeriod) {
+        const baseAmt = convertToBase(s.val, t.currency, t.date);
+        periodFlowBase[s.accId] = (periodFlowBase[s.accId] || 0) + baseAmt;
+        periodFlowNative[s.accId] = (periodFlowNative[s.accId] || 0) + s.qty;
+        if (isInc(a.type)) {
+          // GnuCash credits are negative -> negate for positive income
+          const incVal = -baseAmt;
+          monthly[mo].inc += incVal;
+          monthly[mo].net += incVal;
+        } else if (isExp(a.type)) {
+          // GnuCash debits are positive -> refunds (negative) reduce expense cleanly
+          monthly[mo].exp += baseAmt;
+          monthly[mo].net -= baseAmt;
+        }
+      }
+    }
+  }
+  while (mPtr < sortedMonths.length) {
+    captureMonthNetWorth(sortedMonths[mPtr]);
+    mPtr++;
+  }
+
+  let totalInc = 0, totalExp = 0, totalAsset = 0, totalLiab = 0;
+  for (const [id, a] of Object.entries(STATE.accounts)) {
+    const qty = runNative[id] || 0;
+    snapNative[id] = qty;
+    const bSnap = convertToBase(qty, a.currency, end);
+    snapBase[id] = bSnap;
+    if (isAst(a.type)) totalAsset += bSnap;
+    else if (isLia(a.type)) totalLiab += -bSnap; // credit normal balance
+    else if (isInc(a.type)) totalInc += -(periodFlowBase[id] || 0);
+    else if (isExp(a.type)) totalExp += (periodFlowBase[id] || 0);
+  }
+
+  return {
+    totalInc, totalExp, net: totalInc - totalExp,
+    margin: totalInc > 0 ? ((totalInc - totalExp) / totalInc) * 100 : 0,
+    totalAsset, totalLiab, netWorth: totalAsset - totalLiab,
+    periodFlowBase, periodFlowNative, snapNative, snapBase,
+    monthly, monthSnapEnd, sortedMonths
+  };
+}
+
+function computePreviousPeriod(start, end) {
+  const s = new Date(start + 'T12:00:00'), e = new Date(end + 'T12:00:00');
+  const days = Math.max(1, Math.round((e - s) / 86400000) + 1);
+  const prevEnd = new Date(s.getTime() - 86400000);
+  const prevStart = new Date(prevEnd.getTime() - (days - 1) * 86400000);
+  const iso = d => d.toISOString().slice(0, 10);
+  return computePeriodMetrics(iso(prevStart), iso(prevEnd));
+}
+
+function detectDuplicates() {
+  const seen = new Map();
+  const dups = new Set();
+  STATE.txns.forEach((t, idx) => {
+    if (t.date < STATE.start || t.date > STATE.end) return;
+    const key = t.date + '|' + t.splits.map(s => s.accId + ':' + Math.round(s.val * 100)).sort().join(',');
+    if (seen.has(key)) { dups.add(seen.get(key)); dups.add(idx); }
+    else seen.set(key, idx);
+  });
+  STATE.dupIndices = dups;
+  const b = document.getElementById('dupBanner');
+  if (dups.size > 0) {
+    b.classList.remove('hidden');
+    document.getElementById('dupBannerTxt').textContent = `⚠ ${dups.size} olası tekrar eden işlem tespit edildi`;
+  } else {
+    b.classList.add('hidden');
+    STATE.onlyDups = false;
+  }
+}
+
+function setDeltaBadge(id, curr, prev, invertColor = false) {
+  const el = document.getElementById(id);
+  if (!prev || Math.abs(prev) < 1) { el.textContent = '–'; el.className = 'kpi-delta d-flat'; return; }
+  const pct = ((curr - prev) / Math.abs(prev)) * 100;
+  const sign = pct >= 0 ? '+' : '';
+  el.textContent = sign + pct.toFixed(0) + '%';
+  const good = invertColor ? pct <= 0 : pct >= 0;
+  el.className = 'kpi-delta ' + (Math.abs(pct) < 0.5 ? 'd-flat' : (good ? 'd-up' : 'd-dn'));
+}
+
+function refreshAll() {
+  if (!STATE.start || !STATE.end) return;
+  const M = computePeriodMetrics(STATE.start, STATE.end);
+  const P = computePreviousPeriod(STATE.start, STATE.end);
+  STATE.lastMetrics = M;
+
+  document.getElementById('kInc').textContent = fmtCompact(M.totalInc);
+  document.getElementById('kExp').textContent = fmtCompact(M.totalExp);
+  document.getElementById('kNet').textContent = fmtCompact(M.net);
+  document.getElementById('kNet').className = 'kpi-val ' + (M.net >= 0 ? 'c-blu' : 'c-neg');
+  document.getElementById('kMargin').textContent = M.margin.toFixed(1) + '%';
+  document.getElementById('kAsset').textContent = fmtCompact(M.totalAsset);
+  document.getElementById('kLiab').textContent = fmtCompact(M.totalLiab);
+  document.getElementById('kNW').textContent = fmtCompact(M.netWorth);
+  document.getElementById('kNW').className = 'kpi-val ' + (M.netWorth >= 0 ? 'c-blu' : 'c-neg');
+
+  const moCount = Math.max(1, M.sortedMonths.length);
+  document.getElementById('kBurn').textContent = fmtCompact(M.totalExp / moCount) + '/ay';
+  document.getElementById('kLiqRatio').textContent = M.totalLiab > 0 ? 'Likidite ' + (M.totalAsset / M.totalLiab).toFixed(1) + 'x' : 'Borçsuz';
+
+  setDeltaBadge('dInc', M.totalInc, P.totalInc, false);
+  setDeltaBadge('dExp', M.totalExp, P.totalExp, true);
+  setDeltaBadge('dNet', M.net, P.net, false);
+  const dm = document.getElementById('dMargin');
+  if (P.totalInc > 0) {
+    const diff = M.margin - P.margin;
+    dm.textContent = (diff >= 0 ? '+' : '') + diff.toFixed(1) + 'p';
+    dm.className = 'kpi-delta ' + (diff >= 0 ? 'd-up' : 'd-dn');
+  } else { dm.textContent = '–'; dm.className = 'kpi-delta d-flat'; }
+
+  // Health score (0..100)
+  const marginPts = Math.round(Math.min(40, Math.max(0, (M.margin / 45) * 40)));
+  const liqPts = M.totalLiab <= 0 ? (M.totalAsset > 0 ? 35 : 15) : Math.round(Math.min(35, (M.totalAsset / M.totalLiab / 2.5) * 35));
+  const netPts = M.net > 0 ? 25 : (M.totalInc > 0 ? 10 : 0);
+  const score = Math.min(100, Math.max(0, marginPts + liqPts + netPts));
+  const grade = score >= 80 ? 'A' : score >= 65 ? 'B' : score >= 45 ? 'C' : 'D';
+  const gEl = document.getElementById('healthGrade');
+  gEl.textContent = grade; gEl.className = 'health-grade g' + grade;
+  document.getElementById('healthScore').textContent = score;
+  document.getElementById('healthSub').textContent = `${trDate(STATE.start)} – ${trDate(STATE.end)}`;
+
+  document.getElementById('subWaterfall').textContent = `${trDate(STATE.start)} – ${trDate(STATE.end)} (${STATE.baseCurrency})`;
+  document.getElementById('subMonthly').textContent = `${M.sortedMonths.length} ay`;
+  document.getElementById('subBalanceSheet').textContent = `${trDate(STATE.end)} itibarıyla gerçek bakiyeler`;
+  document.getElementById('thBaseBal').textContent = `Bakiye (${STATE.baseCurrency})`;
+
+  detectDuplicates();
+  renderOverviewCharts();
+  renderBreakdown();
+  renderAssetsChart();
+  renderCompareSidebar();
+  renderCompareChart();
+  renderAccountTable();
+  renderLedgerTable();
+}
+
+// ── Canvas Helpers & Interactive Tooltips ──
+function colors() {
+  const light = document.documentElement.getAttribute('data-theme') === 'light';
+  return {
+    bg: light ? '#FFFFFF' : '#151B18',
+    grid: light ? 'rgba(20,45,30,0.08)' : 'rgba(255,255,255,0.07)',
+    text: light ? '#14221A' : '#EEF2EF',
+    muted: light ? '#5A6B60' : '#94A69B',
+    inc: light ? '#1D7A4B' : '#5CD191',
+    exp: light ? '#C43A33' : '#F27A72',
+    blu: light ? '#1C6BB0' : '#6CB4EE',
+    gold: light ? '#C4761F' : '#DF8F35',
+  };
+}
+function prepCanvas(id, minW, H) {
+  const cv = document.getElementById(id);
+  const wrap = cv.parentElement;
+  const W = Math.max(minW, (wrap?.clientWidth || 500) - 2);
+  const dpr = Math.min(window.devicePixelRatio || 2, 2.5);
+  cv.width = W * dpr; cv.height = H * dpr;
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  STATE.hitBoxes[id] = [];
+  bindCanvasTooltip(cv, id);
+  return { ctx, W, H, C: colors() };
+}
+function bindCanvasTooltip(cv, id) {
+  if (cv._tipBound) return;
+  cv._tipBound = true;
+  const tip = document.getElementById('chartTip');
+  const handle = (clientX, clientY) => {
+    const r = cv.getBoundingClientRect();
+    const x = clientX - r.left, y = clientY - r.top;
+    const hit = (STATE.hitBoxes[id] || []).find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+    if (hit) {
+      tip.innerHTML = hit.html;
+      tip.style.display = 'block';
+      tip.style.left = Math.min(window.innerWidth - 250, clientX + 12) + 'px';
+      tip.style.top = Math.max(10, clientY - 48) + 'px';
+    } else {
+      tip.style.display = 'none';
+    }
+  };
+  cv.addEventListener('mousemove', e => handle(e.clientX, e.clientY));
+  cv.addEventListener('click', e => handle(e.clientX, e.clientY));
+  cv.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+}
+function rRect(ctx, x, y, w, h, r) {
+  r = Math.min(r, Math.abs(w)/2, Math.abs(h)/2);
+  ctx.beginPath();
+  ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+}
+
+// ── 1. Waterfall Chart ──
+function renderOverviewCharts() {
+  renderWaterfall();
+  renderSankey();
+  renderMonthlyTrend();
+  renderNetWorthCurve();
+}
+function renderWaterfall() {
+  const M = STATE.lastMetrics; if (!M) return;
+  const incItems = Object.values(STATE.accounts)
+    .filter(a => isInc(a.type) && Math.abs(M.periodFlowBase[a.id] || 0) > 0.5)
+    .map(a => ({ id: a.id, name: a.name, val: -(M.periodFlowBase[a.id] || 0), type: 'INC' }))
+    .sort((a, b) => b.val - a.val);
+  const expItems = Object.values(STATE.accounts)
+    .filter(a => isExp(a.type) && Math.abs(M.periodFlowBase[a.id] || 0) > 0.5)
+    .map(a => ({ id: a.id, name: a.name, val: (M.periodFlowBase[a.id] || 0), type: 'EXP' }))
+    .sort((a, b) => b.val - a.val);
+  const all = [...incItems, ...expItems];
+
+  const chipsEl = document.getElementById('wfChips');
+  chipsEl.innerHTML = all.map(item => {
+    const on = !STATE.wfExcluded.has(item.id);
+    return `<button class="chip ${on?'on':''}" onclick="toggleWfAcc('${item.id}')">${esc(item.name)}</button>`;
+  }).join('');
+
+  const active = all.filter(i => !STATE.wfExcluded.has(i.id));
+  const bars = [];
+  let run = 0;
+  active.forEach(item => {
+    const delta = item.type === 'INC' ? item.val : -item.val;
+    bars.push({ name: item.name, start: run, end: run + delta, delta, type: item.type });
+    run += delta;
+  });
+  bars.push({ name: 'NET KÂR', start: 0, end: run, delta: run, type: 'NET' });
+
+  const { ctx, W, H, C } = prepCanvas('cvWaterfall', Math.max(520, bars.length * 76 + 110), 340);
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  if (bars.length <= 1 && Math.abs(run) < 0.01) {
+    ctx.fillStyle = C.muted; ctx.textAlign = 'center'; ctx.font = '500 13px sans-serif';
+    ctx.fillText('Bu dönemde gelir/gider kaydı yok', W/2, H/2); return;
+  }
+  const pad = { l: 74, r: 20, t: 24, b: 95 };
+  const cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
+  let minV = 0, maxV = 0;
+  bars.forEach(b => { minV = Math.min(minV, b.start, b.end); maxV = Math.max(maxV, b.start, b.end); });
+  const span = (maxV - minV) || 1;
+  maxV += span * 0.16; if (minV < 0) minV -= span * 0.1;
+  const toY = v => pad.t + ch - ((v - minV) / (maxV - minV)) * ch;
+
+  for (let i = 0; i <= 4; i++) {
+    const v = minV + ((maxV - minV) / 4) * i, y = toY(v);
+    ctx.strokeStyle = C.grid; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(W - pad.r, y); ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10px monospace'; ctx.textAlign = 'right';
+    ctx.fillText(fmtCompact(v), pad.l - 8, y + 3);
+  }
+  const zy = toY(0);
+  ctx.strokeStyle = C.muted; ctx.globalAlpha = 0.4;
+  ctx.beginPath(); ctx.moveTo(pad.l, zy); ctx.lineTo(W - pad.r, zy); ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  const step = cw / bars.length, bw = Math.min(46, step * 0.62);
+  bars.forEach((b, i) => {
+    const x = pad.l + i * step + (step - bw) / 2;
+    const y1 = toY(Math.max(b.start, b.end)), y2 = toY(Math.min(b.start, b.end));
+    const col = b.type === 'INC' ? C.inc : b.type === 'EXP' ? C.exp : (b.end >= 0 ? C.blu : C.exp);
+    ctx.fillStyle = col;
+    rRect(ctx, x, y1, bw, Math.max(3, y2 - y1), 5); ctx.fill();
+    STATE.hitBoxes['cvWaterfall'].push({
+      x, y: Math.min(y1, y2) - 8, w: bw, h: Math.max(20, Math.abs(y2 - y1) + 16),
+      html: `<strong>${esc(b.name)}</strong><br>${b.delta >= 0 ? '+' : ''}${fmtMoney(b.delta)}<br>Kümülatif: ${fmtMoney(b.end)}`
+    });
+    if (i < bars.length - 1) {
+      const cy = toY(b.end);
+      ctx.strokeStyle = C.muted; ctx.globalAlpha = 0.35; ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(x + bw, cy); ctx.lineTo(pad.l + (i + 1) * step + (step - bw) / 2, cy); ctx.stroke();
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = C.text; ctx.font = '600 9.5px monospace'; ctx.textAlign = 'center';
+    ctx.fillText(fmtCompact(b.delta), x + bw / 2, y1 - 6);
+    ctx.save(); ctx.translate(x + bw / 2, pad.t + ch + 10); ctx.rotate(-Math.PI / 3);
+    ctx.fillStyle = b.type === 'NET' ? C.text : C.muted;
+    ctx.font = (b.type === 'NET' ? '700 ' : '500 ') + '10.5px sans-serif'; ctx.textAlign = 'right';
+    ctx.fillText(b.name.length > 16 ? b.name.slice(0, 15) + '…' : b.name, 0, 0);
+    ctx.restore();
+  });
+}
+function toggleWfAcc(id) {
+  if (STATE.wfExcluded.has(id)) STATE.wfExcluded.delete(id); else STATE.wfExcluded.add(id);
+  renderWaterfall();
+}
+
+// ── 2. Sankey Money Flow Diagram (replaces 3D physics graph) ──
+function renderSankey() {
+  const M = STATE.lastMetrics; if (!M) return;
+  const incs = Object.values(STATE.accounts)
+    .filter(a => isInc(a.type) && -(M.periodFlowBase[a.id] || 0) > 0.5)
+    .map(a => ({ name: a.name, val: -(M.periodFlowBase[a.id] || 0) }))
+    .sort((a, b) => b.val - a.val);
+  const exps = Object.values(STATE.accounts)
+    .filter(a => isExp(a.type) && (M.periodFlowBase[a.id] || 0) > 0.5)
+    .map(a => ({ name: a.name, val: (M.periodFlowBase[a.id] || 0) }))
+    .sort((a, b) => b.val - a.val);
+
+  const topInc = incs.slice(0, 6);
+  if (incs.length > 6) topInc.push({ name: 'Diğer Gelirler', val: incs.slice(6).reduce((s, x) => s + x.val, 0) });
+  const topExp = exps.slice(0, 7);
+  if (exps.length > 7) topExp.push({ name: 'Diğer Giderler', val: exps.slice(7).reduce((s, x) => s + x.val, 0) });
+  if (M.net > 1) topExp.unshift({ name: 'Net Kâr (Tasarruf)', val: M.net, isNet: true });
+
+  const { ctx, W, H, C } = prepCanvas('cvSankey', 540, 320);
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  const totalFlow = Math.max(M.totalInc, M.totalExp, 1);
+  if (!topInc.length && !topExp.length) {
+    ctx.fillStyle = C.muted; ctx.textAlign = 'center'; ctx.font = '500 13px sans-serif';
+    ctx.fillText('Akış verisi yok', W/2, H/2); return;
+  }
+
+  const padY = 24, availH = H - padY * 2, nodeW = 14, gap = 8;
+  const xL = 135, xM = W / 2 - nodeW / 2, xR = W - 155;
+  const sumL = topInc.reduce((s, x) => s + x.val, 0) || 1;
+  const sumR = topExp.reduce((s, x) => s + x.val, 0) || 1;
+
+  // Center Hub
+  const hubH = availH * 0.86, hubY = padY + (availH - hubH) / 2;
+  ctx.fillStyle = C.gold; rRect(ctx, xM, hubY, nodeW, hubH, 4); ctx.fill();
+  ctx.fillStyle = C.text; ctx.font = '700 11px sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('HAVUZ', xM + nodeW / 2, hubY - 7);
+  ctx.fillStyle = C.gold; ctx.font = '600 10px monospace';
+  ctx.fillText(fmtCompact(totalFlow), xM + nodeW / 2, hubY + hubH + 14);
+
+  // Left -> Center
+  let ly = padY, mhL = hubY;
+  const effLH = Math.max(40, availH - gap * Math.max(0, topInc.length - 1));
+  topInc.forEach((item, i) => {
+    const h = Math.max(8, (item.val / sumL) * effLH);
+    const mh = (item.val / sumL) * hubH;
+    const col = C.inc;
+    ctx.fillStyle = col; rRect(ctx, xL, ly, nodeW, h, 3); ctx.fill();
+    // Ribbon
+    ctx.beginPath();
+    ctx.moveTo(xL + nodeW, ly);
+    ctx.bezierCurveTo((xL + xM) / 2, ly, (xL + xM) / 2, mhL, xM, mhL);
+    ctx.lineTo(xM, mhL + mh);
+    ctx.bezierCurveTo((xL + xM) / 2, mhL + mh, (xL + xM) / 2, ly + h, xL + nodeW, ly + h);
+    ctx.closePath();
+    ctx.fillStyle = col + '33'; ctx.fill();
+    ctx.fillStyle = C.text; ctx.font = '600 11px sans-serif'; ctx.textAlign = 'right';
+    ctx.fillText(item.name.slice(0, 16), xL - 6, ly + h / 2 + 1);
+    ctx.fillStyle = C.muted; ctx.font = '9.5px monospace';
+    ctx.fillText(fmtCompact(item.val), xL - 6, ly + h / 2 + 12);
+    STATE.hitBoxes['cvSankey'].push({ x: 8, y: ly, w: xL + nodeW, h, html: `<strong>${esc(item.name)}</strong><br>${fmtMoney(item.val)} (${((item.val/sumL)*100).toFixed(1)}%)` });
+    ly += h + gap; mhL += mh;
+  });
+
+  // Center -> Right
+  let ry = padY, mhR = hubY;
+  const effRH = Math.max(40, availH - gap * Math.max(0, topExp.length - 1));
+  topExp.forEach(item => {
+    const h = Math.max(8, (item.val / sumR) * effRH);
+    const mh = (item.val / sumR) * hubH;
+    const col = item.isNet ? C.blu : C.exp;
+    ctx.fillStyle = col; rRect(ctx, xR, ry, nodeW, h, 3); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(xM + nodeW, mhR);
+    ctx.bezierCurveTo((xM + xR) / 2, mhR, (xM + xR) / 2, ry, xR, ry);
+    ctx.lineTo(xR, ry + h);
+    ctx.bezierCurveTo((xM + xR) / 2, ry + h, (xM + xR) / 2, mhR + mh, xM + nodeW, mhR + mh);
+    ctx.closePath();
+    ctx.fillStyle = col + '33'; ctx.fill();
+    ctx.fillStyle = C.text; ctx.font = '600 11px sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText(item.name.slice(0, 18), xR + nodeW + 6, ry + h / 2 + 1);
+    ctx.fillStyle = C.muted; ctx.font = '9.5px monospace';
+    ctx.fillText(fmtCompact(item.val), xR + nodeW + 6, ry + h / 2 + 12);
+    STATE.hitBoxes['cvSankey'].push({ x: xR, y: ry, w: W - xR, h, html: `<strong>${esc(item.name)}</strong><br>${fmtMoney(item.val)} (${((item.val/sumR)*100).toFixed(1)}%)` });
+    ry += h + gap; mhR += mh;
+  });
+}
+
+// ── 3. Monthly Bar + Net Line ──
+function renderMonthlyTrend() {
+  const M = STATE.lastMetrics; if (!M) return;
+  const mos = M.sortedMonths;
+  const { ctx, W, H, C } = prepCanvas('cvMonthly', Math.max(360, mos.length * 64 + 90), 260);
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  if (!mos.length) return;
+  const pad = { l: 68, r: 16, t: 22, b: 36 }, cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
+  const maxV = Math.max(...mos.map(m => Math.max(M.monthly[m]?.inc || 0, M.monthly[m]?.exp || 0)), 1) * 1.18;
+  const toY = v => pad.t + ch - (v / maxV) * ch;
+
+  for (let i = 0; i <= 4; i++) {
+    const v = (maxV / 4) * i, y = toY(v);
+    ctx.strokeStyle = C.grid; ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(W - pad.r, y); ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10px monospace'; ctx.textAlign = 'right';
+    ctx.fillText(fmtCompact(v), pad.l - 6, y + 3);
+  }
+  const step = cw / mos.length, bw = Math.min(20, step * 0.34);
+  mos.forEach((m, i) => {
+    const d = M.monthly[m] || { inc: 0, exp: 0, net: 0 };
+    const cx = pad.l + i * step + step / 2;
+    const yi = toY(Math.max(0, d.inc)), ye = toY(Math.max(0, d.exp));
+    ctx.fillStyle = C.inc; rRect(ctx, cx - bw - 1, yi, bw, Math.max(2, pad.t + ch - yi), 3); ctx.fill();
+    ctx.fillStyle = C.exp; rRect(ctx, cx + 1, ye, bw, Math.max(2, pad.t + ch - ye), 3); ctx.fill();
+    ctx.fillStyle = C.muted; ctx.font = '10px monospace'; ctx.textAlign = 'center';
+    const [yr, mo] = m.split('-');
+    ctx.fillText(`${mo}/${yr.slice(2)}`, cx, pad.t + ch + 18);
+    STATE.hitBoxes['cvMonthly'].push({
+      x: pad.l + i * step, y: pad.t, w: step, h: ch,
+      html: `<strong>${m}</strong><br>Gelir: ${fmtMoney(d.inc)}<br>Gider: ${fmtMoney(d.exp)}<br>Net: ${fmtMoney(d.net)}`
+    });
+  });
+}
+
+// ── 4. True Balance-Sheet Net Worth Curve ──
+function renderNetWorthCurve() {
+  const M = STATE.lastMetrics; if (!M) return;
+  const mos = M.sortedMonths;
+  const { ctx, W, H, C } = prepCanvas('cvNetWorth', Math.max(360, mos.length * 56 + 90), 260);
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  if (!mos.length) return;
+  const vals = mos.map(m => M.monthSnapEnd[m]?.nw || 0);
+  const pad = { l: 68, r: 18, t: 22, b: 36 }, cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
+  let minV = Math.min(...vals, 0), maxV = Math.max(...vals, 0);
+  const sp = (maxV - minV) || 1; maxV += sp * 0.15; minV -= sp * 0.1;
+  const toY = v => pad.t + ch - ((v - minV) / (maxV - minV)) * ch;
+  const step = mos.length > 1 ? cw / (mos.length - 1) : 0;
+
+  for (let i = 0; i <= 4; i++) {
+    const v = minV + ((maxV - minV) / 4) * i, y = toY(v);
+    ctx.strokeStyle = C.grid; ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(W - pad.r, y); ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10px monospace'; ctx.textAlign = 'right';
+    ctx.fillText(fmtCompact(v), pad.l - 6, y + 3);
+  }
+  ctx.beginPath();
+  mos.forEach((m, i) => {
+    const x = mos.length === 1 ? pad.l + cw / 2 : pad.l + i * step, y = toY(vals[i]);
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = C.blu; ctx.lineWidth = 2.6; ctx.stroke();
+
+  mos.forEach((m, i) => {
+    const x = mos.length === 1 ? pad.l + cw / 2 : pad.l + i * step, y = toY(vals[i]);
+    const s = M.monthSnapEnd[m];
+    ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = C.bg; ctx.fill(); ctx.strokeStyle = C.blu; ctx.lineWidth = 2.2; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10px monospace'; ctx.textAlign = 'center';
+    const [yr, mo] = m.split('-');
+    ctx.fillText(`${mo}/${yr.slice(2)}`, x, pad.t + ch + 18);
+    STATE.hitBoxes['cvNetWorth'].push({
+      x: x - 20, y: pad.t, w: 40, h: ch,
+      html: `<strong>${m} Sonu</strong><br>Net Değer: ${fmtMoney(s.nw)}<br>Varlık: ${fmtMoney(s.ast)}<br>Borç: ${fmtMoney(s.lia)}`
+    });
+  });
+}
+
+// ── TAB 2: Category Breakdown (clickable -> filters Ledger) ──
+function setBreakMode(mode) {
+  STATE.breakMode = mode;
+  document.getElementById('btnModeExp').classList.toggle('active', mode === 'EXPENSE');
+  document.getElementById('btnModeInc').classList.toggle('active', mode === 'INCOME');
+  renderBreakdown();
+}
+function renderBreakdown() {
+  const M = STATE.lastMetrics; if (!M) return;
+  const isE = STATE.breakMode === 'EXPENSE';
+  const rows = Object.values(STATE.accounts)
+    .filter(a => (isE ? isExp(a.type) : isInc(a.type)))
+    .map(a => ({ acc: a, val: isE ? (M.periodFlowBase[a.id] || 0) : -(M.periodFlowBase[a.id] || 0) }))
+    .filter(r => r.val > 0.5)
+    .sort((a, b) => b.val - a.val);
+  const total = rows.reduce((s, r) => s + r.val, 0) || 1;
+  const el = document.getElementById('breakdownList');
+  if (!rows.length) { el.innerHTML = '<div class="card-sub" style="padding:18px;text-align:center">Bu dönemde kayıt yok</div>'; return; }
+  const col = isE ? 'var(--red)' : 'var(--green)';
+  el.innerHTML = rows.slice(0, 14).map(r => {
+    const pct = (r.val / total) * 100;
+    return `<div class="rank-row" onclick="jumpToAccountLedger('${r.acc.id}')">
+      <div class="rank-top">
+        <span class="rank-name" title="${esc(r.acc.fullPath)}">${esc(r.acc.name)}</span>
+        <span class="rank-amt" style="color:${col}">${fmtMoney(r.val)} <small style="color:var(--tx-v)">${pct.toFixed(1)}%</small></span>
+      </div>
+      <div class="rank-bar-bg"><div class="rank-bar-fill" style="width:${Math.max(2, pct)}%;background:${col}"></div></div>
+    </div>`;
+  }).join('');
+}
+function jumpToAccountLedger(accId) {
+  STATE.ledgerAccFilter = accId;
+  STATE.txnLimit = 80;
+  switchTab('ledger');
+}
+function clearLedgerAccountFilter() {
+  STATE.ledgerAccFilter = null;
+  renderLedgerTable();
+}
+
+// ── Asset & Liability Snapshot Donut/Bars ──
+function renderAssetsChart() {
+  const M = STATE.lastMetrics; if (!M) return;
+  const items = Object.values(STATE.accounts)
+    .filter(a => (isAst(a.type) || isLia(a.type)) && Math.abs(M.snapBase[a.id] || 0) > 1)
+    .map(a => ({ acc: a, val: isAst(a.type) ? (M.snapBase[a.id] || 0) : -(M.snapBase[a.id] || 0), isLia: isLia(a.type) }))
+    .sort((a, b) => Math.abs(b.val) - Math.abs(a.val)).slice(0, 12);
+  const H = Math.max(220, items.length * 32 + 44);
+  const { ctx, W, C } = prepCanvas('cvAssets', 320, H);
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  if (!items.length) { ctx.fillStyle = C.muted; ctx.textAlign = 'center'; ctx.fillText('Varlık/Borç bakiyesi yok', W/2, H/2); return; }
+  const maxV = Math.max(...items.map(x => Math.abs(x.val)), 1);
+  const padL = 132, padR = 86, barMax = Math.max(60, W - padL - padR);
+  items.forEach((it, i) => {
+    const y = 20 + i * 32;
+    const bw = Math.max(4, (Math.abs(it.val) / maxV) * barMax);
+    const col = it.isLia ? C.gold : PALETTE[i % PALETTE.length];
+    ctx.fillStyle = C.text; ctx.font = '600 11.5px sans-serif'; ctx.textAlign = 'right';
+    ctx.fillText(it.acc.name.slice(0, 17), padL - 10, y + 14);
+    ctx.fillStyle = col; rRect(ctx, padL, y + 3, bw, 16, 4); ctx.fill();
+    ctx.fillStyle = it.isLia ? C.gold : C.text; ctx.font = '600 11px monospace'; ctx.textAlign = 'left';
+    ctx.fillText((it.isLia ? '−' : '') + fmtCompact(Math.abs(it.val)), padL + bw + 8, y + 15);
+    STATE.hitBoxes['cvAssets'].push({
+      x: 0, y, w: W, h: 28,
+      html: `<strong>${esc(it.acc.fullPath)}</strong><br>${it.isLia ? 'Borç' : 'Varlık'}: ${fmtMoney(it.val)}<br>Kendi dövizi: ${fmtMoney(M.snapNative[it.acc.id] || 0, it.acc.currency)}`
+    });
+  });
+}
+
+// ── Account Comparison ──
+function setCmpMode(mode, btn) {
+  STATE.cmpMode = mode;
+  document.querySelectorAll('[data-cm]').forEach(b => b.classList.toggle('active', b === btn));
+  renderCompareChart();
+}
+function renderCompareSidebar() {
+  const M = STATE.lastMetrics; if (!M) return;
+  const q = (document.getElementById('cmpSearch')?.value || '').toLowerCase().trim();
+  const eligible = Object.values(STATE.accounts)
+    .filter(a => !isEq(a.type) && (!q || a.name.toLowerCase().includes(q) || a.fullPath.toLowerCase().includes(q)))
+    .sort((a, b) => Math.abs(M.periodFlowBase[b.id] || M.snapBase[b.id] || 0) - Math.abs(M.periodFlowBase[a.id] || M.snapBase[a.id] || 0));
+
+  if (!STATE.cmpSelected.size && eligible.length) {
+    eligible.slice(0, 4).forEach((a, i) => {
+      STATE.cmpSelected.add(a.id);
+      STATE.cmpColors[a.id] = PALETTE[i % PALETTE.length];
+    });
+  }
+  eligible.forEach((a, i) => { if (!STATE.cmpColors[a.id]) STATE.cmpColors[a.id] = PALETTE[i % PALETTE.length]; });
+
+  document.getElementById('cmpList').innerHTML = eligible.map(a => {
+    const on = STATE.cmpSelected.has(a.id);
+    return `<div class="cmp-item ${on?'':'off'}" onclick="toggleCmpAcc('${a.id}')">
+      <span class="cmp-dot" style="background:${STATE.cmpColors[a.id]}"></span>
+      <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(a.fullPath)}">${esc(a.name)}</span>
+      <span style="font-size:10px;color:var(--tx-v)">${TYPE_TR[a.type]||a.type}</span>
+    </div>`;
+  }).join('');
+}
+function toggleCmpAcc(id) {
+  if (STATE.cmpSelected.has(id)) STATE.cmpSelected.delete(id); else STATE.cmpSelected.add(id);
+  renderCompareSidebar(); renderCompareChart();
+}
+function cmpSelectTop() {
+  STATE.cmpSelected.clear(); renderCompareSidebar(); renderCompareChart();
+}
+function cmpClear() {
+  STATE.cmpSelected.clear();
+  document.getElementById('cmpList').querySelectorAll('.cmp-item').forEach(el => el.classList.add('off'));
+  renderCompareChart();
+}
+function renderCompareChart() {
+  const M = STATE.lastMetrics; if (!M) return;
+  const mos = M.sortedMonths, ids = [...STATE.cmpSelected].filter(id => STATE.accounts[id]);
+  const { ctx, W, H, C } = prepCanvas('cvCompare', Math.max(360, mos.length * 56 + 90), 300);
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  if (!mos.length || !ids.length) {
+    ctx.fillStyle = C.muted; ctx.textAlign = 'center'; ctx.font = '500 13px sans-serif';
+    ctx.fillText('Soldan karşılaştırmak istediğiniz hesapları seçin', W/2, H/2); return;
+  }
+  const moDeltas = {};
+  for (const t of STATE.txns) {
+    if (t.date < STATE.start || t.date > STATE.end) continue;
+    const mo = t.date.slice(0, 7);
+    for (const s of t.splits) {
+      if (!STATE.cmpSelected.has(s.accId)) continue;
+      const a = STATE.accounts[s.accId];
+      let v = convertToBase(s.val, t.currency, t.date);
+      if (isInc(a.type) || isLia(a.type)) v = -v;
+      (moDeltas[s.accId] ||= {})[mo] = ((moDeltas[s.accId]?.[mo]) || 0) + v;
+    }
+  }
+  const series = {};
+  let minV = 0, maxV = 0;
+  ids.forEach(id => {
+    let cum = 0;
+    const raw = mos.map(mo => { const d = moDeltas[id]?.[mo] || 0; cum += d; return { d, cum }; });
+    const base = raw.find(x => Math.abs(x.cum) > 0.01)?.cum || 1;
+    series[id] = raw.map(x => STATE.cmpMode === 'monthly' ? x.d : STATE.cmpMode === 'indexed' ? (x.cum / Math.abs(base)) * 100 : x.cum);
+    series[id].forEach(v => { minV = Math.min(minV, v); maxV = Math.max(maxV, v); });
+  });
+  const pad = { l: 68, r: 18, t: 22, b: 36 }, cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
+  const sp = (maxV - minV) || 1; maxV += sp * 0.15; if (minV < 0) minV -= sp * 0.1;
+  const toY = v => pad.t + ch - ((v - minV) / (maxV - minV)) * ch;
+  const step = mos.length > 1 ? cw / (mos.length - 1) : 0;
+
+  for (let i = 0; i <= 4; i++) {
+    const v = minV + ((maxV - minV) / 4) * i, y = toY(v);
+    ctx.strokeStyle = C.grid; ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(W - pad.r, y); ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10px monospace'; ctx.textAlign = 'right';
+    ctx.fillText(STATE.cmpMode === 'indexed' ? v.toFixed(0) + '%' : fmtCompact(v), pad.l - 6, y + 3);
+  }
+  ids.forEach(id => {
+    const col = STATE.cmpColors[id] || C.blu, vals = series[id];
+    ctx.beginPath();
+    mos.forEach((m, i) => {
+      const x = mos.length === 1 ? pad.l + cw / 2 : pad.l + i * step, y = toY(vals[i]);
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = col; ctx.lineWidth = 2.4; ctx.stroke();
+    mos.forEach((m, i) => {
+      const x = mos.length === 1 ? pad.l + cw / 2 : pad.l + i * step, y = toY(vals[i]);
+      ctx.beginPath(); ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = C.bg; ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
+      STATE.hitBoxes['cvCompare'].push({
+        x: x - 12, y: y - 12, w: 24, h: 24,
+        html: `<strong>${esc(STATE.accounts[id].name)}</strong> (${m})<br>${STATE.cmpMode === 'indexed' ? vals[i].toFixed(1) + '%' : fmtMoney(vals[i])}`
+      });
+    });
+  });
+  mos.forEach((m, i) => {
+    const x = mos.length === 1 ? pad.l + cw / 2 : pad.l + i * step;
+    ctx.fillStyle = C.muted; ctx.font = '10px monospace'; ctx.textAlign = 'center';
+    const [yr, mo] = m.split('-');
+    ctx.fillText(`${mo}/${yr.slice(2)}`, x, pad.t + ch + 18);
+  });
+}
+
+// ── Account Table ──
+function renderAccountTable() {
+  const M = STATE.lastMetrics; if (!M) return;
+  const rows = Object.values(STATE.accounts)
+    .filter(a => !isEq(a.type))
+    .map(a => {
+      const isBal = isAst(a.type) || isLia(a.type);
+      const base = isBal ? (isLia(a.type) ? -(M.snapBase[a.id] || 0) : (M.snapBase[a.id] || 0))
+                         : (isInc(a.type) ? -(M.periodFlowBase[a.id] || 0) : (M.periodFlowBase[a.id] || 0));
+      const nat = isBal ? (isLia(a.type) ? -(M.snapNative[a.id] || 0) : (M.snapNative[a.id] || 0))
+                        : (isInc(a.type) ? -(M.periodFlowNative[a.id] || 0) : (M.periodFlowNative[a.id] || 0));
+      return { a, base, nat };
+    })
+    .filter(r => Math.abs(r.base) > 0.01)
+    .sort((x, y) => Math.abs(y.base) - Math.abs(x.base));
+
+  document.getElementById('acctTableBody').innerHTML = rows.map(r => {
+    const bCls = isInc(r.a.type) ? 'b-inc' : isExp(r.a.type) ? 'b-exp' : isAst(r.a.type) ? 'b-ast' : 'b-lia';
+    const vCls = isInc(r.a.type) ? 'c-pos' : isExp(r.a.type) ? 'c-neg' : isAst(r.a.type) ? 'c-teal' : 'c-gold';
+    return `<tr style="cursor:pointer" onclick="jumpToAccountLedger('${r.a.id}')">
+      <td><strong>${esc(r.a.name)}</strong><div style="font-size:11px;color:var(--tx-v)">${esc(r.a.fullPath)}</div></td>
+      <td><span class="badge ${bCls}">${TYPE_TR[r.a.type] || r.a.type}</span></td>
+      <td class="num">${fmtMoney(r.nat, r.a.currency)}</td>
+      <td class="num ${vCls}"><strong>${fmtMoney(r.base)}</strong></td>
+    </tr>`;
+  }).join('');
+}
+
+// ── TAB 3: Full Searchable Ledger ──
+function toggleDupFilter() {
+  STATE.onlyDups = !STATE.onlyDups;
+  document.getElementById('btnDupToggle').textContent = STATE.onlyDups ? 'Tümünü Göster' : 'Göster';
+  renderLedgerTable();
+}
+function loadMoreTxns() { STATE.txnLimit += 100; renderLedgerTable(); }
+function renderLedgerTable() {
+  const q = (document.getElementById('txnSearch')?.value || '').toLowerCase().trim();
+  const tf = document.getElementById('txnTypeFilter')?.value || 'ALL';
+  const clrBtn = document.getElementById('btnClearAccFilter');
+  if (STATE.ledgerAccFilter && STATE.accounts[STATE.ledgerAccFilter]) {
+    clrBtn.classList.remove('hidden');
+    clrBtn.textContent = STATE.accounts[STATE.ledgerAccFilter].name + ' ✕';
+  } else {
+    clrBtn.classList.add('hidden');
+  }
+
+  const list = [];
+  for (let i = STATE.txns.length - 1; i >= 0; i--) {
+    const t = STATE.txns[i];
+    if (t.date < STATE.start || t.date > STATE.end) continue;
+    if (STATE.onlyDups && !STATE.dupIndices.has(i)) continue;
+    if (STATE.ledgerAccFilter && !t.splits.some(s => s.accId === STATE.ledgerAccFilter)) continue;
+
+    const hasInc = t.splits.some(s => isInc(STATE.accounts[s.accId]?.type));
+    const hasExp = t.splits.some(s => isExp(STATE.accounts[s.accId]?.type));
+    const kind = hasExp ? 'EXPENSE' : hasInc ? 'INCOME' : 'TRANSFER';
+    if (tf !== 'ALL' && kind !== tf) continue;
+
+    const froms = t.splits.filter(s => s.val < 0).map(s => STATE.accounts[s.accId]?.name).filter(Boolean);
+    const tos = t.splits.filter(s => s.val > 0).map(s => STATE.accounts[s.accId]?.name).filter(Boolean);
+    const amtRaw = t.splits.filter(s => s.val > 0).reduce((acc, s) => acc + s.val, 0);
+    const amtBase = convertToBase(amtRaw, t.currency, t.date);
+
+    if (q) {
+      const hay = `${t.date} ${trDate(t.date)} ${t.desc} ${t.note} ${froms.join(' ')} ${tos.join(' ')} ${Math.round(amtBase)}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+    list.push({ idx: i, t, kind, froms, tos, amtBase, amtRaw });
+  }
+
+  document.getElementById('txnCountLbl').textContent = `${list.length} işlem`;
+  document.getElementById('txnSummarySub').textContent = `${trDate(STATE.start)} – ${trDate(STATE.end)}`;
+
+  const slice = list.slice(0, STATE.txnLimit);
+  document.getElementById('txnBody').innerHTML = slice.map(r => {
+    const bCls = r.kind === 'INCOME' ? 'b-inc' : r.kind === 'EXPENSE' ? 'b-exp' : 'b-ast';
+    const bTxt = r.kind === 'INCOME' ? 'Gelir' : r.kind === 'EXPENSE' ? 'Gider' : 'Transfer';
+    const aCls = r.kind === 'INCOME' ? 'c-pos' : r.kind === 'EXPENSE' ? 'c-neg' : 'c-blu';
+    const flow = `<span class="acct-pill">${esc(r.froms[0] || '—')}</span><span class="arrow">→</span><span class="acct-pill">${esc(r.tos[0] || '—')}</span>` +
+      (r.t.splits.length > 2 ? ` <span class="badge b-eqt">+${r.t.splits.length - 2}</span>` : '');
+    return `<tr style="cursor:pointer" onclick="openTxnModal(${r.idx})">
+      <td style="font-family:var(--mono);font-size:11.5px;color:var(--tx-v);white-space:nowrap">${trDate(r.t.date)}</td>
+      <td><div style="font-weight:600;margin-bottom:3px">${esc(r.t.desc || '(Açıklamasız)')}</div><div>${flow}</div></td>
+      <td><span class="badge ${bCls}">${bTxt}</span></td>
+      <td class="num ${aCls}"><strong>${fmtMoney(r.amtBase)}</strong></td>
+    </tr>`;
+  }).join('');
+  document.getElementById('txnMoreWrap').classList.toggle('hidden', list.length <= STATE.txnLimit);
+}
+
+function openTxnModal(idx) {
+  const t = STATE.txns[idx]; if (!t) return;
+  document.getElementById('mDate').textContent = trDate(t.date) + ' · ' + t.currency;
+  document.getElementById('mTitle').textContent = t.desc || '(Açıklamasız İşlem)';
+  document.getElementById('mNote').textContent = t.note || '';
+  document.getElementById('mSplits').innerHTML = t.splits.map(s => {
+    const a = STATE.accounts[s.accId];
+    const out = s.val < 0;
+    const baseVal = convertToBase(Math.abs(s.val), t.currency, t.date);
+    return `<div class="split-line">
+      <div>
+        <div style="font-weight:600">${esc(a?.name || s.accId)}</div>
+        <div style="font-size:11px;color:var(--tx-v)">${esc(a?.fullPath || '')}${s.memo ? ' · ' + esc(s.memo) : ''}</div>
+      </div>
+      <div style="text-align:right;font-family:var(--mono)">
+        <div style="font-weight:700;color:${out?'var(--red)':'var(--green)'}">${out ? '−' : '+'}${fmtMoney(baseVal)}</div>
+        ${a && a.currency !== STATE.baseCurrency ? `<div style="font-size:10.5px;color:var(--tx-v)">${fmtMoney(Math.abs(s.qty), a.currency)}</div>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+  document.getElementById('txnModal').classList.remove('hidden');
+}
+function closeTxnModal() { document.getElementById('txnModal').classList.add('hidden'); }
+
+// ── Exports: Chart PNG, Summary Card PNG, Raw .gnucash ──
+function downloadCanvasPng(canvasId, slug) {
+  const cv = document.getElementById(canvasId); if (!cv) return;
+  cv.toBlob(blob => {
+    if (!blob) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `gnucash_${slug}_${STATE.start}_${STATE.end}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }, 'image/png');
+}
+function downloadSummaryPng() {
+  const M = STATE.lastMetrics; if (!M) return;
+  const W = 900, H = 500, dpr = 2;
+  const cv = document.createElement('canvas'); cv.width = W * dpr; cv.height = H * dpr;
+  const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
+  const g = ctx.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, '#12281D'); g.addColorStop(1, '#1A1F1C');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#DF8F35'; ctx.fillRect(0, 0, W, 5);
+  ctx.fillStyle = '#EEF2EF'; ctx.font = '700 26px sans-serif'; ctx.fillText(STATE.bookName, 36, 52);
+  ctx.fillStyle = '#9AA89F'; ctx.font = '13px monospace'; ctx.fillText(`${trDate(STATE.start)} – ${trDate(STATE.end)} · ${STATE.baseCurrency}`, 36, 76);
+  const cards = [
+    ['GELİR', fmtMoney(M.totalInc), '#5CD191'],
+    ['GİDER', fmtMoney(M.totalExp), '#F27A72'],
+    ['NET KÂR', fmtMoney(M.net), M.net >= 0 ? '#6CB4EE' : '#F27A72'],
+    ['KÂR MARJI', M.margin.toFixed(1) + '%', '#DF8F35'],
+    ['KASA & VARLIK', fmtMoney(M.totalAsset), '#4DC7B8'],
+    ['BORÇLAR', fmtMoney(M.totalLiab), '#F27A72'],
+    ['NET DEĞER', fmtMoney(M.netWorth), '#6CB4EE'],
+    ['AYLIK YAKMA', fmtMoney(M.totalExp / Math.max(1, M.sortedMonths.length)), '#EEF2EF'],
+  ];
+  cards.forEach((c, i) => {
+    const col = i % 4, row = Math.floor(i / 4);
+    const x = 36 + col * 212, y = 112 + row * 164;
+    ctx.fillStyle = 'rgba(255,255,255,0.05)'; rRect(ctx, x, y, 198, 144, 14); ctx.fill();
+    ctx.fillStyle = c[2]; rRect(ctx, x, y, 198, 4, 2); ctx.fill();
+    ctx.fillStyle = '#9AA89F'; ctx.font = '700 11px sans-serif'; ctx.fillText(c[0], x + 16, y + 34);
+    ctx.fillStyle = c[2]; ctx.font = '700 20px monospace'; ctx.fillText(c[1], x + 16, y + 84);
+  });
+  ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.font = '11px sans-serif';
+  ctx.fillText('GnuCash Pocket Plus · İnteraktif Rapor', 36, H - 22);
+  cv.toBlob(blob => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = `ozet_${STATE.start}_${STATE.end}.png`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }, 'image/png');
+}
+async function downloadRawGnuCash() {
+  if (!STATE.rawXml) return;
+  const blob = new Blob([STATE.rawXml], { type: 'application/xml;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = STATE.rawFileName.replace(/\.(html|gnucash|gnca)$/i, '') + '.xml';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+// ── Auto-boot embedded ledger (gzipped or plain base64) ──
+(async function bootEmbedded() {
+  const metaEl = document.getElementById('embeddedMeta');
+  const meta = metaEl ? JSON.parse(metaEl.textContent) : null;
+  const gzEl = document.getElementById('embeddedXmlGz');
+  const rawEl = document.getElementById('embeddedXmlData');
+  try {
+    if (gzEl && gzEl.textContent.trim()) {
+      const bin = Uint8Array.from(atob(gzEl.textContent.trim()), c => c.charCodeAt(0));
+      const ds = new DecompressionStream('gzip');
+      const stream = new Blob([bin]).stream().pipeThrough(ds);
+      const xmlText = await new Response(stream).text();
+      parseGnuCashXml(xmlText, (meta?.bookName || 'ledger') + '.gnucash', meta);
+    } else if (rawEl && rawEl.textContent.trim()) {
+      const xmlText = new TextDecoder().decode(Uint8Array.from(atob(rawEl.textContent.trim()), c => c.charCodeAt(0)));
+      parseGnuCashXml(xmlText, (meta?.bookName || 'ledger') + '.gnucash', meta);
+    }
+  } catch (err) {
+    console.error('Embedded ledger decode error:', err);
+  }
+})();
+
+let _rt = null;
+window.addEventListener('resize', () => {
+  if (!STATE.lastMetrics) return;
+  clearTimeout(_rt);
+  _rt = setTimeout(() => { renderOverviewCharts(); renderAssetsChart(); renderCompareChart(); }, 160);
+});
+</script>
+</body>
+</html>

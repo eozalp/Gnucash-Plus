@@ -79,7 +79,8 @@ enum class ExportFormat(
     GNUCASH_GNCA("GnuCash Pocket (.gnca)", "gnca", "application/x-gnucash", isGzip = true, isGnuCashXml = true),
     GNUCASH_XML("GnuCash XML (.xml)", "xml", "application/xml", isGzip = false, isGnuCashXml = true),
     QIF("QIF (.qif)", "qif", "application/qif"),
-    CSV("CSV (.csv)", "csv", "text/csv");
+    CSV("CSV (.csv)", "csv", "text/csv"),
+    INTERACTIVE_HTML("Interactive Report (.html)", "html", "text/html");
 
     fun defaultFileName(): String {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
@@ -1820,7 +1821,7 @@ class GnuCashRepository(
                     return false
                 }
 
-                ExportFormat.GNUCASH_XML, ExportFormat.GNUCASH_GZIP, ExportFormat.GNUCASH_GNCA -> {
+                ExportFormat.GNUCASH_XML, ExportFormat.GNUCASH_GZIP, ExportFormat.GNUCASH_GNCA, ExportFormat.INTERACTIVE_HTML -> {
                     val bookGuid = toGnuCashGuid("alvetak-book-$bookId")
                     val rootGuid = toGnuCashGuid("alvetak-root-$bookId")
 

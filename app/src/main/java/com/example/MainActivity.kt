@@ -67,7 +67,9 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sync
+import androidx.core.content.FileProvider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -359,6 +361,49 @@ class MainActivity : ComponentActivity() {
                             relinkFileLauncher.launch(arrayOf("*/*"))
                         }
 
+                        fun shareInteractiveHtmlReport() {
+                            showFeedback(
+                                "İnteraktif rapor hazırlanıyor…",
+                                "Preparing interactive report…",
+                                false,
+                                false
+                            )
+                            viewModel.generateShareableInteractiveHtml(
+                                onReady = { htmlFile ->
+                                    runCatching {
+                                        val contentUri = FileProvider.getUriForFile(
+                                            this@MainActivity,
+                                            "${packageName}.fileprovider",
+                                            htmlFile
+                                        )
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/html"
+                                            putExtra(Intent.EXTRA_STREAM, contentUri)
+                                            putExtra(Intent.EXTRA_SUBJECT, "${activeBook.name} — İnteraktif Rapor")
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        viewModel.onExternalFilePickerOpened()
+                                        startActivity(
+                                            Intent.createChooser(
+                                                shareIntent,
+                                                if (isTr) "İnteraktif Raporu Paylaş" else "Share Interactive Report"
+                                            )
+                                        )
+                                    }.onFailure { err ->
+                                        showFeedback(
+                                            "Paylaşım hatası: ${err.message}",
+                                            "Share failed: ${err.message}",
+                                            false,
+                                            false
+                                        )
+                                    }
+                                },
+                                onError = { msg ->
+                                    showFeedback("Rapor hatası: $msg", "Report error: $msg", false, false)
+                                }
+                            )
+                        }
+
                         fun launchExportSaveAs(format: ExportFormat, incremental: Boolean, linkOnSave: Boolean = false) {
                             pendingExportFormatName = format.name
                             pendingExportIncremental = incremental
@@ -573,6 +618,21 @@ class MainActivity : ComponentActivity() {
                                                                             }
                                                                         },
                                                                         actions = {
+                                                                            if (tabScreen == AppScreen.REPORTS) {
+                                                                                IconButton(
+                                                                                    onClick = {
+                                                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                                        shareInteractiveHtmlReport()
+                                                                                    },
+                                                                                    modifier = Modifier.testTag("reports_share_html_button")
+                                                                                ) {
+                                                                                    Icon(
+                                                                                        Icons.Default.Share,
+                                                                                        contentDescription = if (isTr) "İnteraktif Raporu Paylaş (.html)" else "Share Interactive Report (.html)",
+                                                                                        tint = Color.White
+                                                                                    )
+                                                                                }
+                                                                            }
                                                                             SecondaryTopBarActionsRoute(
                                                                                 viewModel = viewModel,
                                                                                 hasPin = hasPin
@@ -756,6 +816,7 @@ class MainActivity : ComponentActivity() {
                             showGitHistorySheet = showGitHistorySheet,
                             onDismissGitHistory = { showGitHistorySheet = false },
                             launchExportSaveAs = ::launchExportSaveAs,
+                            onShareInteractiveHtml = ::shareInteractiveHtmlReport,
                             showFeedback = ::showFeedback
                         )
                     }
@@ -1528,6 +1589,7 @@ private fun GlobalOverlaysRoute(
     showGitHistorySheet: Boolean,
     onDismissGitHistory: () -> Unit,
     launchExportSaveAs: (ExportFormat, Boolean, Boolean) -> Unit,
+    onShareInteractiveHtml: () -> Unit,
     showFeedback: (String, String, Boolean, Boolean) -> Unit
 ) {
     val fileSyncNotice by viewModel.fileSyncNotice.collectAsStateWithLifecycle()
@@ -1592,7 +1654,8 @@ private fun GlobalOverlaysRoute(
             lastExportTimestampMs = lastExportTimestampMs,
             newTransactionsSinceLastExport = newTransactionsSinceLastExport,
             onSaveToLinkedDrive = { viewModel.saveToLinkedDriveFile() },
-            onLaunchSaveAs = { fmt, inc -> launchExportSaveAs(fmt, inc, !inc && !activeBook.isLinkedToFile) },
+            onLaunchSaveAs = { fmt, inc -> launchExportSaveAs(fmt, inc, !inc && !activeBook.isLinkedToFile && fmt.isGnuCashXml) },
+            onShareInteractiveHtml = onShareInteractiveHtml,
             onDismiss = onDismissExportDialog
         )
     }

@@ -31,6 +31,7 @@ import com.example.data.importexport.GnuCashImportSummary
 import com.example.data.importexport.GnuCashImporter
 import com.example.data.importexport.ImportMode
 import com.example.data.importexport.ImportPhase
+import com.example.data.importexport.InteractiveHtmlReportExporter
 import com.example.data.importexport.ParsedGnuCashBook
 import com.example.data.local.AppDatabase
 import com.example.data.local.HistoricalRateEntity
@@ -2945,7 +2946,33 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         _ledgerImportState.value = LedgerImportState.Idle
     }
 
-    // --- Streaming File Export (.gnucash / .xml / .qif / .csv) ---
+    // --- 1-Tap Shareable Interactive HTML Ledger Report ---
+    fun generateShareableInteractiveHtml(
+        onReady: (File) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                val active = _activeBook.value
+                val file = withContext(Dispatchers.IO) {
+                    InteractiveHtmlReportExporter.createShareableHtmlFile(
+                        context = app,
+                        repository = repository,
+                        bookName = active.name,
+                        baseCurrency = _baseCurrency.value,
+                        ratesToTry = ratesMap.value
+                    )
+                }
+                onReady(file)
+            } catch (e: Exception) {
+                AppDebugLog.e("Export", "Interactive HTML share failed", e)
+                onError(e.message ?: "Export failed")
+            }
+        }
+    }
+
+    // --- Streaming File Export (.gnucash / .xml / .qif / .csv / .html) ---
     fun exportLedgerToUri(
         uri: Uri,
         format: ExportFormat,
@@ -2956,6 +2983,47 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val startedAt = System.currentTimeMillis()
             _driveSaveConflict.value = null
+            if (format == ExportFormat.INTERACTIVE_HTML) {
+                _ledgerExportState.value = LedgerExportState.Exporting(
+                    format = format,
+                    phase = ExportPhase.WRITING,
+                    progress = 0.35f,
+                    elapsedMs = 0L
+                )
+                try {
+                    val app = getApplication<Application>()
+                    val active = _activeBook.value
+                    val bytesWritten = withContext(Dispatchers.IO) {
+                        val out = app.contentResolver.openOutputStream(uri, "wt")
+                            ?: app.contentResolver.openOutputStream(uri)
+                            ?: throw IllegalStateException("Cannot open target file for writing")
+                        out.use { stream ->
+                            InteractiveHtmlReportExporter.exportToOutputStream(
+                                context = app,
+                                repository = repository,
+                                bookName = active.name,
+                                baseCurrency = _baseCurrency.value,
+                                ratesToTry = ratesMap.value,
+                                outputStream = stream
+                            )
+                        }
+                    }
+                    _ledgerExportState.value = LedgerExportState.Success(
+                        GnuCashExportSummary(
+                            format = format,
+                            accountsExported = flatAccounts.value.size,
+                            transactionsExported = allTransactions.value.size,
+                            splitsExported = allTransactions.value.sumOf { it.splits.size },
+                            bytesWritten = bytesWritten,
+                            durationMs = System.currentTimeMillis() - startedAt
+                        )
+                    )
+                } catch (e: Exception) {
+                    AppDebugLog.e("Export", "Interactive HTML Save-As failed", e)
+                    _ledgerExportState.value = LedgerExportState.Error(e.message ?: "Export failed")
+                }
+                return@launch
+            }
             val sinceTs = if (incrementalOnly && _lastExportTimestampMs.value > 0L) {
                 _lastExportTimestampMs.value
             } else {
