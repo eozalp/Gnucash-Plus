@@ -751,6 +751,7 @@ fun AccountsScreen(
             flatAccounts.count { it.parentId == acc.id }
         }
         val hasChildren = childCount > 0
+        var deleteAccountApproved by remember(acc.id) { mutableStateOf(false) }
         AlvetakBottomSheet(
             onDismissRequest = { accountToDelete = null },
             title = if (isTr) "Hesabı Sil" else "Delete Account",
@@ -770,7 +771,7 @@ fun AccountsScreen(
                             onDeleteAccount(acc.id)
                             accountToDelete = null
                         },
-                        enabled = !hasChildren,
+                        enabled = !hasChildren && deleteAccountApproved,
                         colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed, contentColor = Color.White),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
@@ -780,16 +781,31 @@ fun AccountsScreen(
                 }
             }
         ) {
-            Text(
-                text = when {
-                    hasChildren && isTr -> "\"${acc.name}\" hesabının $childCount alt hesabı var. Çift kayıt düzenini korumak için önce alt hesapları silin veya başka bir yere taşıyın."
-                    hasChildren -> "\"${acc.name}\" has $childCount sub-account(s). Delete or move sub-accounts first before removing this account."
-                    isTr -> "\"${acc.name}\" hesabını silmek istediğinizden emin misiniz? Bu hesaba bağlı işlemler varsa çift kayıt dengesini korumak için tamamı atomik olarak silinir (Geri Al ile kurtarılabilir)."
-                    else -> "Are you sure you want to delete \"${acc.name}\"? Any transactions linked to this account will be removed cleanly as whole entries to preserve double-entry balance (recoverable via Undo)."
-                },
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 14.sp
-            )
+            if (hasChildren) {
+                Text(
+                    text = if (isTr) {
+                        "\"${acc.name}\" hesabının $childCount alt hesabı var. Çift kayıt düzenini korumak için önce alt hesapları silin veya başka bir yere taşıyın."
+                    } else {
+                        "\"${acc.name}\" has $childCount sub-account(s). Delete or move sub-accounts first before removing this account."
+                    },
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 14.sp
+                )
+            } else {
+                com.example.ui.components.DangerApprovalBox(
+                    warningTitle = if (isTr) "Hesap ve Bağlı İşlemler Silinecek" else "Account & Linked Transactions Will Be Deleted",
+                    consequences = if (isTr) listOf(
+                        "\"${acc.name}\" hesabı defterden kaldırılacak.",
+                        "Bu hesaba bağlı tüm işlemler çift kayıt dengesini korumak için eksiksiz olarak silinecek (Geri Al / Git Geçmişi ile kurtarılabilir)."
+                    ) else listOf(
+                        "\"${acc.name}\" will be removed from your Chart of Accounts.",
+                        "All transactions linked to this account will be deleted as complete entries to keep your ledger balanced (recoverable via Undo / Git History)."
+                    ),
+                    approvalLabel = if (isTr) "Hesabın ve bağlı işlemlerin silinmesini onaylıyorum" else "I understand and approve deleting this account and its linked transactions",
+                    approved = deleteAccountApproved,
+                    onApprovedChange = { deleteAccountApproved = it }
+                )
+            }
         }
     }
 }

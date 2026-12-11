@@ -619,39 +619,84 @@ fun ReloadGuardSheet(
             }
         }
 
-        // Option 3: Discard Local & Reload (Explicit destructive action, still creates local snapshot first)
+        // Option 3: Discard Local & Reload (Explicit consequence warning + approval)
+        var confirmDiscardExpanded by remember { mutableStateOf(false) }
+        var discardApproved by remember { mutableStateOf(false) }
         Card(
-            onClick = onDiscardAndReload,
-            colors = CardDefaults.cardColors(containerColor = ExpenseRed.copy(alpha = 0.12f)),
+            onClick = {
+                confirmDiscardExpanded = !confirmDiscardExpanded
+                if (!confirmDiscardExpanded) discardApproved = false
+            },
+            colors = CardDefaults.cardColors(containerColor = ExpenseRed.copy(alpha = 0.10f)),
             border = BorderStroke(1.dp, ExpenseRed.copy(alpha = 0.55f)),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("reload_guard_discard")
         ) {
-            Row(
+            Column(
                 modifier = Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Default.Sync, contentDescription = null, tint = ExpenseRed, modifier = Modifier.size(22.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isTr) "Yerel Değişiklikleri At ve Yenile" else "Discard Local & Reload",
-                        fontWeight = FontWeight.SemiBold,
-                        color = ExpenseRed,
-                        fontSize = 13.sp
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Default.Sync, contentDescription = null, tint = ExpenseRed, modifier = Modifier.size(22.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isTr) "Yerel Değişiklikleri At ve Yenile" else "Discard Local & Reload",
+                            fontWeight = FontWeight.SemiBold,
+                            color = ExpenseRed,
+                            fontSize = 13.sp
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = if (isTr) {
+                                "Önce yerel güvenlik yedeği alır, ardından bağlı dosyanın içeriğini yeniden yükler."
+                            } else {
+                                "Takes an automatic local backup first, then reloads the mounted file from scratch."
+                            },
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (confirmDiscardExpanded) {
+                    com.example.ui.components.DangerApprovalBox(
+                        warningTitle = if (isTr) "Dikkat: Kaydedilmemiş Yerel Değişiklikler Silinecek" else "Warning: Unsaved Local Changes Will Be Discarded",
+                        consequences = if (isTr) listOf(
+                            "Son eşitlemeden sonra bu telefonda girdiğiniz tüm yeni işlemler ve düzenlemeler aktif defterden kaldırılacak.",
+                            "Önce Yerel Yedekler altına otomatik bir güvenlik kopyası alınır."
+                        ) else listOf(
+                            "All new transactions and edits made on this phone since the last sync will be removed from the active book.",
+                            "An automatic safety copy is saved under Local Backups first."
+                        ),
+                        approvalLabel = if (isTr) "Yerel değişikliklerin atılmasını onaylıyorum" else "I understand and approve discarding local edits",
+                        approved = discardApproved,
+                        onApprovedChange = { discardApproved = it }
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = if (isTr) {
-                            "Önce yerel güvenlik yedeği alır, ardından bağlı dosyanın içeriğini yeniden yükler."
-                        } else {
-                            "Takes an automatic local backup first, then reloads the mounted file from scratch."
-                        },
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = {
+                            confirmDiscardExpanded = false
+                            discardApproved = false
+                        }) {
+                            Text(if (isTr) "Vazgeç" else "Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = onDiscardAndReload,
+                            enabled = discardApproved,
+                            colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed, contentColor = Color.White),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.testTag("confirm_reload_guard_discard")
+                        ) {
+                            Text(if (isTr) "Onayla ve Yenile" else "Confirm Discard", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         }
@@ -1035,36 +1080,81 @@ fun DriveConflictDialog(
             }
         }
 
-        // Option 4: Overwrite Mounted File Anyway
+        // Option 4: Overwrite Mounted File Anyway (Explicit consequence warning + approval)
+        var confirmOverwriteExpanded by remember { mutableStateOf(false) }
+        var overwriteApproved by remember { mutableStateOf(false) }
         Card(
-            onClick = onOverwriteAnyway,
-            colors = CardDefaults.cardColors(containerColor = ExpenseRed.copy(alpha = 0.12f)),
+            onClick = {
+                confirmOverwriteExpanded = !confirmOverwriteExpanded
+                if (!confirmOverwriteExpanded) overwriteApproved = false
+            },
+            colors = CardDefaults.cardColors(containerColor = ExpenseRed.copy(alpha = 0.10f)),
             border = BorderStroke(1.dp, ExpenseRed.copy(alpha = 0.55f)),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("conflict_force_overwrite")
         ) {
-            Row(
+            Column(
                 modifier = Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Default.WarningAmber, contentDescription = null, tint = ExpenseRed, modifier = Modifier.size(22.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isTr) "Yine de Dosyanın Üzerine Yaz" else "Overwrite File Anyway",
-                        fontWeight = FontWeight.SemiBold,
-                        color = ExpenseRed,
-                        fontSize = 13.sp
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Default.WarningAmber, contentDescription = null, tint = ExpenseRed, modifier = Modifier.size(22.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isTr) "Yine de Dosyanın Üzerine Yaz" else "Overwrite File Anyway",
+                            fontWeight = FontWeight.SemiBold,
+                            color = ExpenseRed,
+                            fontSize = 13.sp
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = if (isTr) "Üzerine yazmadan önce hem dışarıdaki eski sürümün hem de telefonunuzun yerel güvenlik kopyasını saklar."
+                            else "Saves local safety copies of BOTH the current remote file and your local book before overwriting.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (confirmOverwriteExpanded) {
+                    com.example.ui.components.DangerApprovalBox(
+                        warningTitle = if (isTr) "Dikkat: Dışarıdaki Değişikliklerin Üzerine Yazılacak" else "Warning: Remote File Changes Will Be Overwritten",
+                        consequences = if (isTr) listOf(
+                            "Masaüstü GnuCash veya başka bir cihazda bu dosyaya yapılan son değişiklikler telefondaki sürümle ezilecek.",
+                            "Önce hem uzak dosyanın hem de yerel defterin güvenlik kopyası Yerel Yedekler'e kaydedilir."
+                        ) else listOf(
+                            "Recent changes made in Desktop GnuCash or another device will be overwritten by your phone's version.",
+                            "Safety copies of both the remote file and your local book are saved under Local Backups first."
+                        ),
+                        approvalLabel = if (isTr) "Uzak dosyanın üzerine yazılmasını onaylıyorum" else "I understand and approve overwriting the remote file",
+                        approved = overwriteApproved,
+                        onApprovedChange = { overwriteApproved = it }
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = if (isTr) "Üzerine yazmadan önce hem dışarıdaki eski sürümün hem de telefonunuzun yerel güvenlik kopyasını saklar."
-                        else "Saves local safety copies of BOTH the current remote file and your local book before overwriting.",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = {
+                            confirmOverwriteExpanded = false
+                            overwriteApproved = false
+                        }) {
+                            Text(if (isTr) "Vazgeç" else "Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = onOverwriteAnyway,
+                            enabled = overwriteApproved,
+                            colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed, contentColor = Color.White),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.testTag("confirm_conflict_force_overwrite")
+                        ) {
+                            Text(if (isTr) "Onayla ve Üzerine Yaz" else "Confirm Overwrite", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         }

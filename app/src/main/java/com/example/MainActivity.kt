@@ -2425,6 +2425,7 @@ private fun ManageBooksDialog(
     }
 
     bookToDelete?.let { book ->
+        var deleteBookApproved by remember(book.id) { mutableStateOf(false) }
         com.example.ui.components.AlvetakBottomSheet(
             onDismissRequest = { bookToDelete = null },
             title = if (isTr) "Defteri Sil" else "Delete Book",
@@ -2446,6 +2447,7 @@ private fun ManageBooksDialog(
                             onDeleteBook(book.id)
                             bookToDelete = null
                         },
+                        enabled = deleteBookApproved,
                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                             containerColor = ExpenseRed,
                             contentColor = Color.White
@@ -2458,14 +2460,27 @@ private fun ManageBooksDialog(
                 }
             }
         ) {
-            Text(
-                text = if (isTr) {
-                    "\"${book.name}\" defterini ve içindeki tüm yerel kayıtları silmek istediğinizden emin misiniz? Bu işlem geri alınamaz."
-                } else {
-                    "Are you sure you want to permanently delete the ledger book \"${book.name}\" and all its local records?"
+            com.example.ui.components.DangerApprovalBox(
+                warningTitle = if (isTr) "Kalıcı Silme: \"${book.name}\"" else "Permanent Delete: \"${book.name}\"",
+                consequences = buildList {
+                    add(
+                        if (isTr) "\"${book.name}\" defterinin yerel veritabanı, tüm hesapları, işlemleri ve geçmişi silinecek."
+                        else "The local database, all accounts, transactions, and history in \"${book.name}\" will be permanently removed."
+                    )
+                    if (book.hasUnsyncedChanges) {
+                        add(
+                            if (isTr) "UYARI: Bu defterde bağlı dosyaya henüz eşitlenmemiş yerel değişiklikler var!"
+                            else "WARNING: This book has unsynced local edits that have NOT been saved to its linked file!"
+                        )
+                    }
+                    add(
+                        if (isTr) "Silmeden önce Yerel Yedekler altına otomatik bir güvenlik yedeği (PRE_DELETE_BOOK) kaydedilir."
+                        else "An automatic local safety backup (PRE_DELETE_BOOK) is saved before deletion."
+                    )
                 },
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 14.sp
+                approvalLabel = if (isTr) "Bu defterin kalıcı olarak silinmesini onaylıyorum" else "I understand and approve permanently deleting this book",
+                approved = deleteBookApproved,
+                onApprovedChange = { deleteBookApproved = it }
             )
         }
     }

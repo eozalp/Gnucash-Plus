@@ -835,6 +835,7 @@ fun AccountRegisterScreen(
             allTransactions.count { txn -> txn.splits.any { it.accountId == acc.id } }
         }
         val hasChildren = childCount > 0
+        var deleteAccountApproved by remember(acc.id) { mutableStateOf(false) }
         AlvetakBottomSheet(
             onDismissRequest = { accountToDelete = null },
             title = if (isTr) "Hesabı Sil" else "Delete Account",
@@ -854,7 +855,7 @@ fun AccountRegisterScreen(
                             onDeleteAccount(acc.id)
                             accountToDelete = null
                         },
-                        enabled = !hasChildren,
+                        enabled = !hasChildren && (affectedTxnCount == 0 || deleteAccountApproved),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = ExpenseRed,
                             contentColor = Color.White
@@ -867,18 +868,41 @@ fun AccountRegisterScreen(
                 }
             }
         ) {
-            Text(
-                text = when {
-                    hasChildren && isTr -> "\"${acc.name}\" hesabının $childCount alt hesabı var. Önce alt hesapları silin veya taşıyın."
-                    hasChildren -> "\"${acc.name}\" has $childCount sub-account(s). Delete or move them first."
-                    affectedTxnCount > 0 && isTr -> "\"${acc.name}\" hesabına bağlı $affectedTxnCount işlem bulunuyor. Hesabı silerseniz çift kayıt dengesini korumak için bu $affectedTxnCount işlemin tamamı da silinecektir (Geri Al ile kurtarılabilir)."
-                    affectedTxnCount > 0 -> "\"${acc.name}\" has $affectedTxnCount linked transaction(s). Deleting it will also remove those $affectedTxnCount complete transactions to keep your ledger balanced (recoverable via Undo)."
-                    isTr -> "\"${acc.name}\" hesabını silmek istediğinizden emin misiniz?"
-                    else -> "Are you sure you want to delete \"${acc.name}\"?"
-                },
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 14.sp
-            )
+            when {
+                hasChildren -> {
+                    Text(
+                        text = if (isTr) {
+                            "\"${acc.name}\" hesabının $childCount alt hesabı var. Önce alt hesapları silin veya taşıyın."
+                        } else {
+                            "\"${acc.name}\" has $childCount sub-account(s). Delete or move them first."
+                        },
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 14.sp
+                    )
+                }
+                affectedTxnCount > 0 -> {
+                    com.example.ui.components.DangerApprovalBox(
+                        warningTitle = if (isTr) "Dikkat: $affectedTxnCount İşlem de Silinecek" else "Warning: $affectedTxnCount Linked Transaction(s) Will Be Deleted",
+                        consequences = if (isTr) listOf(
+                            "\"${acc.name}\" hesabına bağlı $affectedTxnCount işlem bulunuyor.",
+                            "Çift kayıt dengesini korumak için bu $affectedTxnCount işlemin tamamı silinecek (Geri Al / Git Geçmişi ile kurtarılabilir)."
+                        ) else listOf(
+                            "\"${acc.name}\" has $affectedTxnCount linked transaction(s).",
+                            "All $affectedTxnCount complete transactions will be deleted to keep your ledger balanced (recoverable via Undo / Git History)."
+                        ),
+                        approvalLabel = if (isTr) "Hesabın ve $affectedTxnCount işlemin silinmesini onaylıyorum" else "I understand and approve deleting this account and $affectedTxnCount transaction(s)",
+                        approved = deleteAccountApproved,
+                        onApprovedChange = { deleteAccountApproved = it }
+                    )
+                }
+                else -> {
+                    Text(
+                        text = if (isTr) "\"${acc.name}\" hesabını silmek istediğinizden emin misiniz?" else "Are you sure you want to delete \"${acc.name}\"?",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 14.sp
+                    )
+                }
+            }
         }
     }
 

@@ -1241,6 +1241,7 @@ fun SettingsScreen(
     }
 
     if (showResetConfirm) {
+        var resetApproved by remember { mutableStateOf(false) }
         AlvetakBottomSheet(
             onDismissRequest = { showResetConfirm = false },
             title = strings.resetConfirmTitle,
@@ -1263,6 +1264,7 @@ fun SettingsScreen(
                             showResetConfirm = false
                             Toast.makeText(context, strings.resetToast, Toast.LENGTH_SHORT).show()
                         },
+                        enabled = resetApproved,
                         colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed, contentColor = Color.White),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
@@ -1272,7 +1274,19 @@ fun SettingsScreen(
                 }
             }
         ) {
-            Text(strings.resetConfirmBody, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
+            com.example.ui.components.DangerApprovalBox(
+                warningTitle = if (isTr) "Dikkat: Aktif Defter Tamamen Sıfırlanacak" else "Warning: Active Ledger Will Be Wiped",
+                consequences = if (isTr) listOf(
+                    "Aktif defterdeki tüm hesaplar, işlemler, bölünmüş kayıtlar ve öğrenilen kurallar silinip başlangıç hesap planı yüklenecek.",
+                    "Sıfırlamadan önce Yerel Yedekler altına otomatik bir güvenlik kopyası (PRE_RESET) kaydedilir."
+                ) else listOf(
+                    "All accounts, transactions, splits, and learned rules in the active book will be erased and replaced with the starter Chart of Accounts.",
+                    "An automatic local safety backup (PRE_RESET) is saved first under Local Backups."
+                ),
+                approvalLabel = if (isTr) "Tüm kayıtların sıfırlanmasını onaylıyorum" else "I understand and approve resetting the ledger",
+                approved = resetApproved,
+                onApprovedChange = { resetApproved = it }
+            )
         }
     }
 

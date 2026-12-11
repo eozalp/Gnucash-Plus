@@ -133,28 +133,76 @@ fun OpenGnuCashFileDialog(
             }
         }
 
+        var confirmReplaceExpanded by remember { mutableStateOf(false) }
+        var replaceApproved by remember { mutableStateOf(false) }
+
         Card(
-            onClick = onReplaceCurrentBook,
+            onClick = {
+                confirmReplaceExpanded = !confirmReplaceExpanded
+                if (!confirmReplaceExpanded) replaceApproved = false
+            },
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = BorderStroke(
+                1.dp,
+                if (confirmReplaceExpanded) ExpenseRed.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
+            ),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("open_file_replace_book")
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Text(
-                    text = if (isTr) "Mevcut Defterin Üzerine Yaz ($activeBookName)" else "Replace \"$activeBookName\" & Link",
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 13.sp
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = if (isTr) "Aktif defteri temizler, bu dosyayı yükler ve bağlar." else "Replaces active book contents and links to this file.",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column {
+                    Text(
+                        text = if (isTr) "Mevcut Defterin Üzerine Yaz ($activeBookName)" else "Replace \"$activeBookName\" & Link",
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (confirmReplaceExpanded) ExpenseRed else MaterialTheme.colorScheme.onSurface,
+                        fontSize = 13.sp
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = if (isTr) "Aktif defteri temizler, bu dosyayı yükler ve bağlar." else "Replaces active book contents and links to this file.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (confirmReplaceExpanded) {
+                    com.example.ui.components.DangerApprovalBox(
+                        warningTitle = if (isTr) "Dikkat: Mevcut Defter Değiştirilecek" else "Warning: Active Book Will Be Replaced",
+                        consequences = if (isTr) listOf(
+                            "\"$activeBookName\" içindeki tüm hesaplar, işlemler, planlı kayıtlar ve kurlar bu dosyadaki kayıtlarla değiştirilecek.",
+                            "İşlemden önce otomatik bir yerel güvenlik yedeği (PRE_IMPORT) alınır."
+                        ) else listOf(
+                            "All accounts, transactions, scheduled entries, and rates in \"$activeBookName\" will be replaced by this file.",
+                            "An automatic local safety backup (PRE_IMPORT) is saved first."
+                        ),
+                        approvalLabel = if (isTr) "Mevcut defterin üzerine yazılmasını onaylıyorum" else "I understand and approve replacing the current book",
+                        approved = replaceApproved,
+                        onApprovedChange = { replaceApproved = it }
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = {
+                            confirmReplaceExpanded = false
+                            replaceApproved = false
+                        }) {
+                            Text(strings.cancel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = onReplaceCurrentBook,
+                            enabled = replaceApproved,
+                            colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed, contentColor = Color.White),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.testTag("confirm_open_file_replace_book")
+                        ) {
+                            Text(if (isTr) "Onayla ve Değiştir" else "Confirm Replace", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
         }
 
