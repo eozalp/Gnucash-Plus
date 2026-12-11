@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,6 +77,7 @@ import kotlin.math.abs
  * - Notes / memo block
  * - Quick Edit, Duplicate, Move, and Delete actions
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransactionDetailSheet(
     transaction: TransactionWithSplits,
