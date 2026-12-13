@@ -1,0 +1,8 @@
+GnuCash Pocket Plus is an open-source, offline-first double-entry accounting companion for Android designed for seamless interoperability with desktop GnuCash.
+
+Key Features:
+- True GnuCash Interoperability: Open, edit, and export standard .gnucash (GZIP or plain XML), .gnca, .xml, .qif, and .csv files while preserving account hierarchies, commodities, color accents, and 32-character hex GUIDs.
+- 0ms Smart Entry: Log single expenses, multi-item receipts, or split transactions rapidly using shorthand syntax, inline math, and type-colored account chips.
+- Safe Cloud File Sync: Link .gnucash files from Nextcloud, Syncthing, Google Drive, or local storage via Android Storage Access Framework (SAF) with staged writes, SHA-256 verification, and Git-style 3-way merge.
+- Multi-Currency & Reports: Track multiple currencies, gold, and crypto with 6-decimal micro-unit precision, historical FX rates, Net Worth, Cash Flow, and Balance Sheet views.
+- Local & Private: All data stays on your device in Room SQLite with optional PIN/biometric lock and zero analytics or ads.
