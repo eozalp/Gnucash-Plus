@@ -16,9 +16,8 @@ android {
     applicationId = "com.aistudio.gnucash.pwtqrx"
     minSdk = 24
     targetSdk = 36
-    versionCode = 9
-    versionName = "1.3.0"
-
+    versionCode = 10
+    versionName = "1.3.1"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -108,7 +107,6 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 // This makes it easy to add them back in the future if needed.
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
-  implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
   // implementation(libs.androidx.camera.camera2)
