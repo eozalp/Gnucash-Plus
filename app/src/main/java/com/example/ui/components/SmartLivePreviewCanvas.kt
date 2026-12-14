@@ -183,12 +183,19 @@ internal fun SmartLivePreviewCanvas(
                                 )
                             }
 
-                            val dateText = preview.resolvedDate?.label(strings.language)
-                                ?: if (isTurkish) "Bugün" else "Today"
+                            val distinctDayKeys = remember(proposals) {
+                                proposals.map { com.example.ui.util.DateFormatUtils.localDayIntKey(it.createdAt) }.distinct()
+                            }
+                            val hasMultipleDates = distinctDayKeys.size > 1
+                            val dateText = when {
+                                hasMultipleDates -> if (isTurkish) "${distinctDayKeys.size} tarih" else "${distinctDayKeys.size} dates"
+                                preview.resolvedDate != null -> preview.resolvedDate.label(strings.language)
+                                else -> if (isTurkish) "Bugün" else "Today"
+                            }
                             Surface(
                                 onClick = { onTogglePicker(PreviewPickerMode.DATE) },
                                 shape = RoundedCornerShape(6.dp),
-                                color = if (preview.resolvedDate != null || pickerMode == PreviewPickerMode.DATE) {
+                                color = if (hasMultipleDates || preview.resolvedDate != null || pickerMode == PreviewPickerMode.DATE) {
                                     dateAccent.copy(alpha = 0.22f)
                                 } else {
                                     MaterialTheme.colorScheme.surfaceContainerHighest
@@ -662,6 +669,7 @@ internal fun SmartLivePreviewCanvas(
                 val grandSumCents = proposals.sumOf { it.amountCents }.coerceAtLeast(1L)
                 val distinctMultiNotes = proposals.map { it.note.trim() }.filter { it.isNotBlank() }.distinct()
                 val hasSharedNote = distinctMultiNotes.size == 1 && proposals.all { it.note.trim() == distinctMultiNotes.first() }
+                val showPerRowDates = proposals.map { com.example.ui.util.DateFormatUtils.localDayIntKey(it.createdAt) }.distinct().size > 1
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -729,6 +737,26 @@ internal fun SmartLivePreviewCanvas(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                    }
+
+                                    if (showPerRowDates) {
+                                        val rowDateLabel = com.example.ui.util.DateFormatUtils.formatRelativeShortDate(
+                                            timestampMs = p.createdAt,
+                                            language = strings.language
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(5.dp),
+                                            color = dateAccent.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = rowDateLabel,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = dateAccent,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
                                     }
 
                                     Text(

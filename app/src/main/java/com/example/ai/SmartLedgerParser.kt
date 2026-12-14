@@ -191,7 +191,8 @@ object SmartLedgerParser {
         val note: String = "",
         val titleHint: String? = null,
         val explicitDescription: String? = null,
-        val isShorthand: Boolean = false
+        val isShorthand: Boolean = false,
+        val explicitTimestampMs: Long? = null
     )
 
     private data class AccountIndexEntry(
@@ -298,12 +299,13 @@ object SmartLedgerParser {
         var inheritedSource: String? = null
         for ((blockText, isExplicitSourceBoundary) in majorBlocks) {
             if (isExplicitSourceBoundary) {
-                // `:` starts a fresh source block — never bleed previous block's `@source`
+                // `:` starts an independent transaction block — never bleed previous block's `@source` or `^date`
                 inheritedSource = null
+                activeResolvedDate = null
             }
 
-            // Detect per-leg `/` descriptions or `//` notes inside `+`-delimited blocks
-            // (e.g. `@banka -> 450 #market / haftalık + 2*60 #kahve / arkadaş` or `450 #market // fiş1 + 120 #kahve // fiş2`)
+            // Detect per-leg `/` descriptions, `//` notes, or `^date` sigils inside `+`-delimited blocks
+            // (e.g. `@banka -> 450 #market / haftalık + 2*60 #kahve / arkadaş` or `800 yemek ^bugun + 200 yol ^dun`)
             val firstNoteIdx = findNoteDoubleSlashIndex(blockText)
             val hasPerLegNote = firstNoteIdx >= 0 && hasTopLevelSplitPlusAfter(blockText, firstNoteIdx + 2)
             val blockBeforeTrailingNote = if (firstNoteIdx >= 0 && !hasPerLegNote) {
@@ -318,10 +320,11 @@ object SmartLedgerParser {
             }
             val firstSlashIdx = findDescriptionSlashIndex(blockBeforeTrailingNote)
             val hasPerLegSlash = firstSlashIdx >= 0 && hasTopLevelSplitPlusAfter(blockBeforeTrailingNote, firstSlashIdx + 1)
+            val hasPerLegDate = blockBeforeTrailingNote.contains('^') && hasTopLevelSplitPlusAfter(blockBeforeTrailingNote, 0)
 
             val sub: List<ParsedClause>
             val lineBodyForBudget: String
-            if (hasPerLegNote || hasPerLegSlash) {
+            if (hasPerLegNote || hasPerLegSlash || hasPerLegDate) {
                 val (perLegClauses, cleanRebuiltBody, perLegDate) = parseBlockWithPerLegSuffixes(
                     blockBody = blockBeforeTrailingNote,
                     defaultCurrency = defaultCurrency,
@@ -357,7 +360,7 @@ object SmartLedgerParser {
                 lineBodyForBudget = lineBody
             }
             val lineTs = activeResolvedDate?.timestampMs ?: nowMs
-            sub.forEach { clausesWithTimestamps.add(it to lineTs) }
+            sub.forEach { cl -> clausesWithTimestamps.add(cl to (cl.explicitTimestampMs ?: lineTs)) }
 
             lastBlockBudgetRemainder = computeBudgetRemainderForBlock(lineBodyForBudget, sub, defaultCurrency)
         }
@@ -686,6 +689,7 @@ object SmartLedgerParser {
         val cleanedParts = mutableListOf<String>()
         val partDescs = mutableListOf<String?>()
         val partNotes = mutableListOf<String>()
+        val partDates = mutableListOf<ResolvedDateSigil?>()
         for (part in rawParts) {
             val (clean, desc, legNote) = extractDescriptionAndNote(part)
             val (noDate, dSigil) = SmartDateParser.extractDateSigil(clean, nowMs)
@@ -695,6 +699,7 @@ object SmartLedgerParser {
             cleanedParts.add(mathRes.resolvedText)
             partDescs.add(desc)
             partNotes.add(legNote.ifBlank { sharedTrailingNote })
+            partDates.add(dSigil)
         }
         val rebuilt = cleanedParts.joinToString(" + ")
         val clauses = splitSingleLineIntoClauses(rebuilt, defaultCurrency, sharedTrailingNote, inheritedSourceHint)
@@ -702,9 +707,11 @@ object SmartLedgerParser {
             clauses.mapIndexed { idx, cl ->
                 val d = partDescs[idx]
                 val n = partNotes[idx]
+                val legTs = partDates[idx]?.timestampMs
                 cl.copy(
                     explicitDescription = if (!d.isNullOrBlank()) d else cl.explicitDescription,
-                    note = n.ifBlank { cl.note }
+                    note = n.ifBlank { cl.note },
+                    explicitTimestampMs = legTs ?: cl.explicitTimestampMs
                 )
             }
         } else {

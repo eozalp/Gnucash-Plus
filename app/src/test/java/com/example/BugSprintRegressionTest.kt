@@ -318,4 +318,59 @@ class BugSprintRegressionTest {
         assertEquals(Calendar.JUNE, cal.get(Calendar.MONTH))
         assertEquals(15, cal.get(Calendar.DAY_OF_MONTH))
     }
+
+    @Test
+    fun smartInput_perBlockAndPerLegIndependentDates() {
+        val cash = Account(id = "cash", name = "Nakit", type = AccountType.ASSET, currency = "TRY")
+        val bank = Account(id = "bank", name = "Banka", type = AccountType.ASSET, currency = "TRY")
+        val food = Account(id = "food", name = "Yemek", type = AccountType.EXPENSE, currency = "TRY")
+        val road = Account(id = "road", name = "Yol", type = AccountType.EXPENSE, currency = "TRY")
+        val accounts = listOf(cash, bank, food, road)
+
+        val fixedNow = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 14, 11, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        fun dayOfMonth(ts: Long): Int = Calendar.getInstance().apply { timeInMillis = ts }.get(Calendar.DAY_OF_MONTH)
+
+        // 1. Separate `:` blocks with different dates (`^bugun` vs `^dun`)
+        val colonRes = SmartLedgerParser.parse(
+            memoId = "m_dates_colon",
+            text = "nakit -> 800 yemek ^bugun : banka -> 200 yol ^dun",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH,
+            nowMs = fixedNow
+        )
+        assertEquals(2, colonRes.proposals.size)
+        assertEquals(14, dayOfMonth(colonRes.proposals[0].createdAt))
+        assertEquals(13, dayOfMonth(colonRes.proposals[1].createdAt))
+
+        // 2. `^dun` in block 1 must NOT bleed into block 2 after `:`
+        val noBleedRes = SmartLedgerParser.parse(
+            memoId = "m_dates_nobleed",
+            text = "nakit -> 800 yemek ^dun : banka -> 200 yol",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH,
+            nowMs = fixedNow
+        )
+        assertEquals(2, noBleedRes.proposals.size)
+        assertEquals(13, dayOfMonth(noBleedRes.proposals[0].createdAt))
+        assertEquals(14, dayOfMonth(noBleedRes.proposals[1].createdAt))
+
+        // 3. Per-leg dates inside `+` split on the same line
+        val plusRes = SmartLedgerParser.parse(
+            memoId = "m_dates_plus",
+            text = "nakit -> 800 yemek ^bugun + 200 yol ^dun",
+            accounts = accounts,
+            defaultCurrency = "TRY",
+            language = AppLanguage.TURKISH,
+            nowMs = fixedNow
+        )
+        assertEquals(2, plusRes.proposals.size)
+        assertEquals(14, dayOfMonth(plusRes.proposals[0].createdAt))
+        assertEquals(13, dayOfMonth(plusRes.proposals[1].createdAt))
+    }
 }
