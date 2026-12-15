@@ -176,101 +176,10 @@ fun TransactionDetailSheet(
 
     AlvetakBottomSheet(
         onDismissRequest = onDismiss,
-        title = if (isTr) "İşlem Detayı" else "Transaction Details",
+        title = if (isTr) "İşlem Özeti" else "Transaction Summary",
         titleIcon = Icons.Default.ReceiptLong,
         titleIconTint = GnuCashGreen,
-        scrollable = true,
-        footer = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = {
-                        onDismiss()
-                        onEdit()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = GnuCashGreen, contentColor = Color.White),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("txn_detail_edit")
-                ) {
-                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (isTr) "Düzenle" else "Edit", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                }
-
-                if (onDuplicate != null) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                onDismiss()
-                                onDuplicate()
-                            },
-                            modifier = Modifier.testTag("txn_detail_duplicate")
-                        ) {
-                            Icon(
-                                Icons.Default.ContentCopy,
-                                contentDescription = if (isTr) "Çoğalt" else "Duplicate",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (onMove != null) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                onDismiss()
-                                onMove()
-                            },
-                            modifier = Modifier.testTag("txn_detail_move")
-                        ) {
-                            Icon(
-                                Icons.Default.DriveFileMove,
-                                contentDescription = if (isTr) "Taşı" else "Move",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = ExpenseRed.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, ExpenseRed.copy(alpha = 0.35f))
-                ) {
-                    IconButton(
-                        onClick = {
-                            onDismiss()
-                            onDelete()
-                        },
-                        modifier = Modifier.testTag("txn_detail_delete")
-                    ) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = if (isTr) "Sil" else "Delete",
-                            tint = ExpenseRed,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                }
-            }
-        }
+        scrollable = true
     ) {
         // 1. Hero Summary Card
         Surface(

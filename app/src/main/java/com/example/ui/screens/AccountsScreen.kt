@@ -232,7 +232,7 @@ fun AccountsScreen(
         if (pagerState.currentPage != target && !pagerState.isScrollInProgress) {
             pagerState.animateScrollToPage(
                 page = target,
-                animationSpec = tween(160, easing = AlvetakMotion.SnappyOut)
+                animationSpec = tween(220, easing = AlvetakMotion.EmphasizedDecelerate)
             )
         }
     }
@@ -510,7 +510,7 @@ fun AccountsScreen(
                                         coroutineScope.launch {
                                             pagerState.animateScrollToPage(
                                                 page = index,
-                                                animationSpec = tween(160, easing = AlvetakMotion.SnappyOut)
+                                                animationSpec = tween(220, easing = AlvetakMotion.EmphasizedDecelerate)
                                             )
                                         }
                                     }

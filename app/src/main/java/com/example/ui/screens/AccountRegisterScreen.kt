@@ -24,7 +24,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -320,13 +324,23 @@ fun AccountRegisterScreen(
         }
     }
 
-    var selectedTab by remember(accountId, showTransactionsTab, directChildren.isEmpty()) {
-        mutableIntStateOf(
-            if (!showTransactionsTab) 0
-            else if (directChildren.isEmpty() || account.directBalanceCents != 0L || accountTransactions.isNotEmpty()) 1
-            else 0
-        )
+    val initialTab = remember(accountId, showTransactionsTab, directChildren.isEmpty()) {
+        if (!showTransactionsTab) 0
+        else if (directChildren.isEmpty() || account.directBalanceCents != 0L || accountTransactions.isNotEmpty()) 1
+        else 0
     }
+    val pagerState = rememberPagerState(
+        initialPage = initialTab.coerceIn(0, (tabTitles.size - 1).coerceAtLeast(0)),
+        pageCount = { tabTitles.size }
+    )
+    val pagerScope = rememberCoroutineScope()
+    LaunchedEffect(accountId, showTransactionsTab) {
+        val target = initialTab.coerceIn(0, (tabTitles.size - 1).coerceAtLeast(0))
+        if (pagerState.currentPage != target) {
+            pagerState.scrollToPage(target)
+        }
+    }
+    val selectedTab = pagerState.currentPage
 
     val displayedChildren = remember(directChildren, hideZeroSubAccounts, childCountMap) {
         if (hideZeroSubAccounts) {
@@ -591,7 +605,12 @@ fun AccountRegisterScreen(
                             onClick = {
                                 if (!isSelected) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectedTab = idx
+                                    pagerScope.launch {
+                                        pagerState.animateScrollToPage(
+                                            page = idx,
+                                            animationSpec = tween(220, easing = AlvetakMotion.EmphasizedDecelerate)
+                                        )
+                                    }
                                 }
                             },
                             modifier = Modifier.testTag("register_tab_$idx"),
@@ -637,12 +656,14 @@ fun AccountRegisterScreen(
             }
         }
     ) { innerPadding ->
-        Box(
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 1,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-        ) {
-            if (selectedTab == 0) {
+        ) { page ->
+            if (page == 0) {
                 if (displayedChildren.isEmpty()) {
                     Box(
                         modifier = Modifier
