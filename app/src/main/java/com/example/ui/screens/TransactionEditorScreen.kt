@@ -1434,27 +1434,6 @@ fun TransactionEditorScreen(
                             ),
                             modifier = Modifier.testTag("txn_type_switch")
                         )
-
-                        Spacer(modifier = Modifier.width(6.dp))
-
-                        // Split Editor Icon (⑂)
-                        IconButton(
-                            onClick = {
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                                showFormCalculator = false
-                                syncSimpleToSplitRows()
-                                isSplitEditorMode = true
-                            },
-                            modifier = Modifier.testTag("txn_open_split_editor")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.CallSplit,
-                                contentDescription = if (isTr) "Bölünmüş Düzenleyici" else "Split Editor",
-                                tint = if (hasCustomMultiSplits) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
                     }
 
                     // Live FX Conversion Pill when entering in a currency different from either account

@@ -457,7 +457,11 @@ fun TransactionDetailSheet(
             }
         }
 
-        // 2. Double-Entry Splits Breakdown Card
+        // 2. Human-Readable Money Flow / Split Summary Card (From -> To)
+        val orderedSplits = remember(transaction.splits) {
+            // Show source (CREDIT / outgoing) legs first, then destination (DEBIT / incoming) legs
+            transaction.splits.sortedBy { if (it.type == SplitType.CREDIT) 0 else 1 }
+        }
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -466,7 +470,7 @@ fun TransactionDetailSheet(
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -474,42 +478,83 @@ fun TransactionDetailSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isTr) "ÇİFT KAYIT DAĞILIMI (${transaction.splits.size})" else "DOUBLE-ENTRY SPLITS (${transaction.splits.size})",
+                        text = if (orderedSplits.size > 2) {
+                            if (isTr) "İŞLEM ÖZETİ · ${orderedSplits.size} KALEM" else "TRANSACTION SUMMARY · ${orderedSplits.size} SPLITS"
+                        } else {
+                            if (isTr) "İŞLEM ÖZETİ" else "TRANSACTION SUMMARY"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         letterSpacing = 0.7.sp
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = if (isBalanced) IncomeGreen else ExpenseRed,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (isBalanced) {
-                                if (isTr) "Dengeli" else "Balanced"
-                            } else {
-                                if (isTr) "Dengesiz" else "Imbalanced"
-                            },
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isBalanced) IncomeGreen else ExpenseRed
-                        )
+                    if (!isBalanced) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = ExpenseRed,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (isTr) "Dengesiz" else "Imbalanced",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ExpenseRed
+                            )
+                        }
                     }
                 }
 
-                transaction.splits.forEachIndexed { idx, split ->
+                orderedSplits.forEachIndexed { idx, split ->
                     val acc = accountMap[split.accountId]
                     val fullPath = fullPathMap[split.accountId] ?: acc?.name ?: split.accountId
                     val parentPath = fullPath.substringBeforeLast(':', missingDelimiterValue = "")
                     val displayName = acc?.name ?: fullPath.substringAfterLast(':')
                     val isDebit = split.type == SplitType.DEBIT
-                    val badgeColor = if (isDebit) TransferBlue else GnuCashOrange
                     val isCurrentContext = contextAccount != null && split.accountId == contextAccount.id
                     val canJump = onOpenAccount != null && !isCurrentContext && acc != null
+
+                    val (roleLabel, roleColor) = when {
+                        !isDebit && acc?.type == AccountType.INCOME ->
+                            (if (isTr) "Gelir" else "Income") to IncomeGreen
+                        !isDebit && acc?.type == AccountType.LIABILITY ->
+                            (if (isTr) "Borç +" else "Liability +") to ExpenseRed
+                        !isDebit ->
+                            (if (isTr) "Çıkan" else "From") to GnuCashOrange
+                        acc?.type == AccountType.EXPENSE ->
+                            (if (isTr) "Harcama" else "Expense") to ExpenseRed
+                        acc?.type == AccountType.LIABILITY ->
+                            (if (isTr) "Borç Ödeme" else "Paid off") to IncomeGreen
+                        else ->
+                            (if (isTr) "Giren" else "To") to TransferBlue
+                    }
+
+                    // Show a subtle directional divider when transitioning from source (CREDIT) to destination (DEBIT)
+                    if (idx > 0 && orderedSplits[idx - 1].type == SplitType.CREDIT && split.type == SplitType.DEBIT) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                            Text(
+                                text = " ↓ ",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                        }
+                    }
 
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -540,7 +585,7 @@ fun TransactionDetailSheet(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(badgeColor)
+                                    .background(roleColor)
                             )
                             Spacer(modifier = Modifier.width(9.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -594,20 +639,13 @@ fun TransactionDetailSheet(
                                     maxLines = 1
                                 )
                                 Text(
-                                    text = if (isDebit) {
-                                        if (isTr) "BORÇ" else "DEBIT"
-                                    } else {
-                                        if (isTr) "ALACAK" else "CREDIT"
-                                    },
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = badgeColor
+                                    text = roleLabel,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = roleColor
                                 )
                             }
                         }
-                    }
-                    if (idx < transaction.splits.lastIndex) {
-                        Spacer(modifier = Modifier.height(0.dp))
                     }
                 }
             }
