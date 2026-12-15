@@ -158,7 +158,8 @@ fun AccountRegisterScreen(
     onToggleReconciliation: (Split) -> Unit = {},
     onSaveAccount: (Account) -> Unit,
     onDeleteAccount: (String) -> Unit,
-    accountLookups: AccountLookups? = null
+    accountLookups: AccountLookups? = null,
+    preFilteredAccountTransactions: List<TransactionWithSplits>? = null
 ) {
     val strings = LocalAppStrings.current
     val isTr = strings.language == AppLanguage.TURKISH
@@ -212,16 +213,20 @@ fun AccountRegisterScreen(
     var txnToMove by remember { mutableStateOf<TransactionWithSplits?>(null) }
     var txnToInspect by remember { mutableStateOf<TransactionWithSplits?>(null) }
 
-    // Stage 1: Account filter + single sort + running balance map (independent of search query so
-    // typing in the search bar never re-scans allTransactions or recomputes running balances).
-    // Keep sync fast-path small (<= 40 txns) so Frame 0 of the slide-in transition never drops frames.
-    val syncSmallBase = remember(allTransactions, account, baseCurrency, ratesMap) {
-        if (allTransactions.size <= 40) {
+    // Stage 1: Single-pass chronological sort, running balance map, and day grouping.
+    // When pre-filtered per-account transactions are supplied by GnuCashViewModel (O(1) lookup),
+    // up to 250 txns compute synchronously on Frame 0 so slide-in has zero blank flash or mid-animation layout jump.
+    val sourceTxns = preFilteredAccountTransactions ?: allTransactions
+    val isPreFiltered = preFilteredAccountTransactions != null
+    val syncBase = remember(sourceTxns, isPreFiltered, account, baseCurrency, ratesMap, strings.language) {
+        if ((isPreFiltered && sourceTxns.size <= 250) || (!isPreFiltered && sourceTxns.size <= 40)) {
             computeRegisterBaseData(
-                allTransactions = allTransactions,
+                sourceTransactions = sourceTxns,
+                alreadyFilteredForAccount = isPreFiltered,
                 account = account,
                 baseCurrency = baseCurrency,
-                ratesMap = ratesMap
+                ratesMap = ratesMap,
+                language = strings.language
             )
         } else {
             null
@@ -229,34 +234,39 @@ fun AccountRegisterScreen(
     }
 
     val asyncBase by produceState(
-        initialValue = syncSmallBase ?: RegisterComputedData(),
-        allTransactions,
+        initialValue = syncBase ?: RegisterComputedData(),
+        sourceTxns,
+        isPreFiltered,
         account,
         baseCurrency,
-        ratesMap
+        ratesMap,
+        strings.language
     ) {
-        if (syncSmallBase != null) {
-            value = syncSmallBase
+        if (syncBase != null) {
+            value = syncBase
         } else {
             value = withContext(Dispatchers.Default) {
                 computeRegisterBaseData(
-                    allTransactions = allTransactions,
+                    sourceTransactions = sourceTxns,
+                    alreadyFilteredForAccount = isPreFiltered,
                     account = account,
                     baseCurrency = baseCurrency,
-                    ratesMap = ratesMap
+                    ratesMap = ratesMap,
+                    language = strings.language
                 )
             }
         }
     }
 
-    val baseRegisterData = syncSmallBase ?: asyncBase
+    val baseRegisterData = syncBase ?: asyncBase
     val accountTransactions = baseRegisterData.accountTransactions
     val runningBalanceViewMap = baseRegisterData.runningBalanceViewMap
 
-    // Stage 2: Lightweight search filter + day grouping keyed on registerSearchQuery
-    val syncSmallDays = remember(accountTransactions, registerSearchQuery, fullPathMap, account, baseCurrency, ratesMap, strings.language) {
-        if (accountTransactions.size <= 40) {
-            filterAndGroupRegisterDays(
+    // Stage 2: Search filter only runs when query is non-blank; blank search reuses Stage 1 groupedDays directly.
+    val syncSearchDays = remember(baseRegisterData, registerSearchQuery, fullPathMap, account, baseCurrency, ratesMap, strings.language) {
+        when {
+            registerSearchQuery.isBlank() -> baseRegisterData.groupedDays
+            accountTransactions.size <= 250 -> filterAndGroupRegisterDays(
                 accountTransactions = accountTransactions,
                 account = account,
                 baseCurrency = baseCurrency,
@@ -265,14 +275,13 @@ fun AccountRegisterScreen(
                 fullPathMap = fullPathMap,
                 language = strings.language
             )
-        } else {
-            null
+            else -> null
         }
     }
 
-    val asyncDays by produceState(
-        initialValue = syncSmallDays ?: emptyList(),
-        accountTransactions,
+    val asyncSearchDays by produceState(
+        initialValue = syncSearchDays ?: emptyList(),
+        baseRegisterData,
         registerSearchQuery,
         fullPathMap,
         account,
@@ -280,8 +289,8 @@ fun AccountRegisterScreen(
         ratesMap,
         strings.language
     ) {
-        if (syncSmallDays != null) {
-            value = syncSmallDays
+        if (syncSearchDays != null) {
+            value = syncSearchDays
         } else {
             value = withContext(Dispatchers.Default) {
                 filterAndGroupRegisterDays(
@@ -297,7 +306,7 @@ fun AccountRegisterScreen(
         }
     }
 
-    val groupedRegisterDays = syncSmallDays ?: asyncDays
+    val groupedRegisterDays = syncSearchDays ?: asyncSearchDays
 
     val breadcrumbJumpTargets = remember(flatAccounts, account) {
         val ancestors = mutableListOf<Account>()
@@ -1290,39 +1299,41 @@ private fun GnuCashTransactionCard(
                             modifier = Modifier.size(19.dp)
                         )
                     }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(if (isTr) "Düzenle" else "Edit", color = MaterialTheme.colorScheme.onSurface) },
-                            onClick = {
-                                menuExpanded = false
-                                onEdit()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (isTr) "Taşı..." else "Move...", color = MaterialTheme.colorScheme.onSurface) },
-                            onClick = {
-                                menuExpanded = false
-                                onMove()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (isTr) "Çoğalt" else "Duplicate", color = MaterialTheme.colorScheme.onSurface) },
-                            onClick = {
-                                menuExpanded = false
-                                onDuplicate()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (isTr) "Sil" else "Delete", color = ExpenseRed) },
-                            onClick = {
-                                menuExpanded = false
-                                onDelete()
-                            }
-                        )
+                    if (menuExpanded) {
+                        DropdownMenu(
+                            expanded = true,
+                            onDismissRequest = { menuExpanded = false },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (isTr) "Düzenle" else "Edit", color = MaterialTheme.colorScheme.onSurface) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onEdit()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isTr) "Taşı..." else "Move...", color = MaterialTheme.colorScheme.onSurface) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onMove()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isTr) "Çoğalt" else "Duplicate", color = MaterialTheme.colorScheme.onSurface) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDuplicate()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isTr) "Sil" else "Delete", color = ExpenseRed) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDelete()
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -1352,24 +1363,31 @@ private fun computeAccountRegisterDisplayMicros(
 }
 
 private fun computeRegisterBaseData(
-    allTransactions: List<TransactionWithSplits>,
+    sourceTransactions: List<TransactionWithSplits>,
+    alreadyFilteredForAccount: Boolean,
     account: Account,
     baseCurrency: String,
-    ratesMap: Map<String, Double>
+    ratesMap: Map<String, Double>,
+    language: AppLanguage
 ): RegisterComputedData {
     val accountId = account.id
-    val chronological = ArrayList<TransactionWithSplits>()
-    for (i in allTransactions.indices) {
-        val txn = allTransactions[i]
-        val splits = txn.splits
-        var matched = false
-        for (j in splits.indices) {
-            if (splits[j].accountId == accountId) {
-                matched = true
-                break
+    val chronological = if (alreadyFilteredForAccount) {
+        ArrayList(sourceTransactions)
+    } else {
+        ArrayList<TransactionWithSplits>().apply {
+            for (i in sourceTransactions.indices) {
+                val txn = sourceTransactions[i]
+                val splits = txn.splits
+                var matched = false
+                for (j in splits.indices) {
+                    if (splits[j].accountId == accountId) {
+                        matched = true
+                        break
+                    }
+                }
+                if (matched) add(txn)
             }
         }
-        if (matched) chronological.add(txn)
     }
     // Single sort ascending for running balance, then reverse once for newest-first display
     chronological.sortWith(compareBy<TransactionWithSplits> { it.timestamp }.thenBy { it.id })
@@ -1405,10 +1423,18 @@ private fun computeRegisterBaseData(
         newestFirst.add(chronological[i])
     }
 
+    val groupedDays = groupRegisterTransactionsByDay(
+        transactions = newestFirst,
+        contextAccount = account,
+        viewCurrency = baseCurrency,
+        ratesMap = ratesMap,
+        language = language
+    )
+
     return RegisterComputedData(
         accountTransactions = newestFirst,
         runningBalanceViewMap = runningMap,
-        groupedDays = emptyList(),
+        groupedDays = groupedDays,
         isReady = true
     )
 }

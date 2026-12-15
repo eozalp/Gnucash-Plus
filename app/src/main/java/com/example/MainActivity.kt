@@ -1389,6 +1389,10 @@ private fun RegisterRoute(
     val flatAccounts by viewModel.flatAccounts.collectAsStateWithLifecycle()
     val accountLookups by viewModel.accountLookups.collectAsStateWithLifecycle()
     val allTransactions by viewModel.allTransactions.collectAsStateWithLifecycle()
+    val transactionsByAccountId by viewModel.transactionsByAccountId.collectAsStateWithLifecycle()
+    val accountTransactions = remember(transactionsByAccountId, accountId) {
+        transactionsByAccountId[accountId].orEmpty()
+    }
     val baseCurrency by viewModel.baseCurrency.collectAsStateWithLifecycle()
     val ratesMap by viewModel.ratesMap.collectAsStateWithLifecycle()
     val pendingProposals by viewModel.pendingProposals.collectAsStateWithLifecycle()
@@ -1397,6 +1401,7 @@ private fun RegisterRoute(
         accountId = accountId,
         flatAccounts = flatAccounts,
         allTransactions = allTransactions,
+        preFilteredAccountTransactions = accountTransactions,
         baseCurrency = baseCurrency,
         ratesMap = ratesMap,
         pendingProposalCount = pendingProposals.size,

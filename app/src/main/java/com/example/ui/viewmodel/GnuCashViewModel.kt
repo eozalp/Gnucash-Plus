@@ -555,6 +555,31 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
         .flatMapLatest { it.transactionsFlow }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /**
+     * Pre-indexed lookup from accountId -> transactions touching that account so opening any
+     * Account Register is O(1) instead of scanning all 4,500+ ledger transactions on Frame 0.
+     */
+    val transactionsByAccountId: StateFlow<Map<String, List<TransactionWithSplits>>> = allTransactions
+        .map { txns ->
+            if (txns.isEmpty()) return@map emptyMap()
+            val byAccount = HashMap<String, ArrayList<TransactionWithSplits>>(64)
+            val seenAccountIds = HashSet<String>(4)
+            for (i in txns.indices) {
+                val txn = txns[i]
+                val splits = txn.splits
+                seenAccountIds.clear()
+                for (j in splits.indices) {
+                    val accId = splits[j].accountId
+                    if (seenAccountIds.add(accId)) {
+                        byAccount.getOrPut(accId) { ArrayList() }.add(txn)
+                    }
+                }
+            }
+            byAccount
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
     val newTransactionsSinceLastExport: StateFlow<Int> = combine(
         allTransactions,
         _lastExportTimestampMs
