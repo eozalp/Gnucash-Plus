@@ -1540,6 +1540,63 @@ fun TransactionEditorScreen(
                         )
                     }
 
+                    // Dedicated prominent Split Transaction row so multi-split editing is always clearly visible
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                showFormCalculator = false
+                                syncSimpleToSplitRows()
+                                isSplitEditorMode = true
+                            }
+                            .padding(start = 52.dp, end = 16.dp, top = 0.dp, bottom = 12.dp)
+                            .testTag("txn_split_row_button"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (hasCustomMultiSplits) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.CallSplit,
+                                    contentDescription = null,
+                                    tint = if (hasCustomMultiSplits) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (hasCustomMultiSplits) {
+                                        if (isTr) "Bölünmüş İşlem (${splitRows.size} kalem) · Düzenle"
+                                        else "Split Transaction (${splitRows.size} splits) · Edit"
+                                    } else {
+                                        if (isTr) "İşlemi Böl (Split)" else "Split Transaction"
+                                    },
+                                    color = if (hasCustomMultiSplits) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), modifier = Modifier.padding(start = 52.dp))
 
                     // 4. Date & Time Row (Exact Screenshot 7)

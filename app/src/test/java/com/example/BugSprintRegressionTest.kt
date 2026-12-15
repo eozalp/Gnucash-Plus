@@ -4,6 +4,8 @@ import com.example.ai.InlineMathEvaluator
 import com.example.ai.SmartLedgerParser
 import com.example.data.importexport.GnuCashImporter
 import com.example.data.local.HistoricalRateEntity
+import com.example.data.repository.ExportFormat
+import com.example.data.repository.GnuCashRepository
 import com.example.model.Account
 import com.example.model.AccountType
 import com.example.model.RecurrenceFrequency
@@ -372,5 +374,110 @@ class BugSprintRegressionTest {
         assertEquals(2, plusRes.proposals.size)
         assertEquals(14, dayOfMonth(plusRes.proposals[0].createdAt))
         assertEquals(13, dayOfMonth(plusRes.proposals[1].createdAt))
+    }
+
+    @Test
+    fun gnuCashXml_preservesBookAndRootGuids_rehomesRootSplits_andExportsChronologically() {
+        val bookGuid = "2955aee0254e4b9391ff8e07c942bdf6"
+        val rootGuid = "a6cb26f377e4ecbd6d5122484a4e283b"
+        val cashGuid = "378e092ed7a348408c8f68390a1624e7"
+        val xml = """
+            <?xml version="1.0" encoding="utf-8" ?>
+            <gnc-v2 xmlns:gnc="http://www.gnucash.org/XML/gnc"
+                    xmlns:book="http://www.gnucash.org/XML/book"
+                    xmlns:act="http://www.gnucash.org/XML/act"
+                    xmlns:cmdty="http://www.gnucash.org/XML/cmdty"
+                    xmlns:trn="http://www.gnucash.org/XML/trn"
+                    xmlns:ts="http://www.gnucash.org/XML/ts"
+                    xmlns:split="http://www.gnucash.org/XML/split"
+                    xmlns:slot="http://www.gnucash.org/XML/slot">
+              <gnc:book version="2.0.0">
+                <book:id type="guid">$bookGuid</book:id>
+                <gnc:account version="2.0.0">
+                  <act:name>Root Account</act:name>
+                  <act:id type="guid">$rootGuid</act:id>
+                  <act:type>ROOT</act:type>
+                </gnc:account>
+                <gnc:account version="2.0.0">
+                  <act:name>Bank</act:name>
+                  <act:id type="guid">$cashGuid</act:id>
+                  <act:type>CASH</act:type>
+                  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></act:commodity>
+                  <act:parent type="guid">$rootGuid</act:parent>
+                </gnc:account>
+                <gnc:transaction version="2.0.0">
+                  <trn:id type="guid">00000000000000000000000000000022</trn:id>
+                  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></trn:currency>
+                  <trn:date-posted><ts:date>2026-12-14 12:00:00 +0000</ts:date></trn:date-posted>
+                  <trn:description>Newer Txn</trn:description>
+                  <trn:splits>
+                    <trn:split>
+                      <split:id type="guid">00000000000000000000000000000121</split:id>
+                      <split:value>50000/100</split:value>
+                      <split:quantity>50000/100</split:quantity>
+                      <split:account type="guid">$cashGuid</split:account>
+                    </trn:split>
+                    <trn:split>
+                      <split:id type="guid">00000000000000000000000000000122</split:id>
+                      <split:value>-50000/100</split:value>
+                      <split:quantity>-50000/100</split:quantity>
+                      <split:account type="guid">$rootGuid</split:account>
+                    </trn:split>
+                  </trn:splits>
+                </gnc:transaction>
+                <gnc:transaction version="2.0.0">
+                  <trn:id type="guid">00000000000000000000000000000011</trn:id>
+                  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>TRY</cmdty:id></trn:currency>
+                  <trn:date-posted><ts:date>2025-03-03 00:00:00 +0000</ts:date></trn:date-posted>
+                  <trn:description>Older Txn</trn:description>
+                  <trn:splits>
+                    <trn:split>
+                      <split:id type="guid">00000000000000000000000000000111</split:id>
+                      <split:value>124500/100</split:value>
+                      <split:quantity>124500/100</split:quantity>
+                      <split:account type="guid">$rootGuid</split:account>
+                    </trn:split>
+                    <trn:split>
+                      <split:id type="guid">00000000000000000000000000000112</split:id>
+                      <split:value>-124500/100</split:value>
+                      <split:quantity>-124500/100</split:quantity>
+                      <split:account type="guid">$cashGuid</split:account>
+                    </trn:split>
+                  </trn:splits>
+                </gnc:transaction>
+              </gnc:book>
+            </gnc-v2>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+
+        val parsed = GnuCashImporter.parseStream(
+            inputStream = xml.inputStream(),
+            fileName = "compat.gnucash",
+            defaultCurrency = "TRY"
+        )
+        assertEquals(bookGuid, parsed.sourceBookGuid)
+        assertEquals(rootGuid, parsed.sourceRootAccountGuid)
+        // Both transactions must keep both legs (root splits re-homed to hidden Imbalance-TRY)
+        assertEquals(2, parsed.transactions.size)
+        assertEquals(4, parsed.splits.size)
+
+        val out = java.io.StringWriter()
+        GnuCashRepository.writeExportToWriter(
+            format = ExportFormat.GNUCASH_XML,
+            writer = out,
+            accountsList = parsed.accounts,
+            accountsById = parsed.accounts.associateBy { it.id },
+            transactions = parsed.transactions,
+            splitsByTxn = parsed.splits.groupBy { it.transactionId },
+            bookId = "local_book_id",
+            bookGuidOverride = parsed.sourceBookGuid,
+            rootGuidOverride = parsed.sourceRootAccountGuid
+        )
+        val exported = out.toString()
+        assertTrue(exported.contains("<book:id type=\"guid\">$bookGuid</book:id>"))
+        assertTrue(exported.contains("<act:id type=\"guid\">$rootGuid</act:id>"))
+        // Older transaction must be exported before Newer transaction (canonical chronological order)
+        val olderIdx = exported.indexOf("Older Txn")
+        val newerIdx = exported.indexOf("Newer Txn")
+        assertTrue("Expected chronological order (Older before Newer)", olderIdx in 1 until newerIdx)
     }
 }

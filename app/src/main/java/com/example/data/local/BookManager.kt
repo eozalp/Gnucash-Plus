@@ -28,7 +28,9 @@ data class LedgerBook(
     val linkedFileSha256: String? = null,
     val linkedFileSize: Long = -1L,
     val autoSyncEnabled: Boolean = true,
-    val previousLinkedFileSha256s: List<String> = emptyList()
+    val previousLinkedFileSha256s: List<String> = emptyList(),
+    val sourceBookGuid: String? = null,
+    val sourceRootAccountGuid: String? = null
 ) {
     val isLinkedToFile: Boolean
         get() = !linkedFileUri.isNullOrBlank()
@@ -116,6 +118,8 @@ class BookManager(private val prefs: SharedPreferences) {
                             if (s.isNotBlank()) prevShas.add(s)
                         }
                     }
+                    val sourceBookGuid = obj.optString("sourceBookGuid", "").takeIf { it.isNotBlank() }
+                    val sourceRootGuid = obj.optString("sourceRootAccountGuid", "").takeIf { it.isNotBlank() }
                     if (id.isNotBlank() && name.isNotBlank() && dbName.isNotBlank()) {
                         list.add(
                             LedgerBook(
@@ -132,7 +136,9 @@ class BookManager(private val prefs: SharedPreferences) {
                                 linkedFileSha256 = linkedSha256,
                                 linkedFileSize = linkedSize,
                                 autoSyncEnabled = autoSync,
-                                previousLinkedFileSha256s = prevShas
+                                previousLinkedFileSha256s = prevShas,
+                                sourceBookGuid = sourceBookGuid,
+                                sourceRootAccountGuid = sourceRootGuid
                             )
                         )
                     }
@@ -207,6 +213,33 @@ class BookManager(private val prefs: SharedPreferences) {
         val clean = detectedCurrency.trim().uppercase()
         if (clean.isBlank()) return getBooks()
         val updated = getBooks().map { if (it.id == bookId) it.copy(ledgerCurrency = clean) else it }
+        saveBooks(updated)
+        return updated
+    }
+
+    /**
+     * Preserves the imported GnuCash XML's original `<book:id>` and `ROOT` `<act:id>` GUIDs so
+     * re-exporting and opening the file in GnuCash Pocket / GnuCash Desktop updates the exact same
+     * book instead of creating a duplicate book with a synthetic GUID.
+     */
+    fun updateBookGnuCashGuids(
+        bookId: String,
+        sourceBookGuid: String?,
+        sourceRootAccountGuid: String?
+    ): List<LedgerBook> {
+        val cleanBook = sourceBookGuid?.trim()?.takeIf { it.isNotBlank() }
+        val cleanRoot = sourceRootAccountGuid?.trim()?.takeIf { it.isNotBlank() }
+        if (cleanBook == null && cleanRoot == null) return getBooks()
+        val updated = getBooks().map { book ->
+            if (book.id == bookId) {
+                book.copy(
+                    sourceBookGuid = cleanBook ?: book.sourceBookGuid,
+                    sourceRootAccountGuid = cleanRoot ?: book.sourceRootAccountGuid
+                )
+            } else {
+                book
+            }
+        }
         saveBooks(updated)
         return updated
     }
@@ -370,6 +403,8 @@ class BookManager(private val prefs: SharedPreferences) {
                     if (b.previousLinkedFileSha256s.isNotEmpty()) {
                         put("previousLinkedFileSha256s", JSONArray(b.previousLinkedFileSha256s))
                     }
+                    if (!b.sourceBookGuid.isNullOrBlank()) put("sourceBookGuid", b.sourceBookGuid)
+                    if (!b.sourceRootAccountGuid.isNullOrBlank()) put("sourceRootAccountGuid", b.sourceRootAccountGuid)
                 }
             )
         }

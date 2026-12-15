@@ -1511,6 +1511,8 @@ class GnuCashRepository(
         outputStream: OutputStream,
         sinceTimestampMs: Long? = null,
         bookId: String = "alvetak-ledger-book-v2",
+        bookGuidOverride: String? = null,
+        rootGuidOverride: String? = null,
         onProgress: ((ExportProgressUpdate) -> Unit)? = null
     ): GnuCashExportSummary = withContext(Dispatchers.IO) {
         val startedAt = System.currentTimeMillis()
@@ -1568,6 +1570,8 @@ class GnuCashRepository(
                 splitsByTxn = splitsByTxn,
                 historicalPrices = priceEntries,
                 bookId = bookId,
+                bookGuidOverride = bookGuidOverride,
+                rootGuidOverride = rootGuidOverride,
                 maxChars = Int.MAX_VALUE,
                 onItemProgress = { written ->
                     val frac = (written.toFloat() / totalWorkItems.toFloat()).coerceIn(0f, 1f)
@@ -1763,12 +1767,15 @@ class GnuCashRepository(
             splitsByTxn: Map<String, List<SplitEntity>>,
             historicalPrices: List<HistoricalRateEntity> = emptyList(),
             bookId: String = "alvetak-ledger-book-v2",
+            bookGuidOverride: String? = null,
+            rootGuidOverride: String? = null,
             maxChars: Int = Int.MAX_VALUE,
             currentLength: (() -> Int)? = null,
             onItemProgress: ((Int) -> Unit)? = null
         ): Boolean {
             val utc = java.util.TimeZone.getTimeZone("UTC")
             val localDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val utcDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = utc }
             val dateTimeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply { timeZone = utc }
             var writtenItems = 0
             var lastEmitMs = 0L
@@ -1892,8 +1899,10 @@ class GnuCashRepository(
                 }
 
                 ExportFormat.GNUCASH_XML, ExportFormat.GNUCASH_GZIP, ExportFormat.GNUCASH_GNCA, ExportFormat.INTERACTIVE_HTML -> {
-                    val bookGuid = toGnuCashGuid("alvetak-book-$bookId")
-                    val rootGuid = toGnuCashGuid("alvetak-root-$bookId")
+                    val bookGuid = bookGuidOverride?.takeIf { it.isNotBlank() }?.let { toGnuCashGuid(it) }
+                        ?: toGnuCashGuid("alvetak-book-$bookId")
+                    val rootGuid = rootGuidOverride?.takeIf { it.isNotBlank() }?.let { toGnuCashGuid(it) }
+                        ?: toGnuCashGuid("alvetak-root-$bookId")
 
                     // Filter out any accidental ROOT account row so the file always has exactly one ROOT account
                     val rootSourceIds = accountsList
@@ -1918,6 +1927,12 @@ class GnuCashRepository(
                             exportableTransactions.add(txn to validSplits)
                         }
                     }
+                    // Export in canonical chronological order (oldest -> newest) matching GnuCash Desktop & GnuCash Pocket
+                    exportableTransactions.sortWith(
+                        compareBy<Pair<TransactionEntity, List<SplitEntity>>> { it.first.timestamp }
+                            .thenBy { it.first.dateEntered }
+                            .thenBy { it.first.id }
+                    )
 
                     val bookCurrency = orderedAccounts
                         .asSequence()
@@ -2196,7 +2211,7 @@ class GnuCashRepository(
                         }
                         val postedDate = Date(txn.timestamp)
                         val enteredDate = Date(if (txn.dateEntered > 0L) txn.dateEntered else txn.timestamp)
-                        val postedDateOnly = localDateFormat.format(postedDate)
+                        val postedDateOnly = utcDateFormat.format(postedDate)
                         val txnSpace = SupportedCurrencies.commoditySpaceFor(txnCurrency)
 
                         writer.write("    <gnc:transaction version=\"2.0.0\">\n")

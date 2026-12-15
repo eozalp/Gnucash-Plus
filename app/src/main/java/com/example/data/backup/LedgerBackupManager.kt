@@ -120,6 +120,8 @@ object LedgerBackupManager {
         format: ExportFormat,
         sinceTimestampMs: Long? = null,
         bookId: String,
+        bookGuidOverride: String? = null,
+        rootGuidOverride: String? = null,
         requireNonEmptyAccounts: Boolean = false,
         onProgress: ((ExportProgressUpdate) -> Unit)? = null
     ): StagedExportResult {
@@ -132,6 +134,8 @@ object LedgerBackupManager {
                     outputStream = fos,
                     sinceTimestampMs = sinceTimestampMs,
                     bookId = bookId,
+                    bookGuidOverride = bookGuidOverride,
+                    rootGuidOverride = rootGuidOverride,
                     onProgress = onProgress
                 )
             }

@@ -58,7 +58,9 @@ data class ParsedGnuCashBook(
     val historicalRates: List<HistoricalRateEntity> = emptyList(),
     val wasGzip: Boolean = false,
     val sourceSha256: String? = null,
-    val sourceBytes: Long = 0L
+    val sourceBytes: Long = 0L,
+    val sourceBookGuid: String? = null,
+    val sourceRootAccountGuid: String? = null
 )
 
 data class GnuCashImportSummary(
@@ -219,6 +221,8 @@ object GnuCashImporter {
         val splits = ArrayList<SplitEntity>(1024)
         val rawPrices = ArrayList<RawPriceEntry>(64)
         val rootAccountIds = HashSet<String>(8)
+        var parsedBookGuid: String? = null
+        var parsedRootAccountGuid: String? = null
         val dateParser = FastDateParser()
         val isoDateFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
@@ -430,12 +434,20 @@ object GnuCashImporter {
                 val text = textBuf.toString().trim()
 
                 when {
+                    raw.equals("book:id", ignoreCase = true) -> {
+                        if (parsedBookGuid.isNullOrBlank() && text.isNotBlank()) {
+                            parsedBookGuid = text
+                        }
+                    }
                     raw.equals("gnc:account", ignoreCase = true) -> {
                         val finalId = accId.ifBlank { UUID.randomUUID().toString() }
                         val isTemplateCommodity = accCommoditySpace.equals("template", ignoreCase = true)
                         val isRoot = accRawType == "ROOT" || accName.equals("Root Account", ignoreCase = true)
                         if (isRoot) {
                             rootAccountIds.add(finalId)
+                            if (parsedRootAccountGuid.isNullOrBlank() && accId.isNotBlank()) {
+                                parsedRootAccountGuid = accId
+                            }
                         } else if (accName.isNotBlank() && !isTemplateCommodity) {
                             val mappedType = mapGnuCashAccountType(accRawType)
                             val isTrading = accRawType.equals("TRADING", ignoreCase = true)
@@ -677,21 +689,48 @@ object GnuCashImporter {
 
         val normalizedAccounts = accounts.map { acc ->
             if (acc.parentId in rootAccountIds) acc.copy(parentId = null) else acc
-        }
+        }.toMutableList()
 
         val accountMap = HashMap<String, AccountEntity>(normalizedAccounts.size * 2)
         for (a in normalizedAccounts) accountMap[a.id] = a
 
+        val imbalanceByCurr = HashMap<String, AccountEntity>()
         val validSplits = ArrayList<SplitEntity>(splits.size)
         for (split in splits) {
-            val acc = accountMap[split.accountId] ?: continue
-            validSplits.add(
-                if (acc.currency.isNotBlank() && acc.currency != split.currencyCode) {
-                    split.copy(currencyCode = acc.currency)
-                } else {
-                    split
+            val acc = accountMap[split.accountId]
+            if (acc != null) {
+                validSplits.add(
+                    if (acc.currency.isNotBlank() && acc.currency != split.currencyCode) {
+                        split.copy(currencyCode = acc.currency)
+                    } else {
+                        split
+                    }
+                )
+            } else if (split.accountId in rootAccountIds) {
+                // Some legacy GnuCash files attach splits directly to the ROOT account.
+                // Re-home them to a hidden Imbalance-<CUR> account (matching GnuCash Desktop/Pocket)
+                // so double-entry balance is preserved instead of dropping one leg.
+                val curr = split.currencyCode.ifBlank { defaultCurrency }.uppercase(Locale.US)
+                val imbAcc = imbalanceByCurr.getOrPut(curr) {
+                    normalizedAccounts.firstOrNull {
+                        it.name.equals("Imbalance-$curr", ignoreCase = true) && it.parentId == null
+                    } ?: AccountEntity(
+                        id = "imbalance_${curr.lowercase(Locale.US)}",
+                        name = "Imbalance-$curr",
+                        type = AccountType.ASSET,
+                        parentId = null,
+                        currency = curr,
+                        isHidden = true,
+                        gnuCashType = "BANK",
+                        commoditySpace = SupportedCurrencies.commoditySpaceFor(curr),
+                        commodityScu = if (curr == "JPY" || curr == "KRW") 1 else 100
+                    ).also { created ->
+                        accountMap[created.id] = created
+                        normalizedAccounts.add(created)
+                    }
                 }
-            )
+                validSplits.add(split.copy(accountId = imbAcc.id, currencyCode = imbAcc.currency))
+            }
         }
 
         val validTxnIds = HashSet<String>(validSplits.size)
@@ -711,7 +750,9 @@ object GnuCashImporter {
             transactions = validTransactions,
             splits = validSplits,
             detectedCurrencies = currencies,
-            historicalRates = historicalRates
+            historicalRates = historicalRates,
+            sourceBookGuid = parsedBookGuid,
+            sourceRootAccountGuid = parsedRootAccountGuid
         )
     }
 

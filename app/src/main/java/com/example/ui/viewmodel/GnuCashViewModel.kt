@@ -2337,6 +2337,18 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                     _activeBook.value = synced.firstOrNull { it.id == targetBook.id } ?: targetBook
                 }
 
+                if ((openAsNewBook || effectiveMode == ImportMode.REPLACE_LEDGER) &&
+                    (!parsedBook.sourceBookGuid.isNullOrBlank() || !parsedBook.sourceRootAccountGuid.isNullOrBlank())
+                ) {
+                    val guidUpdated = bookManager.updateBookGnuCashGuids(
+                        bookId = targetBook.id,
+                        sourceBookGuid = parsedBook.sourceBookGuid,
+                        sourceRootAccountGuid = parsedBook.sourceRootAccountGuid
+                    )
+                    _books.value = guidUpdated
+                    _activeBook.value = guidUpdated.firstOrNull { it.id == targetBook.id } ?: _activeBook.value
+                }
+
                 val lowerName = (fileName ?: "").lowercase(Locale.US)
                 if (isSqliteSource) {
                     _fileSyncNotice.value = if (_language.value == AppLanguage.TURKISH) {
@@ -2881,6 +2893,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         format = format,
                         sinceTimestampMs = null,
                         bookId = book.id,
+                        bookGuidOverride = book.sourceBookGuid,
+                        rootGuidOverride = book.sourceRootAccountGuid,
                         requireNonEmptyAccounts = true,
                         onProgress = { update ->
                             if (!silent) {
@@ -3100,6 +3114,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                                     context = app,
                                     repository = repository,
                                     bookId = active.id,
+                                    bookGuidOverride = active.sourceBookGuid,
+                                    rootGuidOverride = active.sourceRootAccountGuid,
                                     bookName = active.name,
                                     baseCurrency = _baseCurrency.value,
                                     ratesToTry = ratesMap.value,
@@ -3154,6 +3170,8 @@ class GnuCashViewModel(application: Application) : AndroidViewModel(application)
                         format = format,
                         sinceTimestampMs = sinceTs,
                         bookId = active.id,
+                        bookGuidOverride = active.sourceBookGuid,
+                        rootGuidOverride = active.sourceRootAccountGuid,
                         requireNonEmptyAccounts = isFullGnuCash,
                         onProgress = { update ->
                             _ledgerExportState.value = LedgerExportState.Exporting(

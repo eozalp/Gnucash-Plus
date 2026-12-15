@@ -38,6 +38,8 @@ object InteractiveHtmlReportExporter {
         context: Context,
         repository: GnuCashRepository,
         bookId: String = "alvetak-ledger-book-v2",
+        bookGuidOverride: String? = null,
+        rootGuidOverride: String? = null,
         bookName: String,
         baseCurrency: String,
         ratesToTry: Map<String, Double>,
@@ -51,7 +53,9 @@ object InteractiveHtmlReportExporter {
                     format = ExportFormat.GNUCASH_GZIP,
                     outputStream = fos,
                     sinceTimestampMs = null,
-                    bookId = bookId
+                    bookId = bookId,
+                    bookGuidOverride = bookGuidOverride,
+                    rootGuidOverride = rootGuidOverride
                 )
             }
 
